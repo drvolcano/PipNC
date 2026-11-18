@@ -6,13 +6,17 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.3.55 ordnet P, V, D und F im 2×2-Raster rechts neben Z an.** Die Regler
+**0.3.55 ist per WLAN-OTA auf dem Rev3 installiert.** TOUCH zeigt P, V, D und
+F im 2×2-Raster rechts neben Z. Die Regler
 sind etwa anderthalbmal so groß, haben mehr Abstand und lassen sich auch
 knapp außerhalb des sichtbaren Rings greifen. F stellt die Filterzeit
 von 0 bis 50 ms ein. Der Filter wirkt im Handradbetrieb auf die
 Geschwindigkeitsanteile V und D. Bei 0 ms bleibt der Filter aus.
+Boot-Selbsttest, GUI und EtherCAT OP mit WKC 12 wurden verifiziert. Der
+iPad-Fahrtest steht aus. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.55.json`.
 
-**0.3.54 ist per WLAN-OTA auf dem Rev3 installiert.** TOUCH zeigt drei
+**0.3.54 war zuvor auf dem Rev3 installiert.** TOUCH zeigte drei
 Drehregler rechts neben Z. P reicht von 0 bis 30 pro Sekunde, V und D
 von 0 bis 2. Ein Vollkreis entspricht jeweils
 dem Maximum. Auf dem Touchscreen werden die Regler mit zwei Fingern gedreht.
