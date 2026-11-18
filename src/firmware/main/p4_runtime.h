@@ -85,7 +85,9 @@ bool p4_runtime_ack_event(const char *token,uint64_t epoch,uint64_t event_id,Pip
 /* Atomic owner/lease/epoch admission for GUI lifecycle requests. Only START
  * and RUN_SHADOW are accepted; raw authenticated admin commands stay separate. */
 bool p4_runtime_owned_command(const char *token,uint64_t epoch,P4Command command,PipNcDiagnostic *error);
-bool p4_runtime_begin_update(void);
+/* CPU0 only. OTA can reserve a stationary, operational controller and wait
+ * for the CPU1 master to close. Network restart uses the closed path. */
+bool p4_runtime_begin_update(bool allow_running_bus);
 void p4_runtime_end_update(void);
 const char *p4_admin_token(void);
 bool p4_runtime_acquire(const char *name,char token[33],PipNcDiagnostic *error);

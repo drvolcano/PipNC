@@ -60,7 +60,7 @@ def package(build, output, variant):
         '  python flash.py --port /dev/serial/by-id/YOUR-P4 --bundle .\n'
         'Use --verify-only to check every image without opening a serial device.\n'
         'WLAN: python upload.py --host http://192.168.4.1 --bundle .\n'
-        'The admin key is read interactively; stop EtherCAT before updating.\n'
+        'The admin key is read interactively. Firmware updates require the machine to be stationary with work outputs off.\n'
         'Only the matching chip revision is supported. Never use --force.\n'
         'SOEM source: https://github.com/OpenEtherCATsociety/SOEM/tree/'
         'abbf0d42e38d6cfbaa4c1e9e8e07ace651c386fd\n')

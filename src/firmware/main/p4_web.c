@@ -702,7 +702,7 @@ static esp_err_t network_restart(httpd_req_t *req){
     bool pending=p4_file_service_network_view(&view)&&view.restart_required;
     p4_runtime_files_end(false);
     if(!pending)return error_response(req,"409 Conflict",pipnc_diagnostic(PIPNC_DIAG_STORAGE_NETWORK_UNAVAILABLE));
-    if(!p4_runtime_begin_update())
+    if(!p4_runtime_begin_update(false))
         return error_response(req,"409 Conflict",pipnc_diagnostic(PIPNC_DIAG_WEB_22028));
     TaskHandle_t reboot=NULL;
     if(xTaskCreatePinnedToCore(restart_task,"p4_net_reboot",2048,NULL,3,&reboot,0)!=pdPASS){
@@ -824,7 +824,7 @@ static esp_err_t update_handler(httpd_req_t *req) {
     if(!slot||!running||slot->type!=ESP_PARTITION_TYPE_APP||slot->subtype<ESP_PARTITION_SUBTYPE_APP_OTA_MIN||
        slot->subtype>=ESP_PARTITION_SUBTYPE_APP_OTA_MAX||slot->address==running->address||!req->content_len||req->content_len>slot->size)
         return error_response(req,"413 Payload Too Large",pipnc_diagnostic(PIPNC_DIAG_WEB_22025));
-    if(!p4_runtime_begin_update())return error_response(req,"409 Conflict",pipnc_diagnostic(PIPNC_DIAG_WEB_22026));
+    if(!p4_runtime_begin_update(true))return error_response(req,"409 Conflict",pipnc_diagnostic(PIPNC_DIAG_WEB_22026));
     esp_ota_handle_t handle=0;bool opened=false;TaskHandle_t reboot=NULL;PipNcDiagnostic reason=pipnc_diagnostic(PIPNC_DIAG_WEB_22030);
     mbedtls_sha256_context sha;mbedtls_sha256_init(&sha);
     int64_t began=esp_timer_get_time();

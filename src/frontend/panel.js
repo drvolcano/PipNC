@@ -545,7 +545,7 @@ const PipNcStatusText=(()=>{
     22023:"Unbekannter schreibender Aufruf.",
     22024:"Firmware benötigt Content-Length und einen vollständigen X-SHA256-Prüfwert.",
     22025:"Keine passende inaktive Firmwarepartition oder falsche Dateigröße.",
-    22026:"Update nur bei vollständig gestopptem Master und Benchmark möglich.",
+    22026:"Firmwareupdate gesperrt. Stillstand und ausgeschaltete Arbeitsausgänge prüfen.",
     22027:"Ein Datei- oder Anzeigeauftrag läuft bereits.",
     22028:"Auftrag konnte nicht übernommen werden.",
     22029:"Arbeitsplatz belegt.",

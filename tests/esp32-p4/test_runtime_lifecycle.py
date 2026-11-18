@@ -63,6 +63,7 @@ typedef struct {int clk_src,direction,resolution_hz;} gptimer_config_t;
 typedef struct {bool(*on_alarm)(gptimer_handle_t,const gptimer_alarm_event_data_t*,void*);} gptimer_event_callbacks_t;
 typedef struct {uint64_t alarm_count,reload_count;struct{bool auto_reload_on_alarm;}flags;} gptimer_alarm_config_t;
 static P4RuntimeSnapshot state;
+static P4Mode update_origin;
 static LifecycleAdmission lifecycle;
 static BusService bus_service;
 static DIService di_service;
@@ -510,13 +511,13 @@ bool p4_shadow_prepare(P4Shadow *s,const P4ControlConfig *cfg,const P4MachineSet
     CHECK(state.shadow_active);CHECK(p4_runtime_command(P4_STOP,&error));
     state.mode=P4_IDLE; /* CPU1 has completed STOP; CPU0 is still preparing. */
     CHECK(!p4_runtime_command(P4_RUN_SHADOW,&error));
-    CHECK(!p4_runtime_command(P4_START,&error)&&!p4_runtime_begin_update());return true;
+    CHECK(!p4_runtime_command(P4_START,&error)&&!p4_runtime_begin_update(true));return true;
 }
 void p4_benchmark_run(P4BenchmarkResult *out){
     memset(out,0,sizeof(*out));PipNcDiagnostic error={0};CHECK(state.benchmark_active);
     if(benchmark_keep_mode){out->passed=1;out->checks=321;return;}
     CHECK(p4_runtime_command(P4_STOP,&error));state.mode=P4_IDLE;
-    CHECK(!p4_runtime_command(P4_START,&error)&&!p4_runtime_begin_update());
+    CHECK(!p4_runtime_command(P4_START,&error)&&!p4_runtime_begin_update(true));
 }
 bool p4_file_service_benchmark_source(char **source,size_t *length,PipNcDiagnostic *error){
     CHECK(!lock_depth&&files_depth==1&&state.mode==P4_BENCHMARK&&state.master.state==P4_MASTER_STOPPED);
@@ -555,10 +556,10 @@ static void reset(void){
 }
 static void boot_case(void){
     reset();PipNcDiagnostic error={0};state.mode=P4_BOOTCHECK;state.boot_verified=false;
-    CHECK(p4_runtime_command(P4_STOP,&error));CHECK(state.mode==P4_BOOTCHECK&&!p4_runtime_begin_update());
+    CHECK(p4_runtime_command(P4_STOP,&error));CHECK(state.mode==P4_BOOTCHECK&&!p4_runtime_begin_update(true));
     CHECK(!p4_runtime_command(P4_START,&error)&&!p4_runtime_command(P4_BENCH,&error));
     scene=BOOT_STOP;if(!setjmp(worker_exit))realtime_worker(NULL);CHECK(state.mode==P4_BOOTCHECK&&!state.boot_verified&&!timer_running);
-    state.mode=P4_IDLE;CHECK(!p4_runtime_begin_update());state.boot_verified=true;CHECK(p4_runtime_begin_update()&&state.mode==P4_UPDATING);
+    state.mode=P4_IDLE;CHECK(!p4_runtime_begin_update(true));state.boot_verified=true;CHECK(p4_runtime_begin_update(true)&&state.mode==P4_UPDATING);
 }
 
 /* Production boot never schedules the optional synthetic Shadow check. */
@@ -1009,11 +1010,11 @@ static void nc_sample_stale_during_storage(void){state.control.sample_us=(uint64
 static void nc_stop_then_new_intent_during_storage(void){
  char token[33]={0};PipNcDiagnostic error={0};CHECK(state.nc_config_saving);
  CHECK(p4_runtime_command(P4_STOP,&error));runtime_stopped(p4_message(P4_MSG_RUNTIME_OPERATOR_STOP));
- atomic_store(&stop_requested,false);mode_set(P4_IDLE); /* Completed STOP, before the old SD callback returns. */
+ atomic_store(&stop_requested,false);state.mode=P4_IDLE; /* Completed STOP, before the old SD callback returns. */
  CHECK(!p4_runtime_acquire_checked("new-owner",controller_epoch,token,&error)&&!token[0]&&!owner_token[0]);
  const P4Command commands_after_stop[]={P4_START,P4_RUN_SHADOW,P4_RECOVER,P4_BENCH};
  for(unsigned a=0;a<4;a++)CHECK(!p4_runtime_command(commands_after_stop[a],&error));
- CHECK(!p4_runtime_begin_update()&&!atomic_load(&stop_requested)&&!master_starts&&!task_calls&&!command_sends);
+ CHECK(!p4_runtime_begin_update(true)&&!atomic_load(&stop_requested)&&!master_starts&&!task_calls&&!command_sends);
 }
 static void nc_pending_stop_during_storage(void);
 static void nc_save_race_case(void){
@@ -1308,10 +1309,10 @@ static void fault_persistence_case(void){
     runtime_fault(original);CHECK(state.mode==P4_FAULT&&!memcmp(&state.runtime_error,&original,sizeof(original)));
     runtime_fault(p4_message(P4_MSG_RUNTIME_CONTROLLER_FAULT));runtime_stopped(p4_message(P4_MSG_RUNTIME_OPERATOR_STOP));
     CHECK(state.mode==P4_FAULT&&!memcmp(&state.runtime_error,&original,sizeof(original)));
-    mode_set(P4_IDLE);runtime_stopped(p4_message(P4_MSG_RUNTIME_RECOVER));CHECK(!memcmp(&state.runtime_error,&original,sizeof(original)));
+    state.mode=P4_IDLE;runtime_stopped(p4_message(P4_MSG_RUNTIME_RECOVER));CHECK(!memcmp(&state.runtime_error,&original,sizeof(original)));
     runtime_fault(p4_message(P4_MSG_RUNTIME_MASTER_OUTPUT_STAGE));CHECK(state.runtime_error.id==P4_MSG_RUNTIME_MASTER_OUTPUT_STAGE);
-    mode_set(P4_RUNNING);runtime_fault(p4_message(P4_MSG_NONE));CHECK(state.runtime_error.id==P4_MSG_RUNTIME_FAULT);
-    mode_set(P4_RUNNING);runtime_fault(original);P4RuntimeSnapshot copy;p4_runtime_snapshot(&copy);
+    state.mode=P4_RUNNING;runtime_fault(p4_message(P4_MSG_NONE));CHECK(state.runtime_error.id==P4_MSG_RUNTIME_FAULT);
+    state.mode=P4_RUNNING;runtime_fault(original);P4RuntimeSnapshot copy;p4_runtime_snapshot(&copy);
     CHECK(!memcmp(&copy.runtime_error,&original,sizeof(original)));
 }
 static void diagnostic_case(int selected){
@@ -1552,7 +1553,7 @@ static void core_events_case(void){
 static unsigned configuring_checks,configuring_after_pending;
 static void update_during_reconfiguration(void){
     CHECK(state.mode==P4_CONFIGURING);configuring_checks++;
-    CHECK(!p4_runtime_begin_update()&&state.mode==P4_CONFIGURING);
+    CHECK(!p4_runtime_begin_update(true)&&state.mode==P4_CONFIGURING);
     CHECK(!p4_runtime_command(P4_START,&(PipNcDiagnostic){0})&&!command_sends&&!task_calls);
     if(reconfigure_pending)unlock_hook=update_during_reconfiguration;
     else configuring_after_pending++;
@@ -1567,7 +1568,7 @@ static void files_live_case(void){
   const uint64_t epoch=controller_epoch,revision=state.stored_limits_revision;
   CHECK(p4_runtime_files_begin_checked(token,epoch,true,&error)&&state.files_saving&&state.mode==P4_RUNNING);
   CHECK(!memcmp(&physical,&state.master,sizeof(physical))&&!memcmp(&control,&state.control,sizeof(control)));
-  CHECK(!p4_runtime_begin_update()&&!p4_runtime_command(P4_START,&error));
+  CHECK(!p4_runtime_begin_update(true)&&!p4_runtime_command(P4_START,&error));
   CHECK(!p4_runtime_acquire_checked("new",epoch,(char[33]){0},&error));
   P4ControlRequest move={.epoch=epoch,.mode=P4_CONTROL_HOME,.axis=-1};
   CHECK(!p4_runtime_control(token,client_sequence+1,&move,false,false,&error));
@@ -1597,12 +1598,12 @@ static void files_live_case(void){
 }
 static void update_reservation_case(void){
     nc_fixture(false,false);state.control_configured=false;reconfigure_pending=true;
-    CHECK(!p4_runtime_begin_update()&&state.mode==P4_IDLE&&reconfigure_pending);
+    CHECK(!p4_runtime_begin_update(true)&&state.mode==P4_IDLE&&reconfigure_pending);
     configuring_checks=configuring_after_pending=0;unlock_hook=update_during_reconfiguration;
     const uint64_t epoch=controller_epoch;reconfigure_controller_pending();
     CHECK(configuring_checks>=2&&configuring_after_pending==1&&!unlock_hook);
     CHECK(state.mode==P4_IDLE&&!reconfigure_pending&&controller_epoch==epoch+1&&state.control_configured);
-    CHECK(p4_runtime_begin_update()&&state.mode==P4_UPDATING);
+    CHECK(p4_runtime_begin_update(true)&&state.mode==P4_UPDATING);
     reconfigure_controller_pending();CHECK(state.mode==P4_UPDATING);
     CHECK(!p4_runtime_command(P4_START,&(PipNcDiagnostic){0})&&!task_calls&&!command_sends);p4_runtime_end_update();
     /* An existing OTA reservation is never replaced by a captured old flag. */
@@ -1616,8 +1617,47 @@ static void update_reservation_case(void){
     CHECK(state.mode==P4_IDLE&&!reconfigure_pending&&atomic_load(&stop_requested)&&!owner_token[0]);
     CHECK(!p4_runtime_command(P4_START,&(PipNcDiagnostic){0})&&!task_calls&&!command_sends&&!controller.enable_mask&&!controller.home.reference_mask);
     nc_fixture(false,false);reconfigure_pending=true;unlock_hook=fault_during_reconfiguration;reconfigure_controller_pending();
-    CHECK(state.mode==P4_FAULT&&state.runtime_error.id==P4_MSG_RUNTIME_CONTROLLER_FAULT&&!p4_runtime_begin_update());
+    CHECK(state.mode==P4_FAULT&&state.runtime_error.id==P4_MSG_RUNTIME_CONTROLLER_FAULT&&!p4_runtime_begin_update(false));
     CHECK(!task_calls&&!command_sends&&!master_starts&&!master_stops);
+}
+static void close_master_for_update(void){
+    CHECK(state.mode==P4_UPDATING&&!owner_token[0]);
+    CHECK(!p4_runtime_command(P4_START,&(PipNcDiagnostic){0}));
+    CHECK(!p4_runtime_acquire_checked("other",controller_epoch,(char[33]){0},&(PipNcDiagnostic){0}));
+    CHECK(atomic_exchange(&stop_requested,0)==STOP_MASTER);
+    runtime_stopped(p4_message(P4_MSG_RUNTIME_OPERATOR_STOP));
+    delay_hook=NULL;
+}
+static void update_running_case(void){
+    for(unsigned hold=0;hold<2;hold++){
+        nc_fixture(true,hold!=0);master_opened=true;
+        CHECK(!p4_runtime_begin_update(false)&&!atomic_load(&stop_requested)&&state.mode==P4_RUNNING);
+        delay_hook=close_master_for_update;
+        CHECK(p4_runtime_begin_update(true)&&state.mode==P4_UPDATING&&master_stops==1&&permission_off==1);
+        CHECK(!state.master.opened&&!state.master.safeop_confirmed&&state.master.all_outputs_zero&&!state.control.enable_mask);
+        CHECK(!p4_runtime_command(P4_START,&(PipNcDiagnostic){0})&&!p4_runtime_begin_update(true));
+        p4_runtime_end_update();CHECK(state.mode==P4_IDLE&&bus_service.armed);
+    }
+    for(unsigned bad=0;bad<8;bad++){
+        nc_fixture(true,true);
+        switch(bad){
+        case 0:state.control.planned_velocity[0]=1;break;
+        case 1:state.control.mode=P4_CONTROL_HOME;break;
+        case 2:state.master.outputs[0]|=2;break;
+        case 3:state.master.sample_time_us=(uint64_t)mock_now-10001;break;
+        case 4:state.control.program_attached=true;break;
+        case 5:state.program_ready=true;break;
+        case 6:request_pending=true;break;
+        case 7:state.nc_config_saving=true;break;
+        }
+        CHECK(!p4_runtime_begin_update(true)&&state.mode==P4_RUNNING&&owner_token[0]);
+        CHECK(!atomic_load(&stop_requested)&&!master_stops&&!permission_off);
+    }
+    nc_fixture(true,true);
+    CHECK(!p4_runtime_begin_update(true)&&state.mode==P4_STOPPING&&atomic_load(&stop_requested)==STOP_MASTER);
+    nc_fixture(false,false);state.mode=P4_FAULT;
+    CHECK(p4_runtime_begin_update(true)&&state.mode==P4_UPDATING&&!master_stops);
+    p4_runtime_end_update();CHECK(state.mode==P4_FAULT);
 }
 static void update_lease_case(void){
     nc_fixture(false,false);have_request=request_pending=event_ack_pending=false;
@@ -1648,6 +1688,7 @@ int main(int argc,char **argv){
     if(!strcmp(argv[1],"nc-detached"))nc_detached_case();
     else if(!strcmp(argv[1],"files-live"))files_live_case();
     else if(!strcmp(argv[1],"update-reservation"))update_reservation_case();
+    else if(!strcmp(argv[1],"update-running"))update_running_case();
     else if(!strcmp(argv[1],"update-lease"))update_lease_case();
     else if(!strcmp(argv[1],"cleanup-maintenance"))maintenance_cleanup_claim_case();
     else if(!strcmp(argv[1],"direct-start-maintenance"))production_start_worker_case(DIRECT_BOOT_MAINT);
@@ -1733,7 +1774,7 @@ class RuntimeLifecycle(unittest.TestCase):
         end = source.index("} ProgramPreparation;", begin) + len("} ProgramPreparation;")
         preparation_type = source[begin:end]
         names = (
-            "token_matches", "program_invalidate_locked", "brake_manual_locked", "detach_owner_locked", "mode_set", "runtime_fault", "runtime_timing_value", "runtime_timing_record", "runtime_timing_fault_total", "operator_stop_can_hold_locked", "request_stop_with_maintenance_locked", "request_stop_locked", "new_controller_epoch_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_stop", "p4_runtime_command", "p4_runtime_owned_command", "boot_autostart", "boot_health_complete", "runtime_acquire", "p4_runtime_acquire_checked", "p4_runtime_release", "p4_runtime_begin_update", "p4_runtime_end_update",
+            "token_matches", "program_invalidate_locked", "brake_manual_locked", "detach_owner_locked", "runtime_fault", "runtime_timing_value", "runtime_timing_record", "runtime_timing_fault_total", "operator_stop_can_hold_locked", "request_stop_with_maintenance_locked", "request_stop_locked", "new_controller_epoch_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_stop", "p4_runtime_command", "p4_runtime_owned_command", "boot_autostart", "boot_health_complete", "runtime_acquire", "p4_runtime_acquire_checked", "p4_runtime_release", "p4_runtime_begin_update", "p4_runtime_end_update",
             "master_drive_error", "core_bus_healthy_locked", "core_event_bit", "core_status_bits_locked", "automatic_service_pending_locked", "service_owner_allowed_locked", "maintenance_available_locked", "p4_runtime_snapshot", "p4_runtime_ack_event", "p4_runtime_owned", "runtime_control_input", "p4_runtime_control", "nc_request_quiet_locked", "nc_config_quiet_locked", "p4_runtime_save_nc_config_checked_result", "p4_runtime_save_nc_config_checked", "p4_runtime_save_machine_result", "p4_runtime_save_machine", "p4_runtime_recover_machine", "p4_runtime_save_workspace_checked_result", "p4_runtime_save_workspace_checked", "p4_runtime_save_workspace",
             "files_quiet_locked", "files_begin", "p4_runtime_files_begin", "p4_runtime_files_try_read", "p4_runtime_files_begin_checked", "p4_runtime_files_end", "program_produce", "program_prepare_task", "p4_runtime_prepare_program_snapshot", "p4_runtime_override",
             "benchmark_plan", "benchmark_task", "publish_control", "publish_master", "configure_controller", "reconfigure_controller_pending",
@@ -1873,6 +1914,7 @@ class RuntimeLifecycle(unittest.TestCase):
     def test_committed_nc_uses_confirmed_off_after_stop_and_preserves_hold_on_disconnect(self): self.run_case("nc-detached")
     def test_file_mutation_keeps_op_alive_and_requires_actual_quiet_pdos(self): self.run_case("files-live")
     def test_reconfigure_reservation_cannot_overwrite_ota_and_stop_or_fault_wins(self): self.run_case("update-reservation")
+    def test_ota_accepts_only_quiet_masters_and_waits_for_the_cpu1_stop(self): self.run_case("update-running")
     def test_long_file_transaction_renews_only_its_current_idle_owner(self): self.run_case("update-lease")
     def test_fault_reason_survives_cleanup_and_normal_stop_is_not_a_fault(self): self.run_case("fault-persistence")
     def test_healthy_cycle_has_separate_bus_control_and_publication_times(self): self.run_case("timing-success")

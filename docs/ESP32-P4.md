@@ -6,6 +6,13 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.43 ist als Rev3-Paket gebaut.** Die GUI zeigt die Referenzphase und
+aktive Abläufe in Amber. Der Schieber heißt „Bedienen“ und bleibt bei
+Verbindungsverlust als „Verbindung fehlt“ ausgegraut. Bei gesperrter
+Bedienung bleibt Pause sichtbar, solange ein G-Code-Lauf pausiert werden kann.
+Die OTA-Freigabe akzeptiert bestätigten Stillstand auch mit laufendem
+EtherCAT. Die Feldinstallation von 0.3.43 steht aus.
+
 **0.3.42 ist per WLAN-OTA auf dem Rev3-ESP32 am Mac installiert.**
 „Störung“ hat dieselbe Größe und Position wie „Quittieren“ und ist mittig
 rot auf dezent rotem Grund gesetzt. Die GUI erkennt eine abweichende
@@ -1275,9 +1282,12 @@ von einem Rechner im selben Netz:
 python upload.py --host http://IP-DES-P4 --bundle .
 ```
 
-Ein Update braucht vollständig
-gestoppten Master und Benchmark. Der Server schreibt nur den inaktiven
-OTA-Slot, prüft SHA/Projekt/Image und wählt erst danach den nächsten Boot.
+Ab 0.3.43 genügt bestätigter Stillstand bei ausgeschalteten Arbeitsausgängen
+und ohne aktiven Auftrag. Im laufenden EtherCAT-Betrieb reserviert PipNC die
+Aktualisierung, sperrt Bewegungsstarts und beendet den Master intern. Für
+den Flashstart genügt der bestätigte lokale Abschluss des Master-STOP.
+Der Server schreibt nur den inaktiven OTA-Slot, prüft SHA, Projekt und Image
+und wählt erst danach den nächsten Boot.
 Kein automatischer Wiederholungsversuch. Erfolgreiches Update sperrt neue
 Tests bis zum Neustart. Zwei6MB-Slots und OTA-Metadaten unterstützen Rückfall;
 der Boot-Selbsttest schaltet erst nach Prüfung von Web/Worker/Ethernet/PSRAM

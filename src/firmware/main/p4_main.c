@@ -41,6 +41,7 @@ static portMUX_TYPE state_lock=portMUX_INITIALIZER_UNLOCKED;
 static P4RuntimeSnapshot state={.mode=P4_BOOTCHECK,.core_events={
     {.id=1,.kind=P4_CORE_EVENT_BOOT,.pending=true,.requires_ack=true,.cause={.id=P4_MSG_CORE_BOOT}},
     {.kind=P4_CORE_EVENT_BUS},{.kind=P4_CORE_EVENT_DI1},{.kind=P4_CORE_EVENT_DI2}}};
+static P4Mode update_origin;
 typedef struct {P4Command command;uint32_t revision;} LifecycleCommand;
 typedef struct {LifecycleCommand message;uint64_t epoch;char owner[33];bool owned,automatic_service;P4Mode previous;} LifecycleAdmission;
 typedef struct {
@@ -103,9 +104,6 @@ static bool boot_autostart_pending=true;
 static void shadow_prepare_task(void *arg);
 static void preparation_yield(void);
 
-static void mode_set(P4Mode mode) {
-    portENTER_CRITICAL(&state_lock);state.mode=mode;portEXIT_CRITICAL(&state_lock);
-}
 /* Latch the cause before STOP/master cleanup can replace its evidence. STOP
  * itself is not a fault. The first cause wins until a new non-FAULT attempt. */
 static void runtime_fault(P4Message reason) {
@@ -635,13 +633,6 @@ bool p4_runtime_save_nc_config_checked(const char *token,uint64_t epoch,const P4
     pipnc_diagnostic_clear(error);
     return p4_runtime_save_nc_config_checked_result(token,epoch,expected,candidate,NULL,error);
 }
-bool p4_runtime_begin_update(void) {
-    bool allowed=false;
-    portENTER_CRITICAL(&state_lock);
-    if(state.boot_verified&&state.mode==P4_IDLE&&!state.files_saving&&!state.nc_config_saving&&!reconfigure_pending&&!state.program_preparing&&!state.shadow_active&&!state.benchmark_active&&!program_producer_active&&!program_claim.active&&!program.handed_off&&state.master.state!=P4_MASTER_OPERATIONAL&&!state.control.enable_mask&&!state.control.output.aux_mask){state.mode=P4_UPDATING;allowed=true;}
-    portEXIT_CRITICAL(&state_lock);return allowed;
-}
-void p4_runtime_end_update(void){mode_set(P4_IDLE);}
 /* File mutation owns only persistence admission, never a firmware or bus
  * mode. CORE STOP/latched notices and WLAN availability are not file errors. */
 static bool files_quiet_locked(const char *token,uint64_t epoch,bool checked,bool reserved,uint64_t now){
@@ -667,6 +658,45 @@ static bool files_quiet_locked(const char *token,uint64_t epoch,bool checked,boo
         for(unsigned byte=0;byte<8;byte++)ok=ok&&state.master.outputs[1+8*a+byte]==(byte==4?control:0);
     }
     return ok;
+}
+bool p4_runtime_begin_update(bool allow_running_bus){
+    portENTER_CRITICAL(&state_lock);
+    const uint64_t now=(uint64_t)esp_timer_get_time();
+    const bool running=state.mode==P4_RUNNING&&state.master.state==P4_MASTER_OPERATIONAL;
+    const bool closed=state.master.state==P4_MASTER_STOPPED&&!state.master.opened&&
+        (state.mode==P4_IDLE||(allow_running_bus&&state.mode==P4_FAULT));
+    const bool allowed=(closed||(allow_running_bus&&running))&&files_quiet_locked(NULL,0,false,false,now);
+    if(allowed){
+        update_origin=state.mode;
+        state.mode=P4_UPDATING;
+        if(running)request_stop_locked(); /* UPDATING selects the existing CPU1 master stop and blocks new starts. */
+    }
+    portEXIT_CRITICAL(&state_lock);
+    if(!allowed||!running)return allowed;
+
+    /* Wait outside the lock. Flash starts only after CPU1 has closed the
+     * cyclic worker and published zero outputs. SAFE-OP is best effort. */
+    const uint64_t shutdown_at=now+UINT64_C(1000000);
+    do{
+        portENTER_CRITICAL(&state_lock);
+        const bool reserved=state.mode==P4_UPDATING;
+        const bool stopped=state.master.state==P4_MASTER_STOPPED&&!state.master.opened&&state.master.all_outputs_zero&&
+            !state.control.enable_mask&&!state.control.output.aux_mask;
+        portEXIT_CRITICAL(&state_lock);
+        if(!reserved)return false;
+        if(stopped)return true;
+        vTaskDelay(1);
+    }while((uint64_t)esp_timer_get_time()<shutdown_at);
+    p4_runtime_end_update();
+    return false;
+}
+void p4_runtime_end_update(void){
+    portENTER_CRITICAL(&state_lock);
+    if(state.mode==P4_UPDATING){
+        if(update_origin==P4_FAULT)state.mode=P4_FAULT;
+        else state.mode=state.master.opened?P4_STOPPING:P4_IDLE;
+    }
+    portEXIT_CRITICAL(&state_lock);
 }
 static bool files_begin(const char *token,uint64_t epoch,bool checked,bool mutating,bool closed_only,PipNcDiagnostic *error){
     if(mutating){
