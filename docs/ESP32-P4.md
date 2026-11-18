@@ -6,18 +6,20 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.3.50 ist für den Rev3-ESP32 vorbereitet.** Frische TOUCH-Werte werden
-direkt gesendet, sobald der 25-ms-Sendeabstand es zulässt. Wiederholungen
-alter Werte belegen diesen Sendeplatz nicht mehr. Reine Querbewegungen
-steuern die gewählte Achse nicht. Touchfaktor, Rampen und Bremsfrist
-bleiben gleich. Das Paket enthält auch den Reload-Button. Die Installation
-bleibt ausgesetzt.
+**0.3.50 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
+Frische TOUCH-Werte werden direkt gesendet, sobald der 25-ms-Sendeabstand
+es zulässt. Wiederholungen alter Werte belegen diesen Sendeplatz nicht mehr.
+Reine Querbewegungen steuern die gewählte Achse nicht. Touchfaktor, Rampen
+und Bremsfrist bleiben gleich. Bei „Veraltet“ lädt der mittige Button
+„Neu laden“ die aktuelle Seite erneut. Nach dem Neustart war EtherCAT in
+OP mit WKC 12. Die ausgelieferte GUI und der Versionsabgleich wurden
+geprüft. Die Feldprüfung am iPad steht aus. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.50.json`.
 
-**0.3.49 ist für den Rev3-ESP32 vorbereitet.** Bei „Veraltet“ erscheint
-mittig der Button „Neu laden“. Er lädt die Web-App auf der aktuellen Seite
-neu. Die Installation ist während der laufenden Feldprüfung ausgesetzt.
+**0.3.49 wurde als Paket vorbereitet.** Der Reload-Button wurde zusammen
+mit der TOUCH-Änderung in 0.3.50 auf der Maschine installiert.
 
-**0.3.48 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
+**0.3.48 war zuvor auf dem Rev3-ESP32 an der Maschine installiert.**
 Läuft die Eingabefrist ab, bremst die Achse mit der bisherigen Frist.
 Bleibt der Finger auf der Fläche, kann eine
 frische Bewegung nach bestätigtem HOLD weiterfahren. Verspätete Touchdaten
