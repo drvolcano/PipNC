@@ -12,7 +12,7 @@ test('the PipNC header adds no controller badge or adapter-selection surface',()
   const nav=runInContext(source.slice(source.indexOf('const navigationItems='),source.indexOf("all('[data-page]').forEach",source.indexOf('const navigationItems=')))+';navigationItems',createContext({}));
   assert.equal(nav.programs.short,'GEN');assert.equal(nav.programs.name,'Generator');assert.equal(nav.generator,undefined,'only the label changes; the programs page identity remains');
 });
-test('actual header painting uses only transport status without hardware identity or commands',()=>{
+test('the connection badge distinguishes transport loss and stale GUI without issuing commands',()=>{
   let now=1;const nodes=new Map(),context=createContext({state:null,socket:{readyState:1},WebSocket:{OPEN:1},
     performance:{now:()=>now},lastStateAt:1,freshnessWindow:()=>250,stateDisplay:{syncing:()=>true},
     $:id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',style:{},dataset:{},classList:{add(){},toggle(){}},setAttribute(){}});return nodes.get(id);},
@@ -44,7 +44,9 @@ test('actual header painting uses only transport status without hardware identit
   context.lastStateAt=now;context.paintState();assert.equal(nodes.get('mode').textContent,'Online');
   context.socket.readyState=3;assertOffline();
   context.socket.readyState=1;context.paintState();assert.equal(nodes.get('mode').textContent,'Online');
-  context.uiReloadRequired=true;assertOffline();
+  context.uiReloadRequired=true;context.paintState();
+  assert.equal(nodes.get('mode').textContent,'Veraltet');
+  assert.equal(nodes.get('mode').dataset.connection,'stale');
   assert.equal(nodes.get('mode').title,'Seite neu laden.');
   assert.equal(nodes.has('link-label'),false);
   const markup=readFileSync(new URL('../../src/frontend/panel.html',import.meta.url),'utf8');
@@ -52,7 +54,7 @@ test('actual header painting uses only transport status without hardware identit
   assert.match(markup,/id="mode" data-connection="offline">Offline<\/span>/);
   assert.doesNotMatch(markup,/link-label|link-dot/);
   assert.match(markup,/PipNC<span id="build"><\/span>/);
-  assert.match(css,/#mode\[data-connection="offline"\]\s*\{background:[^}]+\}/);
+  assert.match(css,/#mode:is\(\[data-connection="offline"\],\[data-connection="stale"\]\)\s*\{background:[^}]+\}/);
 });
 test('unknown axes show the original dash with an accessible reference explanation',()=>{
   const nodes=new Map();const get=id=>{if(!nodes.has(id)){const classes={toggle(){}};nodes.set(id,{textContent:'',classList:classes,setAttribute(name,value){this[name]=value;},closest:()=>({classList:classes}),querySelector:()=>({textContent:''})});}return nodes.get(id);};
