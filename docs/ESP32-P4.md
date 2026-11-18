@@ -6,14 +6,18 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.3.43 ist als Rev3-Paket gebaut.** Die GUI zeigt die Referenzphase und
+**0.3.43 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
+Die GUI zeigt die Referenzphase und
 aktive Abläufe in Amber. Der Schieber heißt „Bedienen“ und bleibt bei
 Verbindungsverlust als „Verbindung fehlt“ ausgegraut. Bei gesperrter
 Bedienung bleibt Pause sichtbar, solange ein G-Code-Lauf pausiert werden kann.
 Die OTA-Freigabe akzeptiert bestätigten Stillstand auch mit laufendem
-EtherCAT. Die Feldinstallation von 0.3.43 steht aus.
+EtherCAT. Für den Wechsel von 0.3.42 wurde der Bus einmal vorab gestoppt.
+Nach dem Neustart erreichte EtherCAT automatisch OP mit WKC 12 und
+ausgeschalteten Antriebsfreigaben. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.43.json`.
 
-**0.3.42 ist per WLAN-OTA auf dem Rev3-ESP32 am Mac installiert.**
+**0.3.42 wurde zuvor per WLAN-OTA auf dem Rev3-ESP32 am Mac installiert.**
 „Störung“ hat dieselbe Größe und Position wie „Quittieren“ und ist mittig
 rot auf dezent rotem Grund gesetzt. Die GUI erkennt eine abweichende
 Paketkennung und bietet in der Statuszeile das Neuladen an. Ein über das
