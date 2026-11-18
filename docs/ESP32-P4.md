@@ -6,7 +6,15 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.3.45 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
+**0.3.46 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
+Online/Offline und das Meldungsfeld haben dieselbe Schrifthöhe und Ausrichtung.
+Offline, Veraltet und Störung verwenden dieselben Rottöne. Bei der CORE-Meldung
+„Maschine ausgeschaltet“ erscheint im Bedienfeld „Ausgeschaltet“ in Amber.
+Die Farben und Ausrichtung wurden im Browser geprüft. Nach dem Neustart war
+EtherCAT in OP mit WKC 12. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.46.json`.
+
+**0.3.45 war zuvor auf dem Rev3-ESP32 an der Maschine installiert.**
 Die Statuszeile übernimmt den aktuellen CORE-Schritt mit Achse. Wiederholtes
 Referenzieren zeigt Z, Y und X in der jeweiligen Phase. Tippen, Bremsen,
 Fahrgrenze, G-Code-Pause und Störung sind eigene Schritte. Der G-Code-Fortschritt

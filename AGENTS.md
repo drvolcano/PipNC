@@ -36,7 +36,9 @@ Verdrahtung und Schrittmotortreiber nur bei einem ausdrücklichen Bezug laden.
   stehen „Offline“ und „Verbinde …“.
   „Kein Ablauf aktiv“ ist der neutrale Leerlauftext für das sonst leere Feld.
   Bei entsperrter Bedienung zeigt der Platz für „Quittieren“ den Hinweis
-  „Störung“, solange die Meldung noch nicht quittiert werden kann.
+  „Störung“, solange die Meldung noch nicht quittiert werden kann. Der
+  CORE-Zustand „Maschine ausgeschaltet“ belegt diesen Platz mit dem
+  gelben Hinweis „Ausgeschaltet“.
   Programmknöpfe, „Quittieren“ und „Störung“ nutzen denselben Platz.
   Bedienknöpfe und Lock teilen sich die Fläche mit dem Bedienen-Schieber.
   STOP steht unabhängig davon rechts.
