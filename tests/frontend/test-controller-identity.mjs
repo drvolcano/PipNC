@@ -12,36 +12,42 @@ test('the PipNC header adds no controller badge or adapter-selection surface',()
   const nav=runInContext(source.slice(source.indexOf('const navigationItems='),source.indexOf("$('program-global').onclick"))+';navigationItems',createContext({}));
   assert.equal(nav.programs.short,'GEN');assert.equal(nav.programs.name,'Generator');assert.equal(nav.generator,undefined,'only the label changes; the programs page identity remains');
 });
-test('actual header painting uses short factual mode and authority labels without hardware identity or commands',()=>{
+test('actual header painting uses only transport status without hardware identity or commands',()=>{
   let fresh=true,syncing=false;const nodes=new Map(),context=createContext({state:null,isFresh:()=>fresh,stateDisplay:{syncing:()=>syncing},
     $:id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',hidden:id==='build',style:{},dataset:{},classList:{add(){},toggle(){}},setAttribute(){}});return nodes.get(id);},
     renderSignals(){},renderDiagnostics(){},renderPositions(){},renderMachine(){},renderStatus(){},
     request(){throw Error('Painting must not request anything');},command(){throw Error('Painting must not command anything');}});
-  runInContext(source.slice(source.indexOf('function headerStateLabels('),source.indexOf('function createStateDisplay(')),context);
-  for(const [mode,hardware,fault,owned,expected] of [
-    ['live',true,false,true,'Online'],['live',true,false,false,'Online'],['live',false,false,false,'Störung'],
-    ['live',false,true,false,'Störung'],['live',true,true,true,'Störung'],['simulation',false,false,true,'Simulation']]){
-    context.state={mode,hardware_connected:hardware,can_control:owned,build:'native-C ESP32-P4',busy:false,controller:{id:'ethercat',diagnostics:{state:fault?'fault':'ready'}}};
+  runInContext(source.slice(source.indexOf('function paintConnectionLabels('),source.indexOf('function createStateDisplay(')),context);
+  for(const [mode,hardware,fault,owned] of [
+    ['live',true,false,true],['live',true,false,false],['live',false,true,false],['simulation',false,false,true]]){
+    context.state={mode,hardware_connected:hardware,can_control:owned,build:'native-C ESP32-P4',busy:false,controller:{runtime:'esp32-p4',diagnostics:{state:fault?'fault':'ready'}}};
     const before=structuredClone(context.state);context.paintState();
-    assert.equal(nodes.get('mode').textContent,expected);assert.equal(nodes.get('link-label').textContent,owned?'Freigegeben':'Anzeige');
-    assert.doesNotMatch(nodes.get('mode').textContent+' '+nodes.get('link-label').textContent,/ESP|EtherCAT|CAT|native|USB/i);
-    assert.equal(nodes.get('build').hidden,true,'painting never reveals the hidden compatibility build element');
-    assert.deepEqual(context.state,before,'display labels cannot change fault or ownership data');
-  }
-  for(const [runtime,hardware,busy,expected] of [[0,false,false,'Online'],[8,false,true,'Online'],[2,false,true,'Online'],[2,true,false,'Online'],[3,false,false,'Online']]){
-    context.state={mode:'live',hardware_connected:hardware,busy,speed:0,can_control:true,controller:{runtime:'esp32-p4',runtime_mode:runtime,diagnostics:{state:'ready'}}};
-    context.paintState();assert.equal(nodes.get('mode').textContent,expected);assert.equal(nodes.get('link-label').textContent,'Freigegeben');
+    assert.equal(nodes.get('mode').textContent,'Online');
+    assert.equal(nodes.get('mode').dataset.connection,'online');
+    assert.equal(nodes.get('build').hidden,true);
+    assert.deepEqual(context.state,before);
   }
   context.state.program={run_id:'p4-1',status:'running'};context.state.busy=true;
   for(const [speed,text] of [[null,'— mm/s'],[undefined,'— mm/s'],[NaN,'— mm/s'],[Infinity,'— mm/s'],['10','— mm/s'],[0,'0,0 mm/s'],[12.34,'12,3 mm/s']]){
     context.state.speed=speed;const before=structuredClone(context.state);assert.doesNotThrow(()=>context.paintState());assert.equal(nodes.get('activity').textContent,text);assert.deepEqual(context.state,before);
   }
-  fresh=false;context.paintState();assert.equal(nodes.get('mode').textContent,'Offline');assert.equal(nodes.get('link-label').textContent,'Anzeige');
-  fresh=true;syncing=true;context.paintState();assert.notEqual(nodes.get('mode').textContent,'Offline');assert.equal(nodes.get('link-label').textContent,'Anzeige');
-  syncing=false;context.state.controller.runtime_mode=2;context.state.hardware_connected=true;let stable=false;context.connectionToast={transportFresh:()=>stable};
-  context.paintState();assert.equal(nodes.get('mode').textContent,'Offline');assert.equal(nodes.get('link-label').textContent,'Freigegeben','presentation recovery never changes actual authority');
+  const assertOffline=()=>{
+    context.paintState();
+    assert.equal(nodes.get('mode').textContent,'Offline');
+    assert.equal(nodes.get('mode').dataset.connection,'offline');
+  };
+  fresh=false;assertOffline();
+  fresh=true;syncing=true;assertOffline();
+  syncing=false;let stable=false;context.connectionToast={transportFresh:()=>stable};
+  assertOffline();
   stable=true;context.paintState();assert.equal(nodes.get('mode').textContent,'Online');
-  context.uiReloadRequired=true;for(const value of [true,false,true]){fresh=value;context.paintConnectionLabels();assert.equal(nodes.get('mode').textContent,'Seite neu laden');assert.equal(nodes.get('link-label').textContent,'Anzeige');}
+  context.uiReloadRequired=true;assertOffline();
+  assert.equal(nodes.has('link-label'),false);
+  const markup=readFileSync(new URL('../../src/frontend/panel.html',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../../src/frontend/panel.css',import.meta.url),'utf8');
+  assert.match(markup,/id="mode" data-connection="offline">Offline<\/span>/);
+  assert.doesNotMatch(markup,/link-label|link-dot/);
+  assert.match(css,/#mode\[data-connection="offline"\]\s*\{background:[^}]+\}/);
 });
 test('unknown axes show the original dash with an accessible reference explanation',()=>{
   const nodes=new Map();const get=id=>{if(!nodes.has(id)){const classes={toggle(){}};nodes.set(id,{textContent:'',classList:classes,setAttribute(name,value){this[name]=value;},closest:()=>({classList:classes}),querySelector:()=>({textContent:''})});}return nodes.get(id);};

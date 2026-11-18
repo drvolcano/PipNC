@@ -15,6 +15,11 @@ let count=0;
 function test(name,run){try{run();count++;}catch(error){error.message=name+': '+error.message;throw error;}}
 test('offline USB masks the downstream reference warning',()=>{const list=resolve({hardware_connected:false});assert.equal(list[0].code,'usb');assert.ok(!list.some(x=>x.code==='reference'));});
 test('stale browser connection outranks local tempo feedback',()=>{const list=resolve({},[{text:'Tempo begrenzt.',level:'warning'}],false);assert.equal(list[0].code,'server');assert.ok(!list.some(x=>x.code==='reference'));});
+test('the pending boot event directs the operator to CORE',()=>{
+  const controller={runtime:'esp32-p4',ui_version:12,diagnostics:{primary:{message:{id:6001,params:{}},severity:'warning',source:'core'}}};
+  const [status]=resolve({controller});
+  assert.equal(status.text,'Start in CORE bestätigen');assert.equal(status.navigate,'core');
+});
 test('missing ownership masks reference without inventing another owner or an observer role',()=>{for(const control_available of [true,false]){const list=resolve({can_control:false,control_available});assert.equal(list[0].code,'owner');assert.equal(list[0].text,control_available?'Keine Bedienfreigabe · zum Bedienen schieben.':'Bedienfreigabe derzeit nicht verfügbar.');assert.ok(!list.some(x=>x.code==='reference'));}});
 test('stored fault masks reference and retains its concrete cause',()=>{const list=resolve({controller:{label:'ncUSB',diagnostics:{connected:false,state:'fault',detail:'USB angehalten: Gerät nicht gefunden.'}}});assert.equal(list[0].level,'critical');assert.match(list[0].text,/Gerät nicht gefunden/);assert.ok(!list.some(x=>x.code==='reference'));});
 test('missing machine release masks reference even with healthy USB',()=>{const list=resolve({capabilities:{recover:true},message:'Not-Halt prüfen.'});assert.equal(list[0].code,'release');assert.ok(!list.some(x=>x.code==='reference'));});

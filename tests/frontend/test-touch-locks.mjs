@@ -7,7 +7,7 @@ import {installStatusText} from './helpers/status-text.mjs';
 
 const source=readFileSync(new URL('../../src/frontend/panel.js',import.meta.url),'utf8');
 new Script(source);
-const controlsSource=source.slice(source.indexOf('function headerStateLabels('),source.indexOf('function paintState() {'))+source.slice(source.indexOf('function controls() {'),source.indexOf('function command('));
+const controlsSource=source.slice(source.indexOf('function paintConnectionLabels('),source.indexOf('function paintState() {'))+source.slice(source.indexOf('function controls() {'),source.indexOf('function command('));
 
 function harness(){
   let fresh=true,localTouch=false;
@@ -90,14 +90,14 @@ test('basic motion readiness blocks normal controls and Touch while retaining ma
   assert.equal(h.context.$('home').disabled,true);assert(h.drives.every(button=>button.disabled));assert.equal(h.context.$('spindle').disabled,true);
   assert.equal(h.context.touchState.can_control,false);assert.equal(h.context.$('recover').disabled,false);assert.equal(h.context.$('stop').disabled,false);
   h.state({controller:{motion_ready:true}});h.run();assert.equal(h.context.$('home').disabled,false);assert.equal(h.context.touchState.can_control,true);
-  h.fresh(false);h.run();assert.equal(h.context.$('mode').textContent,'Offline');assert.equal(h.context.$('link-label').textContent,'Anzeige');assert.equal(h.context.touchState.can_control,false);
+  h.fresh(false);h.run();assert.equal(h.context.$('mode').textContent,'Offline');assert.equal(h.context.$('mode').dataset.connection,'offline');assert.equal(h.context.touchState.can_control,false);
 });
 test('owned motion lock blocks starts and outputON, while editors, POS, outputOFF and STOP keep their original gates',()=>{
   const h=harness();h.context.activePage='memory';h.state({mode:'live',controller:{runtime:'esp32-p4',motion_ready:true,motion_locked:true},spindle:true,coolant:false});h.run();
   for(const id of ['home','park','probe','coolant'])assert.equal(h.context.$(id).disabled,true,id);assert.ok(h.drives.every(button=>button.disabled));
   for(const id of ['stop','spindle','distance','speed'])assert.equal(h.context.$(id).disabled,false,id);
   assert.equal(h.context.touchState.can_control,false);assert.equal(h.context.memory.idle,true);assert.equal(h.context.settings.canSave,false);assert.equal(h.context.tools.canSave,false);assert.equal(h.context.state.can_control,true);
-  assert.equal(h.context.$('mode').textContent,'Online');assert.equal(h.context.$('link-label').textContent,'Gesperrt');
+  assert.equal(h.context.$('mode').textContent,'Online');assert.equal(h.context.$('mode').dataset.connection,'online');
   h.state({spindle:false});h.run();assert.equal(h.context.settings.canSave,true);assert.equal(h.context.tools.canSave,true);
   h.state({controller:{runtime:'esp32-p4',motion_ready:true,motion_locked:false},spindle:false});h.run();assert.equal(h.context.$('home').disabled,false);assert.equal(h.context.touchState.can_control,true);
 });

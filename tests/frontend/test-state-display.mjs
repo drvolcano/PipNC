@@ -241,11 +241,11 @@ test('transport resync retains the last MAN picture and numbers as stale until a
     window:{PipNcPrograms:{displaySynchronized:value=>fresh.push(value)}},
     renderPositions(){},renderMachine(){nodes.get('machine-graphic').picture='post-barrier';},renderSignals(){},renderDiagnostics(){}});
   runInContext(source.slice(source.indexOf('function syncPositionDisplay('),source.indexOf('const stateDisplay=')),c);
-  runInContext(source.slice(source.indexOf('function headerStateLabels('),source.indexOf('function createStateDisplay(')),c);
+  runInContext(source.slice(source.indexOf('function paintConnectionLabels('),source.indexOf('function createStateDisplay(')),c);
   for(const axis of ['X','Y','Z'])c.$('rel-'+axis);
   c.syncPositionDisplay(true,false);assert.equal(nodes.get('panel').dataset.displayStale,'true');
   for(const axis of ['X','Y','Z'])assert.equal(nodes.get('rel-'+axis).textContent,'last value');
-  assert.match(nodes.get('link-label').textContent,/Synchronisiere/);assert.deepEqual(fresh,[false]);
+  assert.match(nodes.get('reference-label').textContent,/synchronisiert/);assert.deepEqual(fresh,[false]);
   c.syncPositionDisplay(false,false);assert.equal(nodes.get('panel').dataset.displayStale,'true');
   c.paintState();assert.equal(nodes.get('machine-graphic').picture,'post-barrier');
   assert.equal(nodes.get('machine-graphic').style.visibility,'');assert.equal(nodes.get('panel').dataset.displayStale,'false');assert.deepEqual(fresh,[false,true]);

@@ -47,7 +47,7 @@ typedef struct {
     bool preserve_reference,pending,detached;
 } NCConfiguration;
 typedef struct {uint64_t generation,id,epoch;char owner[33];bool active;} ProgramClaim;
-enum { STOP_NC=1U, STOP_MASTER=3U, STOP_SERVICE_CLEANUP=4U };
+enum { STOP_NC=1U, STOP_CLOSE_BUS=2U, STOP_MASTER=STOP_NC|STOP_CLOSE_BUS, STOP_SERVICE_CLEANUP=4U };
 typedef struct {uint64_t revision,next_event_id,retry_due_us,cleanup_epoch;bool armed,episode,automatic_cleanup;} BusService;
 typedef struct {bool have_sample,power_episode,unexpected_drive_error,reset_needed,reset_pending,reset_attempted;uint8_t last_mask;uint64_t reset_epoch;} DIService;
 static LifecycleAdmission lifecycle;
@@ -1391,7 +1391,7 @@ static void realtime_worker(void *arg) {
     for(;;){
         const unsigned stop=atomic_exchange_explicit(&stop_requested,0,memory_order_acq_rel);
         if(stop){
-            const bool close_bus=(stop&2U)||!running||shadow_running;
+            const bool close_bus=(stop&STOP_CLOSE_BUS)||!running||shadow_running;
             if(close_bus&&running){ESP_ERROR_CHECK(gptimer_stop(timer));running=false;}
             portENTER_CRITICAL(&state_lock);
             uint32_t stopped_shadow=state.shadow_active&&!shadow_preparing&&shadow_cleanup_revision!=shadow_revision?shadow_revision:0;
@@ -1510,27 +1510,34 @@ static void realtime_worker(void *arg) {
             portEXIT_CRITICAL(&state_lock);continue;
         }
         const int64_t begin=esp_timer_get_time();
-        if(atomic_load(&stop_requested))continue;
-        const bool stopped_nc=nc_stopping;nc_stopping=false;
-        if(stopped_nc&&!runtime_nc_stopped()){
-            runtime_fault(p4_message(P4_MSG_RUNTIME_NC_STOP_REJECTED));ESP_ERROR_CHECK(gptimer_stop(timer));running=false;runtime_stopped(p4_message(P4_MSG_RUNTIME_NC_STOP_REJECTED));continue;
-        }
-        override_commands();
+        if(atomic_load(&stop_requested)&STOP_CLOSE_BUS)continue;
+        bool stopped_nc=nc_stopping;nc_stopping=false;
+        if(!stopped_nc)override_commands();
         if(!shadow_running){
             const uint64_t now=(uint64_t)begin;
-            portENTER_CRITICAL(&state_lock);bool expired=owner_token[0]&&now>=owner_until;if(expired)request_stop_locked();portEXIT_CRITICAL(&state_lock);
-            if(expired&&controller.enable_mask){
-                runtime_timing_record(begin,0,(uint64_t)(esp_timer_get_time()-begin),0);
-                portENTER_CRITICAL(&state_lock);state.runtime_error=p4_message(P4_MSG_RUNTIME_OWNER_EXPIRED);portEXIT_CRITICAL(&state_lock);continue;
+            portENTER_CRITICAL(&state_lock);
+            if(owner_token[0]&&now>=owner_until){
+                request_stop_locked();
+                if(controller.enable_mask)state.runtime_error=p4_message(P4_MSG_RUNTIME_OWNER_EXPIRED);
             }
-            if(!stopped_nc)owner_commands();
+            portEXIT_CRITICAL(&state_lock);
+            if(!stopped_nc&&!atomic_load(&stop_requested))owner_commands();
+            /* NC STOP can arrive after the timer wake or come from lease expiry
+             * above. Withdraw movement and still exchange the PDO on this tick.
+             * Only consume the exact NC flag, never a concurrent master stop. */
+            unsigned pending_stop=STOP_NC;
+            if(atomic_compare_exchange_strong_explicit(&stop_requested,&pending_stop,0,memory_order_acq_rel,memory_order_acquire)){
+                stopped_nc=true;xQueueReset(commands);
+            }
+            if(stopped_nc&&!runtime_nc_stopped()){
+                runtime_fault(p4_message(P4_MSG_RUNTIME_NC_STOP_REJECTED));ESP_ERROR_CHECK(gptimer_stop(timer));running=false;runtime_stopped(p4_message(P4_MSG_RUNTIME_NC_STOP_REJECTED));continue;
+            }
         }
-        if(atomic_load(&stop_requested))continue;
+        if(atomic_load(&stop_requested)&STOP_CLOSE_BUS)continue;
         const int64_t bus_begin=esp_timer_get_time();
         p4_master_cycle();P4MasterSnapshot current;p4_master_snapshot(&current);
         const int64_t bus_end=esp_timer_get_time();
         const uint64_t bus_us=(uint64_t)(bus_end-bus_begin),control_prefix_us=(uint64_t)(bus_begin-begin);
-        if(atomic_load(&stop_requested))continue;
         if(current.state!=P4_MASTER_OPERATIONAL){
             runtime_timing_record(begin,bus_us,control_prefix_us,0);
             ESP_ERROR_CHECK(gptimer_stop(timer));running=false;
@@ -1540,6 +1547,7 @@ static void realtime_worker(void *arg) {
             p4_master_diagnose_fault();publish_master();publish_control();
             if(shadow_running){p4_shadow_abort(&shadow,p4_message(P4_MSG_RUNTIME_BUS_FAULT));shadow_running=false;shadow_retire(shadow_revision);}continue;
         }
+        if(atomic_load(&stop_requested))continue;
         observe_external_inputs(&current,!shadow_running);
         if(atomic_load(&stop_requested))continue;
         bool control_failed=false;P4Message control_error={0};

@@ -134,7 +134,7 @@ const PipNcStatusText=(()=>{
     5010:"Ausgeführte Prüfbahn deckt die erforderlichen Fälle nicht ab.",
     5011:"Virtuelle Echtzeitprüfung überschreitet ihre Zeitgrenze.",
     5012:"Zeitabstand der virtuellen Echtzeitprüfung ist ungültig.",
-    6001:'BOOT',6002:'EtherCAT-Ausfall',6003:'Abschaltzweig offen',6004:'Maschine ausgeschaltet',6005:'Antriebsreset abgelehnt',6006:'1-ms-Timer: Termin ausgefallen',
+    6001:'Start in CORE bestätigen',6002:'EtherCAT-Ausfall',6003:'Abschaltzweig offen',6004:'Maschine ausgeschaltet',6005:'Antriebsreset abgelehnt',6006:'1-ms-Timer: Termin ausgefallen',
     6007:'Startprüfung fehlgeschlagen',6008:'Seite neu laden.',6009:'CPU1-Echtzeitprüfung mit Nullausgängen läuft.',6010:'Rechentest läuft',6011:'Keine aktuellen Busdaten.',
     6012:'Bewegungsparameter fehlen',6013:'Regler nicht konfiguriert',6014:'CPU1-Echtzeitprüfung noch nicht bestätigt',6015:'Fahrgrenzen noch nicht bestätigt',6016:'Antriebswarnung',6017:'Echtzeitprüfung konnte nicht vorbereitet werden',
     7001:'Externer Stopp',7002:'Bahnplanung für Echtzeitprüfung fehlgeschlagen',7003:'Programmzuordnung nicht mehr aktuell',7004:'Tempoänderung nicht mehr aktuell',
@@ -1770,18 +1770,14 @@ function render(next) {
   // state. Expensive position/SVG painting uses only the latest state below.
   renderStatus();controls();
 }
-function headerStateLabels(view,fresh,syncing=false) {
-  const controller=view?.controller??{},diagnosis=controller.diagnostics;
-  const mode=!fresh||!view?'Offline':view.mode!=='live'?'Simulation':controller.runtime==='esp32-p4'?'Online':diagnosis?.state==='fault'?'Störung':
-    view.hardware_connected===true?'Online':view.busy?'Beschäftigt':'Störung';
-  return {mode,link:fresh&&!syncing&&view?.can_control?(controller.motion_locked===true?'Gesperrt':'Freigegeben'):'Anzeige'};
-}
 function paintConnectionLabels(fresh=isFresh()) {
-  const labels=headerStateLabels(state,fresh,stateDisplay.syncing());
   const stable=typeof connectionToast==='undefined'||connectionToast.transportFresh();
-  if(!stable&&labels.mode==='Online')labels.mode='Offline';
-  if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired){labels.mode='Seite neu laden';labels.link='Anzeige';}
-  for(const [id,text] of [['mode',labels.mode],['link-label',labels.link]])if($(id).textContent!==text)$(id).textContent=text;
+  const online=fresh&&state&&!stateDisplay.syncing()&&stable&&!(typeof uiReloadRequired!=='undefined'&&uiReloadRequired);
+  const indicator=$('mode');
+  const text=online?'Online':'Offline';
+  if(indicator.textContent!==text)indicator.textContent=text;
+  indicator.dataset.connection=online?'online':'offline';
+  if(online)indicator.title='';
 }
 function paintState() {
   if(!state)return;
@@ -1790,7 +1786,6 @@ function paintState() {
   paintConnectionLabels();
   renderSignals(state.monitor);
   renderDiagnostics();
-  $("link-dot").classList.toggle("online",isFresh()&&(typeof connectionToast==='undefined'||connectionToast.transportFresh()));
   renderPositions();
   renderMachine();
   $('machine-graphic').style.visibility='';
@@ -1880,7 +1875,6 @@ function syncPositionDisplay(waiting,failed) {
   window.PipNcPrograms?.displaySynchronized?.(!waiting,{retain:true});
   if(waiting){
     $('reference-label').textContent=failed?'Anzeige nicht synchron · neu laden':'Anzeige wird synchronisiert …';
-    $('link-label').textContent=failed?'Anzeige nicht synchron':'Synchronisiere Anzeige …';
   }
   controls();renderStatus();
 }
@@ -1891,12 +1885,10 @@ const stateDisplay=createStateDisplay({now:()=>performance.now(),frame:callback=
 function connect() {
   if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)return;
   const scheme = location.protocol === "https:" ? "wss" : "ws";
-  $("link-label").textContent = "Verbinde …";
   try {
     socket = new WebSocket(`${scheme}://${location.host}/ws${observerOnly?'?observe=1':''}`);
   } catch (error) {
-    $("link-label").textContent = "Verbindung blockiert";
-    $("link-label").title = String(error);
+    $("mode").title = `Verbindung blockiert: ${error}`;
     controls();
     setTimeout(connect,3000);
     return;
@@ -1905,7 +1897,7 @@ function connect() {
   stateDisplay.reset();
   const connectTimeout = setTimeout(() => {
     if (attempt === socket && (!lastStateAt || performance.now()-lastStateAt>3000)) {
-      $("link-label").textContent = "Keine Serverantwort";
+      $("mode").title = "Keine Serverantwort";
       attempt.close();
     }
   },3000);
@@ -1949,16 +1941,14 @@ function connect() {
     window.PipNcPrograms?.updateState(null,{details:false});
     stateDisplay.reset();
     if (activeJog) { activeJog.button.classList.remove("held"); activeJog = null; }
-    $("link-dot").classList.remove("online"); $("link-label").textContent = "Getrennt";
     $("latency").textContent = "WebSocket · — ms";
     lastStateAt = 0;
     renderStatus();
-    $("mode").textContent = "Offline";
     $('reference-label').textContent='Letzter Stand · Verbindung fehlt';
     controls();
     if(!(typeof uiReloadRequired!=='undefined'&&uiReloadRequired))setTimeout(connect, 1500);
   };
-  socket.onerror = () => {if(attempt===socket)$("link-label").textContent = "Verbindungsfehler";};
+  socket.onerror = () => {if(attempt===socket)$("mode").title = "Verbindungsfehler";};
 }
 $("stop").onclick = () => stopAll();
 

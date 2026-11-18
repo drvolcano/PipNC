@@ -6,7 +6,9 @@ Vertrag vom17.11.2026 für den ESP32-P4. Der Bereitstellungsnachweis steht im
 Core und EtherCAT sind dauerlaufende Basisdienste. Die Verbindung der GUI zu
 PipNC, der Zustand der Anschaltung, die Bedienhoheit und der NC-Ablauf sind
 getrennte Zustände. „Online“ beschreibt ausschließlich die aktuelle Verbindung
-der GUI zur Steuerung. Ein gesperrtes Bedienfenster beendet keinen Basisdienst.
+der GUI zur Steuerung. „Offline“ erscheint im gleichen Feld mit rotem Hintergrund.
+Die Bedientaste zeigt die Bedienfreigabe. Ein gesperrtes Bedienfenster beendet
+keinen Basisdienst.
 
 ## CORE-Zustand und Statusbits
 
@@ -36,6 +38,7 @@ und die eigene Bedienhoheit. Ein neuerer Ausfall darf dadurch nicht verschwinden
 Quittieren setzt weder Bezug noch Antriebsfreigabe noch einen alten Auftrag zurück.
 Nicht quittierpflichtige Bedingungen haben keinen GUI-Quittierknopf.
 Meldungen und ihre Quittierung gehören nach CORE; CAT zeigt aktuelle Bus-/PDO-Daten.
+Solange das Startereignis auf Bestätigung wartet, verweist die Statuszeile auf CORE.
 
 ## Bediensperre und STOP
 
@@ -47,7 +50,9 @@ Ausschalten bleiben möglich; Fortsetzen ist ein neuer Bewegungsstart.
 Ein eigener Handkontakt wird beim Sperren gezielt losgelassen.
 
 NC-STOP verwirft Fahrt, Bezug und Bewegungs-/AUX-Anforderungen. Der gesunde EtherCAT-Zyklus und
-seine native Überwachung laufen weiter. Erst der ausdrückliche Wartungsauftrag
+seine native Überwachung laufen weiter. Wenn die Bedienverbindung abbricht oder
+ihr Heartbeat abläuft, übernimmt der Worker den NC-STOP noch im fälligen Buszyklus.
+Erst der ausdrückliche Wartungsauftrag
 `master_stop` unter CAT beendet den Master und sperrt den automatischen
 Wiederanlauf bis zu einem ausdrücklichen Start. Raw `/api/stop` bleibt dieser
 Wartungsauftrag. Echte Bus-/Timing-/Counter-/Ausgangsinvarianten behalten ihre

@@ -162,6 +162,8 @@ static uint32_t p4_raw_drops(void){return 0;}
 static uint32_t ulTaskNotifyTake(int clear,unsigned timeout){
     CHECK(clear==pdTRUE);if(!timeout)return 0;CHECK(timeout==100);notify_calls++;
     if(scene==DIRECT_BOOT_RUNNING||scene==DIRECT_BOOT_MAINT||scene==DIRECT_BOOT_DI2_LOW)mock_now+=1000;
+    if(scene==NC_SERVICE_RELEASE||scene==OWNER_EXPIRY)mock_now+=1000;
+    if(scene==NC_SERVICE_RELEASE&&notify_calls==2){CHECK(master_cycles==1&&controller.enable_mask==7);p4_runtime_release(owner_token);}
     return scene==MISSED_TICK?0:1;
 }
 static int xQueueReceive(void *queue,void *item,unsigned wait){
@@ -278,7 +280,14 @@ int p4_master_recover_drives(void){
 bool p4_master_motion_permission(bool enabled){CHECK(!enabled);old_recovery_stage=false;permission_off++;return true;}
 void p4_master_stop(void){master_stops++;master_opened=false;}
 void p4_master_diagnose_fault(void){}
-void p4_master_cycle(void){CHECK(!old_recovery_stage);master_cycles++;if(scene==PUBLICATION_COST||scene==TIMING_LOCK_COST||scene==CONTROL_BUDGET||scene==SHADOW_BUDGET||scene==CONTROL_FAIL||scene==BUS_FAIL||scene==TIMING_SUCCESS||scene==CONTROL_FAIL_BUDGET||scene==SHADOW_FAIL_BUDGET)mock_now+=200;}
+void p4_master_cycle(void){
+    CHECK(!old_recovery_stage);master_cycles++;
+    if(scene==NC_SERVICE_RELEASE||scene==OWNER_EXPIRY){
+        CHECK(master_cycles==(unsigned)notify_calls);
+        if(scene==OWNER_EXPIRY||notify_calls==2)CHECK(permission_off==1&&!controller.enable_mask&&!controller.home.reference_mask);
+    }
+    if(scene==PUBLICATION_COST||scene==TIMING_LOCK_COST||scene==CONTROL_BUDGET||scene==SHADOW_BUDGET||scene==CONTROL_FAIL||scene==BUS_FAIL||scene==TIMING_SUCCESS||scene==CONTROL_FAIL_BUDGET||scene==SHADOW_FAIL_BUDGET)mock_now+=200;
+}
 void p4_master_snapshot(P4MasterSnapshot *out){
     memset(out,0,sizeof(*out));out->state=master_opened?P4_MASTER_OPERATIONAL:P4_MASTER_STOPPED;out->opened=out->mapped=out->link_up=master_opened;out->last_wkc=P4_MASTER_EXPECTED_WKC;out->aggregate_al_state=8;out->discovered_slaves=P4_MASTER_SLAVES;out->actuators_off=true;out->all_outputs_zero=!master_opened;out->outputs[0]=master_opened?P4_MASTER_ALIVE_MASK:0;out->di_valid=true;out->digital_inputs=3;out->inputs_valid=true;out->sample_time_us=(uint64_t)mock_now;
     if(scene==DIRECT_BOOT_DI2_LOW)out->digital_inputs=1;
@@ -321,7 +330,7 @@ int p4_control_step(P4Control *c,const P4ControlInput *input,P4ControlOutput *ou
         if(!service_stop_injected){
             service_stop_injected=true;c->enable_mask=c->home.reference_mask=7;c->raw_count[0]=12345;c->previous_references=1;c->phase_debt[0]=3.;
             strcpy(owner_token,"current-service-owner");owner_until=(uint64_t)mock_now+2000000;
-            if(scene==NC_SERVICE_RELEASE)p4_runtime_release(owner_token);else CHECK(p4_runtime_command(scene==MASTER_SERVICE_STOP?P4_MASTER_STOP:P4_STOP,&(PipNcDiagnostic){0}));
+            if(scene!=NC_SERVICE_RELEASE)CHECK(p4_runtime_command(scene==MASTER_SERVICE_STOP?P4_MASTER_STOP:P4_STOP,&(PipNcDiagnostic){0}));
             if(scene==NC_SERVICE_OFFLINE_CONFIG)state.control_configured=false;
         }else{
             CHECK(timer_running&&master_opened&&!master_stops&&permission_off==1&&!c->enable_mask&&!c->home.reference_mask&&!owner_token[0]);
