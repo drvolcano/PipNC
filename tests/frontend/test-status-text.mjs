@@ -38,8 +38,8 @@ test('NONE, unknown IDs, child reasons and malformed inputs never turn into nati
 });
 test('phase and controller-mode labels are a separate numeric presentation contract',()=>{
   const header=readFileSync(new URL('../../src/firmware/main/p4_messages.h',import.meta.url),'utf8');
-  const entries=Array.from(header.matchAll(/P4_PHASE_([A-Z0-9_]+)\s*=\s*(\d+)/g),match=>({name:match[1],id:Number(match[2])}));assert.equal(entries.length,29);
-  for(const {id,name} of entries)assert.ok(catalog.phase(id).length>0,name);
+  const entries=Array.from(header.matchAll(/P4_PHASE_([A-Z0-9_]+)\s*=\s*(\d+)/g),match=>({name:match[1],id:Number(match[2])}));assert.equal(entries.length,32);
+  for(const {id,name} of entries)assert.notEqual(catalog.phase(id),'Phase '+id,name);
   assert.equal(catalog.phase(12),'Laden');assert.equal(catalog.phase(28),'Vorbereiten');assert.equal(catalog.phase(999),'Phase 999');
   for(let mode=0;mode<9;mode++)assert.ok(catalog.mode(mode).length>0);
   assert.equal(catalog.mode(4),'Halten');assert.equal(catalog.mode(999),'Reglermodus 999');assert.equal(catalog.phase(null),'—');
