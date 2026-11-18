@@ -6,6 +6,16 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.34/UI12 ist per WLAN-OTA auf dem Rev3-ESP32 bereitgestellt.**
+In PAR stehen Navigation und gewählter Gruppentitel in eigenen Brackets.
+Die bestehende Statuszeile übernimmt Ablauf, Verbindungs- und Ladehinweise.
+CORE zeigt vier feste OK-Zeilen. Der gemeinsame Knopf „Quittieren“ nutzt
+die vom Server freigegebene Ereignis-ID. Chrome prüfte das Layout bei
+1280 und 390 Pixel, den Leerlauftext, die Ansicht CODE, die OK-Tabelle und
+einen Verbindungsabbruch ohne Einblendung. Die Zuordnung der Quittierung
+wurde offline geprüft. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.34.json`.
+
 **0.3.32/UI12 ist per WLAN-OTA auf dem Rev3-ESP32 bereitgestellt.**
 Chrome zeigte **Netzwerk** als Gruppe in PAR neben **Achsen** und **Referenz**.
 Der Tab lud und erlaubte Eingaben in einer Sitzung ohne Bewegungsfreigabe.
