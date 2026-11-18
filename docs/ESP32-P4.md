@@ -6,7 +6,16 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.3.46 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
+**0.3.47 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
+Bei gleichzeitig offenen CORE-Meldungen haben Hardwarestörungen und offene
+EtherCAT-Ausfälle Vorrang. Es folgen der offene Abschaltzweig, „Start
+quittieren“ und „Maschine ausgeschaltet“. Der gemeinsame Quittieren-Button
+übernimmt die Ereignis-ID der angezeigten, quittierbaren Meldung.
+Nach dem Neustart stand bei ausgeschalteter Maschine „Start quittieren“ in
+der Statuszeile. EtherCAT war in OP mit WKC 12. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.47.json`.
+
+**0.3.46 war zuvor auf dem Rev3-ESP32 an der Maschine installiert.**
 Online/Offline und das Meldungsfeld haben dieselbe Schrifthöhe und Ausrichtung.
 Offline, Veraltet und Störung verwenden dieselben Rottöne. Bei der CORE-Meldung
 „Maschine ausgeschaltet“ erscheint im Bedienfeld „Ausgeschaltet“ in Amber.
