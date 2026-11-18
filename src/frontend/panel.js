@@ -1005,13 +1005,15 @@ window.PipNcControlGate=(()=>{
   function paint(){
     const root=get('control-shell');if(!root||!slider)return;
     const hasControl=owned(),native=nativePolicy();
-    const startsLocked=motionLocked()||pending==='release_control',locked=!hasControl||startsLocked;root.classList.toggle('control-locked',locked);
-    root.classList.toggle('motion-locked',hasControl&&startsLocked);
+    const startsLocked=motionLocked()||pending==='release_control',locked=!hasControl||startsLocked;
     const recovering=!!view?.capabilities?.recover,acknowledgeId=coreAcknowledgement(view);
     const fault=recovering||(native&&view.controller.core_state==='STOP')||!!view?.controller?.core_ack_required_bits||!!acknowledgeId;
     const kind=locked?'locked':fault?'fault':'ready';
+    const pauseSlot=hasControl&&startsLocked&&!fault;
+    root.dataset.state=kind;
+    root.classList.toggle('motion-locked',pauseSlot);
     const showAcknowledgement=kind==='fault'&&(native?!!acknowledgeId:recovering);
-    const nextPresentation=JSON.stringify([kind,hasControl,showAcknowledgement,view?.controller?.epoch,acknowledgeId,native?Object.keys(view.controller.permissions??{}).sort().map(key=>[key,view.controller.permissions[key]?.allowed===true]):null]);
+    const nextPresentation=JSON.stringify([kind,pauseSlot,showAcknowledgement,view?.controller?.epoch,acknowledgeId,native?Object.keys(view.controller.permissions??{}).sort().map(key=>[key,view.controller.permissions[key]?.allowed===true]):null]);
     if(nextPresentation!==presentation){presentation=nextPresentation;presentationGeneration++;}
     const hidePrograms=!hasControl||fault;
     const programs=root.querySelector('.program-shell');if(programs){programs.style.visibility=hidePrograms?'hidden':'';programs.inert=hidePrograms;programs.setAttribute('aria-hidden',String(hidePrograms));}
@@ -1033,13 +1035,17 @@ window.PipNcControlGate=(()=>{
     const stop=get('stop'),programs=document.querySelector('.program-shell');
     const shell=document.createElement('div');shell.id='control-shell';shell.className='control-shell';shell.setAttribute('aria-label','Bedienfreigabe und Steuerung');stop.before(shell);
     controlGestureGuard(shell,()=>presentationGeneration);
-    if(programs)shell.append(programs);
-    const recover=get('recover');if(recover){recover.classList.add('control-recover');shell.append(recover);}
-    shell.append(get('control-fault'));
+    const area=document.createElement('div');area.className='control-area';
+    const actions=document.createElement('div');actions.className='control-actions';
+    if(programs)actions.append(programs);
+    const recover=get('recover');if(recover){recover.classList.add('control-recover');actions.append(recover);}
+    actions.append(get('control-fault'));
     const lock=document.createElement('button');lock.id='control-lock';lock.type='button';lock.className='control-lock';lock.setAttribute('aria-label','Neue Bewegungen sperren');lock.title='Neue Bewegungen sperren';lock.innerHTML='<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5ZM12 14v4"/></svg><small>Lock</small>';lock.hidden=true;
     lock.onclick=()=>{if(!owned()||pending||nativePolicy()&&!window.PipNcPermissions.allowed(view,'release_control'))return;api.endManual();pending='release_control';requestedAt=performance.now();if(!api.command('release_control'))pending=null;paint();api.changed();};
     const old=get('claim');slider=slideToConfirm('claim','Bedienen',claim);
-    old.replaceWith(slider.node);shell.append(slider.node,get('home'),lock,stop);paint();
+    old.replaceWith(slider.node);
+    area.append(actions,get('home'),lock,slider.node);
+    shell.append(area,stop);paint();
   }
   return {mount,busy:()=>!!pending,
     commandSent(id,action){if(action===pending)replyId=id;},

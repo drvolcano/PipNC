@@ -297,11 +297,13 @@ html[data-theme="system"] .nav-tools {padding-right:5px}
 html[data-theme="system"] .topbar #message.motion-limit {background:#8b2e22;color:#fff4ed}
 
 /* Claim shares the transport area; STOP stays at its right edge in every state. */
-.control-shell {grid-column:2;display:grid;grid-template-columns:minmax(0,1fr) 50px 50px 64px;gap:8px;align-items:start;position:relative;min-height:68px}
-.control-shell .program-shell {grid-column:1;grid-row:1}
-.control-recover,.control-fault {grid-column:1 / 3;grid-row:1}
+.control-shell {grid-column:2;display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:8px;align-items:start;position:relative;min-height:68px}
+.control-area {display:grid;grid-column:1;grid-row:1;grid-template-columns:minmax(0,1fr) 50px 50px;gap:inherit;align-items:start}
+.control-actions {display:grid;grid-column:1;grid-row:1;min-width:0}
+.control-actions > * {grid-area:1 / 1}
+.control-shell[data-state="fault"] .control-actions {grid-column:1 / 3}
 .control-recover {width:100%;height:50px;min-height:50px;padding:8px;font-size:14px;font-weight:700;background:#3b320e;color:var(--amber)}
-.control-fault {align-self:center;font-size:14px;color:var(--amber)}
+.control-fault {min-height:50px;align-content:center;font-size:14px;color:var(--amber)}
 @media(hover:hover) and (pointer:fine){.control-recover:hover:not(:disabled) {background:#514419}}
 .control-recover:active:not(:disabled) {background:var(--amber);color:var(--bg)}
 .control-recover:disabled {background:#29240f;color:#9f9147}
@@ -309,14 +311,14 @@ html[data-theme="system"] .control-recover {background:#fff0c2;border-color:#a76
 @media(hover:hover) and (pointer:fine){html[data-theme="system"] .control-recover:hover:not(:disabled) {background:#ffe39a}}
 html[data-theme="system"] .control-recover:active:not(:disabled) {background:#925600;color:#fff}
 .control-recover[hidden],.control-fault[hidden] {display:none}
-.control-shell .shell-stop {grid-column:4;grid-row:1}
+.control-shell .shell-stop {grid-column:2;grid-row:1}
 .shell-home,.control-lock {grid-row:1;width:100%;height:50px;min-height:50px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:3px}
 .shell-home {grid-column:2}.control-lock {grid-column:3}
 .shell-home[hidden],.control-lock[hidden] {display:none}
 .shell-home .icon,.control-lock .icon {width:23px;height:23px}.shell-home small,.control-lock small {font-size:10px}
 #claim.confirm-slider {grid-column:1 / 4;grid-row:1}
 .control-shell.motion-locked #claim.confirm-slider {grid-column:1 / 3}
-.control-shell.motion-locked .program-shell {grid-column:3}
+.control-shell.motion-locked .control-actions {grid-column:3}
 .control-shell.motion-locked .program-shell .tile:first-child {display:none}
 .confirm-slider {position:relative;height:50px;background:var(--control);border:1px solid var(--faint);overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;cursor:ew-resize}
 .confirm-slider[hidden] {display:none}.confirm-slider[aria-disabled="true"] {cursor:default;opacity:.65}
@@ -335,7 +337,8 @@ html[data-theme="system"] .control-shell {background:var(--bg)}
 @media(max-width:600px){
   .pip-app {--coord-label-width:clamp(18px,5vw,30px);--coord-label-size:clamp(14px,4vw,20px)}
   .coordinates {gap:8px;margin-inline:0}
-  .control-shell {grid-template-columns:minmax(0,1fr) 44px 44px 56px;gap:6px}
+  .control-shell {grid-template-columns:minmax(0,1fr) 56px;gap:6px}
+  .control-area {grid-template-columns:minmax(0,1fr) 44px 44px}
   .control-shell .shell-stop {width:100%}
 }
 

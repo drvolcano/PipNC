@@ -37,6 +37,9 @@ Verdrahtung und Schrittmotortreiber nur bei einem ausdrücklichen Bezug laden.
   „Kein Ablauf aktiv“ ist der neutrale Leerlauftext für das sonst leere Feld.
   Bei entsperrter Bedienung zeigt der Platz für „Quittieren“ den Hinweis
   „Störung“, solange die Meldung noch nicht quittiert werden kann.
+  Programmknöpfe, „Quittieren“ und „Störung“ nutzen denselben Platz.
+  Bedienknöpfe und Lock teilen sich die Fläche mit dem Bedienen-Schieber.
+  STOP steht unabhängig davon rechts.
   Layout und Brackets bleiben auch bei wechselndem Status stabil. HLP ist eine Befehlsreferenz.
 - Bedienereingaben exakt übernehmen oder begründet ablehnen. Referenzschutz,
   Grenzrevision, Achszuordnung und Betriebsparameter bewahren. Gespeicherte

@@ -5,11 +5,11 @@ const source=readFileSync(new URL('../../src/frontend/panel.js',import.meta.url)
 function harness(){
  let now=0,id=0,manualEnds=0;const nodes=new Map(),commands=[];
  class Node{
-  constructor(){this.listeners=new Map();this.children=[];this.attributes={};this.hidden=false;this.disabled=false;this.clientWidth=180;this.captured=new Set();this.style={setProperty:(key,value)=>{this.attributes[key]=value;}};const classes=new Set();this.classList={add:key=>classes.add(key),toggle:(key,on)=>on?classes.add(key):classes.delete(key)};}
+  constructor(){this.listeners=new Map();this.children=[];this.attributes={};this.dataset={};this.hidden=false;this.disabled=false;this.clientWidth=180;this.captured=new Set();this.style={setProperty:(key,value)=>{this.attributes[key]=value;}};const classes=new Set();this.classList={add:key=>classes.add(key),toggle:(key,on)=>on?classes.add(key):classes.delete(key)};}
   set id(value){this._id=value;nodes.set(value,this);}get id(){return this._id;}
   set innerHTML(html){for(const [,id] of html.matchAll(/id="([^"]+)"/g)){const n=new Node();n.id=id;this.children.push(n);}}
   setAttribute(key,value){this.attributes[key]=String(value);}append(...children){this.children.push(...children);}before(){}replaceWith(){}
-  querySelector(selector){return this.children.find(node=>selector==='.'+node.className)??null;}
+  querySelector(selector){return this.children.find(node=>selector==='.'+node.className)??this.children.map(node=>node.querySelector(selector)).find(Boolean)??null;}
   addEventListener(type,callback){this.listeners.set(type,callback);}getBoundingClientRect(){return {left:0,top:0,width:180,height:50};}
   setPointerCapture(id){this.captured.add(id);}hasPointerCapture(id){return this.captured.has(id);}releasePointerCapture(id){this.captured.delete(id);this.emit('lostpointercapture',{pointerId:id});}
   emit(type,values={}){this.listeners.get(type)?.({button:0,isPrimary:true,pointerId:1,clientX:20,clientY:20,preventDefault(){},...values});}
@@ -42,13 +42,23 @@ test('Lock ends only manual gestures and permits an owned unlock without hiding 
  h.update(true,true,false,false,true,true);assert.equal(h.slider.hidden,false);assert.equal(h.gate.busy(),false);assert.equal(h.get('claim-caption').textContent,'Entsperren');assert.equal(h.programs.style.visibility,'');assert.equal(h.get('home').hidden,true);
  h.drag();assert.deepEqual(h.commands.map(x=>x.action),['release_control','take_control']);h.update(true,true,false,false,true,true);assert.equal(h.gate.busy(),true,'old owned-but-locked echoes do not acknowledge unlock');
  h.update(true,true,false,false,false,false);assert.equal(h.gate.busy(),false);assert.equal(h.slider.hidden,true);assert.equal(h.programs.inert,false);assert.equal(h.manualEnds(),1);
- const css=readFileSync(new URL('../../src/frontend/pages.css',import.meta.url),'utf8');assert.match(css,/\.control-shell\.motion-locked #claim\.confirm-slider\s*\{grid-column:1 \/ 3\}/);assert.match(css,/\.control-shell\.motion-locked \.program-shell\s*\{grid-column:3\}/);
+ const css=readFileSync(new URL('../../src/frontend/pages.css',import.meta.url),'utf8');assert.match(css,/\.control-shell\.motion-locked #claim\.confirm-slider\s*\{grid-column:1 \/ 3\}/);assert.match(css,/\.control-shell\.motion-locked \.control-actions\s*\{grid-column:3\}/);
 });
 test('backend rejection restores the locked slider',()=>{const h=harness();h.drag();h.gate.reply(h.commands[0].id,false);assert.equal(h.gate.busy(),false);assert.equal(h.slider.attributes['aria-valuenow'],'0');assert.equal(h.slider.hidden,false);});
 test('Enter and Space cannot unlock with a single key press',()=>{const h=harness();for(const key of ['Enter',' ']){h.slider.emit('keydown',{key});h.slider.emit('keyup',{key});}assert.equal(h.commands.length,0);});
 test('keyboard requires deliberate repeated right arrows',()=>{const h=harness();for(let i=0;i<10;i++)h.slider.emit('keydown',{key:'ArrowRight'});h.slider.emit('keyup',{key:'ArrowRight'});assert.deepEqual(h.commands.map(x=>x.action),['take_control']);});
 test('a quick complete swipe remains valid without a timing hurdle',()=>{const h=harness();h.drag({duration:50});assert.deepEqual(h.commands.map(x=>x.action),['take_control']);});
-test('recovery uses the upper program slot while Stop and Lock stay available',()=>{const h=harness();h.update(true,true,false,true);assert.ok(h.get('control-shell').children.includes(h.get('recover')));assert.equal(h.get('recover').hidden,false);assert.equal(h.get('home').hidden,true);assert.equal(h.programs.style.visibility,'hidden');assert.equal(h.programs.inert,true);assert.equal(h.get('stop').hidden,false);assert.equal(h.get('control-lock').hidden,false);assert.equal(h.commands.length,0);});
+test('program controls, acknowledgement and the fault hint share one slot beside Lock',()=>{
+ const h=harness();h.update(true,true,false,true);
+ const shell=h.get('control-shell'),area=shell.querySelector('.control-area'),actions=area.querySelector('.control-actions');
+ assert.deepEqual(actions.children,[h.programs,h.get('recover'),h.get('control-fault')]);
+ assert.ok(area.children.includes(h.get('control-lock'))&&area.children.includes(h.slider));
+ assert.deepEqual(shell.children,[area,h.get('stop')]);
+ assert.equal(h.get('recover').hidden,false);assert.equal(h.get('home').hidden,true);
+ assert.equal(h.programs.style.visibility,'hidden');assert.equal(h.programs.inert,true);
+ assert.equal(h.get('stop').hidden,false);assert.equal(h.get('control-lock').hidden,false);
+ assert.equal(h.commands.length,0);
+});
 test('recovery still requires the deliberate control grant',()=>{const h=harness();h.update(false,true,false,true);assert.equal(h.get('recover').hidden,true);assert.equal(h.slider.hidden,false);assert.equal(h.get('stop').hidden,false);assert.equal(h.commands.length,0);});
 test('clearing recovery restores the original program controls',()=>{const h=harness();h.update(true,true,false,true);h.update(true,true,false,false);assert.equal(h.get('recover').hidden,true);assert.equal(h.programs.inert,false);assert.equal(h.programs.style.visibility,'');});
 test('locking hides the common acknowledgement and keeps STOP available',()=>{
@@ -65,7 +75,7 @@ test('locking hides the common acknowledgement and keeps STOP available',()=>{
  assert.equal(h.programs.style.visibility,'hidden');assert.equal(h.get('home').hidden,true);
  h.get('control-lock').onclick();assert.equal(h.get('control-fault').hidden,true);
  const css=readFileSync(new URL('../../src/frontend/pages.css',import.meta.url),'utf8');
- assert.match(css,/\.control-recover,\.control-fault \{grid-column:1 \/ 3;/);
+ assert.match(css,/\.control-shell\[data-state="fault"\] \.control-actions \{grid-column:1 \/ 3\}/);
  assert.match(css,/\.control-recover \{width:100%;/);
 });
 test('an ordinary touch rejection cannot release an already owned control gate',()=>{const h=harness();h.update(true);h.gate.commandSent(42,'touch_delta');h.gate.reply(42,false);h.update(true);assert.equal(h.gate.busy(),false);assert.equal(h.slider.hidden,true);assert.equal(h.get('control-lock').hidden,false);assert.equal(h.manualEnds(),0);assert.equal(h.commands.length,0);});
