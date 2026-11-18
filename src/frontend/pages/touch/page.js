@@ -107,7 +107,7 @@ window.PipNcTouch=(()=>{
   const G=window.PipNcTouchGeometry,NS='http://www.w3.org/2000/svg';
   const el=id=>document.getElementById(id),surfaces=()=>[el('touch-xy'),el('touch-z')].filter(Boolean);
   let api=null,state=null,fresh=false,page=null,contact=null,released=null,multiplier=10,ticketAt=0,lastTicket=null,timer=null,blockedClick=false,lastScale=null;
-  const gains={p:0,v:1,d:0,f:0};
+  const gains={p:5,v:.60,d:.50,f:0};
   const gainDials={
     p:{max:30,step:.1,label:'P Positionskorrektur pro Sekunde'},
     v:{max:2,step:.05,label:'V Faktor der Geschwindigkeitsvorsteuerung'},

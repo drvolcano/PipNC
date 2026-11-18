@@ -177,7 +177,7 @@ test('handwheel uses the adjustable gains for a whole grip and sends cumulative 
  h.dial('p','keydown',{key:'End'});
  h.dial('v','pointerdown',{pointerType:'touch',pointerId:1,clientX:220,clientY:200});
  h.dial('v','pointermove',{pointerType:'touch',pointerId:1,clientX:200,clientY:180});
- assert.equal(h.get('touch-regulator-v').attributes['aria-valuenow'],'1','one finger cannot change the setting');
+ assert.equal(h.get('touch-regulator-v').attributes['aria-valuenow'],'0.6','one finger cannot change the setting');
  h.dial('v','pointerdown',{pointerType:'touch',pointerId:2,clientX:240,clientY:180});
  h.dial('v','pointermove',{pointerType:'touch',pointerId:2,clientX:200,clientY:220});
  h.dial('v','pointerup',{pointerType:'touch',pointerId:2});
@@ -188,7 +188,7 @@ test('handwheel uses the adjustable gains for a whole grip and sends cumulative 
  assert.equal(h.count('touch_begin'),0);
  h.down('z');h.at(20);h.move(500,199);
  const begin=h.last('touch_begin').data;
- assert.equal(begin.p,30);assert.equal(begin.v,1.5);assert.equal(begin.d,.5);assert.equal(begin.f,10);assert.equal(begin.drive_mode,'handwheel');
+ assert.equal(begin.p,30);assert.equal(begin.v,1.1);assert.equal(begin.d,1);assert.equal(begin.f,10);assert.equal(begin.drive_mode,'handwheel');
  assert.equal(h.get('touch-regulator-p').attributes['aria-disabled'],'true');
  h.dial('p','keydown',{key:'Home'});
  assert.equal(h.get('touch-regulator-p').attributes['aria-valuenow'],'30');
@@ -202,6 +202,8 @@ test('handwheel clips at its reference boundary and reverses without lost motion
  const h=create({autoPublish:false,native:true,wheel:true});
  h.publish({absolute:{X:100},limits:{X:[0,100.1]}});
  h.down();h.at(20);h.move(220,200);close(h.last('touch_delta').data.displacement_mm,.1);
+ const begin=h.last('touch_begin').data;
+ assert.deepEqual([begin.p,begin.v,begin.d,begin.f],[5,.60,.50,0]);
  h.at(50);h.move(233,200);close(h.last('touch_delta').data.displacement_mm,.1);
  h.at(80);h.move(228,200);close(h.last('touch_delta').data.displacement_mm,.05);
 });
