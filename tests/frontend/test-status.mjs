@@ -42,6 +42,24 @@ let statusNow=0;
 const nodes=new Map();const node=()=>{const classes=new Set();return {textContent:'',title:'',dataset:{},classes,setAttribute(name,value){this[name]=value;},classList:{toggle(name,on){on?classes.add(name):classes.delete(name);}}};};
 Object.assign(context,{state,motionNotice:null,limitSuppression:null,performance:{now:()=>statusNow},statusError:null,activePage:'manual',touchStatus:null,programStatus:null,isFresh:()=>true,stateDisplay:{syncing:()=>false},renderDiagnostics(){},$:id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}});
 runInContext(source.slice(source.indexOf('function showError('),source.indexOf('function mountDiagnostics(')),context);
+test('the first fresh machine report replaces the neutral connection notice before the badge settles',()=>{
+  const previous=context.state,previousFresh=context.isFresh;
+  let fresh=false;
+  context.isFresh=()=>fresh;context.connectionNotice={text:()=>'Verbinde …'};
+  const cable={id:1014,params:{}};
+  context.state={...state,program:{run_id:'old',status:'running'},controller:{runtime:'esp32-p4',ui_version:12,
+    diagnostics:{primary:{message:cable,severity:'critical',source:'runtime'}}}};
+  context.renderStatus();
+  const message=nodes.get('message');
+  assert.equal(message.textContent,'Verbinde …');
+  assert.equal(message.dataset.level,'info');assert.ok(!message.classes.has('error'));
+  fresh=true;delete context.state.program;context.renderStatus();
+  assert.equal(message.textContent,'EtherCAT-Kabelverbindung fehlt.');
+  assert.equal(message.dataset.level,'critical');assert.ok(message.classes.has('error'));
+  context.state.controller.diagnostics.primary={message:null,severity:'ready',source:'none'};
+  context.renderStatus();assert.equal(message.textContent,'Kein Ablauf aktiv');
+  context.state=previous;context.isFresh=previousFresh;delete context.connectionNotice;
+});
 test('request errors do not vanish on subsequent state renders',()=>{context.showError('Verbindungstest fehlgeschlagen.');for(let i=0;i<100;i++)context.renderStatus();assert.match(nodes.get('message').textContent,/Verbindungstest fehlgeschlagen/);});
 test('reference prerequisites are scoped to motion pages and do not appear in CAT or other editors',()=>{context.statusError=null;for(const page of ['manual','touch','gcode','memory','programs','settings','diagnostic','core','tools','help']){context.activePage=page;context.renderStatus();assert.equal(nodes.get('message').textContent.includes('Referenz fehlt'),['manual','touch','gcode','memory'].includes(page));}});
 test('limit toast is red, identifies exact bound, and expires after four seconds',()=>{context.state={...state,referenced:{X:true,Y:true,Z:true}};statusNow=0;context.recordMotionLimit({axis:'X',direction:1,boundary:400,kind:'native'},true);assert.match(nodes.get('message').textContent,/X.*400 mm erreicht/);assert.ok(nodes.get('message').classes.has('motion-limit'));statusNow=4001;context.renderStatus();assert.ok(!nodes.get('message').classes.has('motion-limit'));});

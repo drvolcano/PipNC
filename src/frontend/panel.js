@@ -1199,10 +1199,13 @@ function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='m
   const ranks={critical:4,error:3,warning:2,info:1,ready:0};
   const candidates=[];
   const add=(text,level='info',scope='global',code='',tone=null,extra={})=>{if(text)candidates.push({text,level,scope,code,tone,rank:ranks[level]??1,...extra});};
+  if((!state||!fresh)&&connection){
+    add(connection,'info','global','connecting');return candidates;
+  }
   const native=PipNcPermissions.native(state);
   if(fresh&&!native&&state?.controller?.core_state==='STOP'&&state.controller.events_pending===true)add('CORE STOP · Meldungen','warning','global','core-event');
   if(toolsDirty)add('TOOL nicht gespeichert','warning','global','tools-dirty');
-  if(!state||!fresh)add(connection||'Verbindung unterbrochen.','error','global','server');
+  if(!state||!fresh)add('Verbindung unterbrochen.','error','global','server');
   else if(native){
     const primary=state.controller.diagnostics?.primary;
     if(!primary||!Object.hasOwn(ranks,primary.severity))add('Maschinenstatus nicht verfügbar.','warning','global','status');
@@ -1244,7 +1247,6 @@ function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='m
     if(motion?.text)add(motion.text,'warning','global','limit','stop');
     if(state.message)add(nativeMessage(state.message),'info','global','machine');
   }
-  if(state&&fresh&&connection)add(connection,'info','global','connecting');
   if(receipt?.text)add(receipt.text,receipt.level??'warning','global',receipt.code??'storage-cleanup',null,{priority:1});
   for(const item of local)if(item?.text)add(item.text,item.level??(item.warning?'warning':'info'),'local',item.code??'local');
   candidates.sort((a,b)=>b.rank-a.rank||(b.priority??0)-(a.priority??0)||(a.scope==='global'?0:1)-(b.scope==='global'?0:1));
@@ -1360,7 +1362,7 @@ function renderStatus() {
     receipt:typeof window!=='undefined'?window.PipNcCommitReceipt?.notice():null,
     toolsDirty:typeof window!=='undefined'&&!!window.PipNcTools?.hasChanges(),
     local:[statusError,activePage==='touch'?touchStatus:activePage==='gcode'?programStatus:null]});
-  if(!list.some(item=>item.code==='reload')){
+  if(!list.some(item=>item.code==='reload'||item.code==='connecting')){
     const run=programRunStatus(state,fresh&&!stateDisplay.syncing(),programStatus?.submittedTempo);
     if(run)list.push({text:run,code:'program',navigate:activePage==='gcode'?null:'gcode'});
     else if(fresh&&!stateDisplay.syncing()&&!list.length)list.push({text:'Kein Ablauf aktiv',code:'program-idle'});
