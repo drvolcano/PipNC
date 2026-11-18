@@ -1940,6 +1940,25 @@ const stateDisplay=createStateDisplay({now:()=>performance.now(),frame:callback=
   cancel:id=>cancelAnimationFrame(id),paint:paintState,sync:syncPositionDisplay,
   barrier:()=>request('state_barrier'),visible:()=>!document.hidden,
   timer:(callback,ms)=>setTimeout(callback,ms),clearTimer:id=>clearTimeout(id)});
+const guiReloadKey='pipnc.gui-auto-reload';
+let guiReloadPending=false,guiRevisionConfirmed=false;
+function validGuiRevision(value){
+  return typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+}
+function hasGuiDrafts(){
+  return window.PipNcSettings?.hasChanges()||window.PipNcTools?.hasChanges()||window.PipNcPrograms?.hasChanges?.();
+}
+function maybeAutoReloadGui(){
+  if(!guiReloadPending||document.hidden)return;
+  guiReloadPending=false;
+  if(hasGuiDrafts())return;
+  // Keep one attempt across document loads until a matching state is adopted.
+  try{
+    if(sessionStorage.getItem(guiReloadKey)!==null)return;
+    sessionStorage.setItem(guiReloadKey,'1');
+  }catch{return;}
+  location.reload();
+}
 function connect() {
   if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)return;
   const scheme = location.protocol === "https:" ? "wss" : "ws";
@@ -1969,15 +1988,23 @@ function connect() {
       const localRevision=typeof pipncGuiRevision==='undefined'?'':pipncGuiRevision;
       const staleBundle=(localRevision.length===64||advertised?.gui_revision!==undefined)&&advertised?.gui_revision!==localRevision;
       if(advertised?.runtime==='esp32-p4'&&(staleBundle||advertised.ui_version_mismatch===true||Number.isInteger(advertised.ui_version)&&advertised.ui_version>12)){
+        guiReloadPending=staleBundle&&validGuiRevision(localRevision)&&validGuiRevision(advertised.gui_revision)&&
+          message.busy===false&&!state?.busy&&!state?.can_control&&!activeJog&&!window.PipNcTouch?.active()&&
+          !pending.size&&!httpCommands.size&&![...queries.values()].some(query=>query.receiptResource||query.uncertainMotion)&&!hasGuiDrafts();
         uiReloadRequired=true;readyMode=null;
         for(const query of queries.values()){clearTimeout(query.timer);query.abort?.();query.reject(new Error('Seite neu laden.'));}queries.clear();
         abortHttpCommands();pending.clear();window.PipNcTouch?.end(false);
         if(activeJog){activeJog.button.classList.remove('held');activeJog=null;}
         stateDisplay.reset();diagnosticViews.reset();
-        window.PipNcPrograms?.updateState(null,{details:false});controls();renderStatus();return;
+        window.PipNcPrograms?.updateState(null,{details:false});controls();renderStatus();
+        maybeAutoReloadGui();return;
       }
       if(stateDisplay.receive(message,render)){
         const controller=message.controller;
+        if(!guiRevisionConfirmed&&controller?.runtime==='esp32-p4'&&validGuiRevision(localRevision)&&controller.gui_revision===localRevision){
+          guiRevisionConfirmed=true;
+          try{sessionStorage.removeItem(guiReloadKey);}catch{}
+        }
         // Receipt flow control is independent of painting, visibility and
         // authority. Only the socket/epoch that accepted this known UI8–12 state may ACK.
         if(attempt===socket&&attempt.readyState===WebSocket.OPEN&&controller?.runtime==='esp32-p4'&&(controller.ui_version===8||controller.ui_version===9||controller.ui_version===10||controller.ui_version===11||controller.ui_version===12)&&
@@ -2115,6 +2142,7 @@ window.addEventListener("pointerup", () => endJog());
 window.addEventListener("blur", () => {endJog();window.PipNcTouch?.end();usbResetSlider?.cancel();});
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { if (state?.can_control) stopAll('manual'); }
+  else if(uiReloadRequired)maybeAutoReloadGui();
   else if(socket?.readyState===WebSocket.OPEN)stateDisplay.resume();
   syncDiagnosticView();
 });

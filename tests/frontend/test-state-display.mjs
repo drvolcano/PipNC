@@ -8,6 +8,7 @@ import {createContext,runInContext,Script} from 'node:vm';
 const source=readFileSync(new URL('../../src/frontend/panel.js',import.meta.url),'utf8');
 new Script(source);
 const queueSource=source.slice(source.indexOf('function createStateDisplay('),source.indexOf('function syncPositionDisplay('));
+const connectionSource=source.slice(source.indexOf('const guiReloadKey='),source.indexOf('$("stop").onclick'));
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 const next=(seq,epoch='A',changes={})=>({type:'state',seq,controller:{epoch},...changes});
 
@@ -118,7 +119,7 @@ test('real WebSocket handlers deliver ACK/results immediately and ignore obsolet
     render:state=>events.push(['accept',state.seq]),showError:message=>events.push(message),activeJog:null,
     window:{PipNcPrograms:{connected:()=>events.push('connected')},PipNcTouch:{acknowledged:()=>events.push('ack')},PipNcControlGate:{reply:()=>events.push('gate')}}});
   runInContext(source.slice(source.indexOf('function httpRequestTransport('),source.indexOf('function numeric(')),c);
-  runInContext(source.slice(source.indexOf('function connect() {'),source.indexOf('$("stop").onclick')),c);
+  runInContext(connectionSource,c);
   c.connect();const old=sockets[0];c.connect();const current=sockets[1];
   assert.deepEqual(events,['reset','reset']);events.length=0;
   queries.set('r',{timer:1,epoch:'A',resolve:data=>events.push(['result',data]),reject(){throw Error('Unexpected rejection');}});
@@ -131,9 +132,10 @@ test('real WebSocket handlers deliver ACK/results immediately and ignore obsolet
   assert.match(current.url,/observe=1$/);
 });
 
-function receiptHarness(uiVersion=11){
+function receiptHarness(uiVersion=11,storage=new Map()){
   let time=0,id=0;const nodes=new Map(),sockets=[],events=[],frames=new Map(),timers=new Map(),queries=new Map();
-  const c=createContext({location:{protocol:'http:',host:'fixture'},observerOnly:true,document:{hidden:false},uiReloadRequired:false,readyMode:null,
+  const c=createContext({location:{protocol:'http:',host:'fixture',reload:()=>events.push(['reload'])},observerOnly:true,document:{hidden:false},uiReloadRequired:false,readyMode:null,state:null,
+    sessionStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
     cancelQueuedBulkReads(){},socket:null,lastStateAt:0,controllerEpoch:null,performance:{now:()=>time},pending:new Map(),queries,httpCommands:new Map(),activeJog:null,
     setTimeout(fn,ms){const key=++id;timers.set(key,{fn,at:time+ms});return key;},clearTimeout:key=>timers.delete(key),
     $:key=>{if(!nodes.has(key))nodes.set(key,{classList:{remove(){}}});return nodes.get(key);},
@@ -147,11 +149,11 @@ function receiptHarness(uiVersion=11){
     timer:c.setTimeout,clearTimer:c.clearTimeout,paint:state=>events.push(['paint',state.seq]),sync(){},
     barrier:()=>new Promise(resolve=>queries.set('barrier',{timer:0,epoch:c.controllerEpoch,resolve,reject(){throw Error('Unexpected barrier rejection');}}))});
   runInContext(source.slice(source.indexOf('function httpRequestTransport('),source.indexOf('function numeric(')),c);
-  runInContext(source.slice(source.indexOf('function connect() {'),source.indexOf('$("stop").onclick')),c);
+  runInContext(connectionSource,c);
   c.connect();
   return {c,sockets,events,frames,queries,timers,time:value=>{time=value;},
     state(seq,epoch='p4-0000000000000001',version=uiVersion,runtime='esp32-p4'){
-      return {type:'state',seq,controller:{epoch,ui_version:version,runtime}};
+      return {type:'state',seq,busy:false,controller:{epoch,ui_version:version,runtime}};
     },receive(message,attempt=c.socket){attempt.onmessage({data:JSON.stringify(message)});},
     receipts:()=>events.filter(event=>event[0]==='send').map(event=>event[1]),
     paint(){const batch=[...frames.values()];frames.clear();for(const fn of batch)fn();}};
@@ -192,7 +194,8 @@ test('future versions and reported mismatch latch a manual reload without ACK, a
 });
 test('a packed GUI only adopts ESP32 state from its own bundle even when the protocol is unchanged',()=>{
   const revision='a'.repeat(64);
-  for(const serverRevision of [revision,'b'.repeat(64),undefined]){
+  const newer='b'.repeat(64);
+  for(const serverRevision of [revision,newer,undefined,'invalid']){
     const h=receiptHarness(12);h.c.pipncGuiRevision=revision;
     const message=h.state(1);message.controller.gui_revision=serverRevision;
     h.receive(message);
@@ -200,6 +203,50 @@ test('a packed GUI only adopts ESP32 state from its own bundle even when the pro
     assert.equal(h.c.uiReloadRequired,!matches);
     assert.equal(h.events.some(event=>event[0]==='accept'),matches);
     assert.equal(h.receipts().length,matches?1:0);
+    assert.equal(h.events.filter(event=>event[0]==='reload').length,serverRevision===newer?1:0);
+  }
+});
+test('one auto-reload survives an unchanged stale document and re-arms on a matching bundle',()=>{
+  const old='a'.repeat(64),current='b'.repeat(64),storage=new Map();
+  const first=receiptHarness(12,storage);first.c.pipncGuiRevision=old;
+  const update=first.state(1);update.controller.gui_revision=current;
+  first.receive(update);
+  assert.equal(first.events.filter(e=>e[0]==='reload').length,1);
+  const stillStale=receiptHarness(12,storage);stillStale.c.pipncGuiRevision=old;
+  stillStale.receive(update);
+  assert.equal(stillStale.c.uiReloadRequired,true);
+  assert.equal(stillStale.events.filter(e=>e[0]==='reload').length,0);
+  stillStale.c.$('reload-gui').onclick();
+  assert.equal(stillStale.events.filter(e=>e[0]==='reload').length,1,'manual reload remains available');
+  const refreshed=receiptHarness(12,storage);refreshed.c.pipncGuiRevision=current;
+  refreshed.receive(update);
+  const nextUpdate=refreshed.state(2);nextUpdate.controller.gui_revision='c'.repeat(64);
+  refreshed.receive(nextUpdate);
+  assert.equal(refreshed.events.filter(e=>e[0]==='reload').length,1);
+});
+test('auto-reload waits for visibility and leaves drafts and active work to manual reload',()=>{
+  const setup=()=>{
+    const h=receiptHarness(12);h.c.pipncGuiRevision='a'.repeat(64);
+    const update=h.state(1);update.controller.gui_revision='b'.repeat(64);
+    return {h,update};
+  };
+  const {h,update}=setup();h.c.document.hidden=true;
+  h.receive(update);assert.equal(h.events.some(e=>e[0]==='reload'),false);
+  h.c.document.hidden=false;h.c.maybeAutoReloadGui();h.c.maybeAutoReloadGui();
+  assert.equal(h.events.filter(e=>e[0]==='reload').length,1);
+  for(const blocker of [
+    (h)=>{h.c.window.PipNcPrograms.hasChanges=()=>true;},
+    (h)=>{h.c.window.PipNcTools={hasChanges:()=>true};},
+    (h)=>{h.c.window.PipNcSettings={hasChanges:()=>true};},
+    (h)=>{h.queries.set('save',{receiptResource:'machine',reject(){}});},
+    (h)=>{h.c.window.PipNcTouch={active:()=>true,end(){}};},
+    (h)=>{h.c.state={can_control:true};},
+    (_,update)=>{update.busy=true;},
+    (h)=>{h.c.sessionStorage.setItem=()=>{throw Error('Storage denied');};}
+  ]){
+    const {h,update}=setup();blocker(h,update);h.receive(update);
+    assert.equal(h.c.uiReloadRequired,true);
+    assert.equal(h.events.some(e=>e[0]==='reload'),false);
   }
 });
 test('the real socket acknowledges barrier states before paint and permits the two post-reply states without replay or a claim',async()=>{

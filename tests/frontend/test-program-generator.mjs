@@ -119,7 +119,7 @@ test('actual GEN markup contains only its three form blocks, nominal sketch and 
   assert.match(markup,/Kontur/);assert.match(markup,/id="cycle-sketch"/);assert.match(markup,/G-Code erzeugen/);
   assert.ok(markup.indexOf('cycle-sketch')>markup.indexOf('Wiederholung'),'Sketch is in the rightmost third block, after left-to-right inputs');
   assert.doesNotMatch(markup,/cycle-transfer|cycle-preview|cycle-runtime|Werkzeugbahn/);assert.doesNotMatch(source,/request\('program_generate'/);
-  assert.match(source,/addEventListener\('input',invalidateCycle\)/);
+  assert.match(source,/addEventListener\('input',editCycle\)/);
   assert.match(styles,/\.cycle-fields\s*\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
   assert.match(styles,/@media\(max-width:600px\).*?\.cycle-fields\s*\{grid-template-columns:minmax\(0,1fr\)/s);
   assert.match(styles,/\.cycle-fields \.program-fields input[^}]*min-height:44px/);assert.match(styles,/#cycle-sketch \{height:160px/);

@@ -6,6 +6,13 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.53 ist lokal für Rev3 vorbereitet.** Erkennt die Webapp eine andere
+GUI-Revision, lädt sie im Stillstand einmal automatisch dieselbe Ansicht neu.
+Bei aktiver Bedienfreigabe, Änderungen in PAR, TOOLS oder GEN sowie geladenem
+oder bearbeitetem G-Code steht „Neu laden“ zur Verfügung. Normale Anzeigetexte
+lassen sich durch langes Tippen nicht mehr markieren. Eingabefelder und der
+G-Code-Editor bleiben auswählbar.
+
 **0.3.52 ist als TOUCH-Teststand per WLAN-OTA auf dem Rev3 installiert.**
 P (0–10 pro Sekunde)
 und V (0–1) stehen direkt auf der TOUCH-Seite. Ein Griff übernimmt die

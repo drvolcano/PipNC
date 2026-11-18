@@ -170,6 +170,7 @@ window.PipNcPrograms = (() => {
   const head=text=>`<div class="card-head"><h2>${text}</h2></div>`;
   let request, onNavigate, onStatus, compiled=null, generation=0, compilation=0;
   let cycleBusy=false,cycleOperation=0,sketchFrame=0,documentCentres=null;
+  let generatorEdited=false;
   let previewOperation=0;
   let lineStarts=[0],displayRows=[],selectionFrame=0;
   let selectionPaths=new Map(),selectionMoves=new Map(),lineBlocks=new Map(),projectedSegments={xy:[],xz:[],yz:[]};
@@ -502,6 +503,9 @@ window.PipNcPrograms = (() => {
   }
   function invalidateCycle() {
     generation++;message('cycle','');scheduleSketch();
+  }
+  function editCycle() {
+    generatorEdited=true;invalidateCycle();
   }
   function sketchRecipe() {
     return {shape:{length:numeric('cycle-length'),width:numeric('cycle-width'),corner_radius:numeric('cycle-radius'),angle:numeric('cycle-angle')},
@@ -926,8 +930,8 @@ window.PipNcPrograms = (() => {
       <section>${head('Wiederholung')}<div class="program-fields">${field('cycle-nx','Anzahl X',1,'1','min="1" max="100"')}${field('cycle-ny','Anzahl Y',1,'1','min="1" max="100"')}${field('cycle-dx','Abstand X · mm',30)}${field('cycle-dy','Abstand Y · mm',30)}</div><figure class="cycle-contour"><figcaption>Kontur</figcaption><div id="cycle-sketch"></div></figure></section>
       <div class="cycle-actions"><button id="cycle-generate" type="submit">G-Code erzeugen</button><p id="cycle-notice" class="program-notice" role="status"></p></div></form></div>`;
     byId('gcode-view').innerHTML=`<div class="program-page-heading"><span id="gcode-document-label" class="minor">Lupus-Demo · Vorschau · noch kein Maschinenlauf</span></div>${executionMarkup()}<div class="gcode-layout"><section>${head('Datei')}<div class="gcode-file-tools"><button id="gcode-import">Importieren</button><button id="gcode-download">Exportieren</button><button id="gcode-compile">Bahn prüfen</button><input type="file" id="gcode-file" accept=".nc,.tap,.gcode,.txt" hidden></div><div id="gcode-code-pane"><label class="gcode-editor-label"><span class="sr-only">G-Code bearbeiten</span><div id="gcode-editor" class="gcode-editor"><div id="gcode-gutter" class="gcode-gutter" aria-hidden="true"></div><pre id="gcode-highlight" class="gcode-highlight" aria-hidden="true"><code id="gcode-highlight-code"></code></pre><textarea id="gcode-source" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="G-Code eingeben oder Datei öffnen."></textarea></div></label></div><details id="gcode-line-details" class="gcode-line-details"><summary><span id="gcode-line-summary">Zeile bearbeiten</span></summary><form id="gcode-line-form" novalidate><h3 id="gcode-line-title"></h3><fieldset id="gcode-line-fields" class="gcode-line-fields"></fieldset><p class="program-help">Einheit und Absolut/Relativ gelten wie im Code. Ein leeres Feld entfernt das Wort.</p><output id="gcode-line-candidate" class="gcode-line-candidate" aria-label="Geänderte Codezeile"></output><div class="gcode-line-actions"><button id="gcode-line-apply" type="submit" disabled>Übernehmen</button><button id="gcode-line-discard" type="button" disabled>Verwerfen</button></div><p id="gcode-line-feedback" class="program-notice" role="status"></p></form></details><p class="program-help">Vorschau-Start: Werkstück 0 / 0 / 0. G0/G1, Kreise/Helices in XY, ZX und YZ mit I/J/K, G61/G64 P, M98/M99 und G52 XYZ.</p></section><section>${head('Werkzeugbahn')}<div id="gcode-line-hint" class="gcode-line-hint" aria-label="Ausgewählte Codezeile"></div>${previewMarkup('gcode')}<p id="gcode-notice" class="program-notice" role="status">G-Code öffnen, eingeben oder aus GEN übernehmen.</p></section></div>`;
-    byId('cycle-form').addEventListener('input',invalidateCycle);
-    byId('cycle-tool-choice').onchange=()=>{toolSelectionTouched=true;programToolNumber=Number(byId('cycle-tool-choice').value)||null;syncProgramTools();invalidateCycle();};
+    byId('cycle-form').addEventListener('input',editCycle);
+    byId('cycle-tool-choice').onchange=()=>{toolSelectionTouched=true;programToolNumber=Number(byId('cycle-tool-choice').value)||null;syncProgramTools();editCycle();};
     byId('cycle-tool').addEventListener('input',()=>{toolSelectionTouched=true;});
     window.addEventListener('pipnc:tools-changed',()=>{syncProgramTools();});
     byId('gcode-show-width').onchange=()=>{if(compiled){if(compiled.preview.drawing_browser)queueBrowserPreview(compiled);else renderPreview('gcode',compiled);}};
@@ -963,11 +967,11 @@ window.PipNcPrograms = (() => {
     document.querySelectorAll('[data-cut-mode]').forEach(button=>button.onclick=()=>{
       modes.mode=button.dataset.cutMode;
       document.querySelectorAll('[data-cut-mode]').forEach(b=>{const selected=b===button;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected));});
-      byId('cycle-stepover').disabled=modes.mode==='contour';invalidateCycle();
+      byId('cycle-stepover').disabled=modes.mode==='contour';editCycle();
     });
     document.querySelectorAll('[data-preset]').forEach(button=>button.onclick=()=>{
       const circle=button.dataset.preset==='circle';
-      byId('cycle-length').value=circle?20:40;byId('cycle-width').value=20;byId('cycle-radius').value=circle?10:3;invalidateCycle();
+      byId('cycle-length').value=circle?20:40;byId('cycle-width').value=20;byId('cycle-radius').value=circle?10:3;editCycle();
     });
     byId('gcode-import').onclick=()=>{if(canLoadFile())byId('gcode-file').click();};
     byId('gcode-file').onchange=async()=>{
@@ -1090,5 +1094,9 @@ window.PipNcPrograms = (() => {
     }catch(error){if(current===compilation){updateCodeSelection();message('gcode',error.message||'G-Code konnte nicht gelesen werden.',true);}}
     finally{if(codeCompileOperation===current)busy('gcode',false);}
   }
-  return {init,connected,updateState,park,canLoadFile,source:()=>byId('gcode-source').value,loadFile,displaySynchronized(value,{retain=false}={}){executionDisplayFresh=value===true;executionRetainDisplay=!executionDisplayFresh&&retain;renderProgramPoint(executionMatches());executionControls();scheduleProgram();},viewChanged};
+  function hasChanges(){
+    const editor=byId('gcode-source');
+    return generatorEdited||cycleBusy||detailBusy||detailDraft?.dirty||(!!editor&&editor.value!==DEMO_SOURCE);
+  }
+  return {init,connected,updateState,park,canLoadFile,hasChanges,source:()=>byId('gcode-source').value,loadFile,displaySynchronized(value,{retain=false}={}){executionDisplayFresh=value===true;executionRetainDisplay=!executionDisplayFresh&&retain;renderProgramPoint(executionMatches());executionControls();scheduleProgram();},viewChanged};
 })();

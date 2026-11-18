@@ -1,6 +1,8 @@
 :root {color-scheme:dark;--bg:#000;--green:#71ef45;--dim:#6cba50;--faint:#315d27;--amber:#e8d44d;--stop:#ff8063;--control:#10280e;--key:clamp(50px,5.4vw,64px);font:16px/1.35 Consolas,"SFMono-Regular","Liberation Mono",monospace}
 * {box-sizing:border-box;border-radius:0}[hidden] {display:none!important}
-html,body {margin:0;width:100%;background:var(--bg);color:var(--green)}body {overscroll-behavior:none}
+html,body {margin:0;width:100%;background:var(--bg);color:var(--green)}
+body {overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea,[contenteditable="true"],[contenteditable="plaintext-only"] {-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 .pip-app[data-display-stale=true] .position-band,.pip-app[data-display-stale=true] .pip-stage{opacity:.55}
 button,input {font:inherit}button {border:0;min-height:50px;background:var(--control);color:var(--green);padding:8px 12px;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer}
 button:active:not(:disabled),button.held,button.selected {background:var(--green);color:var(--bg)}
