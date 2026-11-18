@@ -95,6 +95,19 @@ test('locking hides the common acknowledgement and keeps STOP available',()=>{
  assert.match(css,/\.control-recover,\.control-fault \{width:100%;height:50px;/);
  assert.match(css,/\.control-fault \{display:grid;place-items:center;align-self:start;/);
 });
+test('the machine-off code shows an amber Ausgeschaltet in the shared fault slot',()=>{
+ const h=harness(),controller={runtime:'esp32-p4',ui_version:12,core_state:'STOP',permissions:{release_control:{allowed:true}},
+   diagnostics:{primary:{severity:'warning',message:{id:6004}}}};
+ const view={can_control:true,controller};
+ const update=(fresh=true)=>h.gate.update(view,{fresh,observerOnly:false});
+ const notice=h.get('control-fault');
+ update();assert.equal(notice.hidden,false);assert.equal(notice.textContent,'Ausgeschaltet');assert.equal(notice.dataset.level,'warning');
+ assert.equal(h.programs.inert,true);assert.equal(h.get('recover').hidden,true);assert.equal(h.get('stop').hidden,false);
+ controller.diagnostics.primary={severity:'critical',message:{id:1014}};
+ update();assert.equal(notice.textContent,'Störung');assert.equal(notice.dataset.level,'critical');
+ controller.diagnostics.primary={severity:'warning',message:{id:6004}};
+ update(false);assert.equal(notice.hidden,true);assert.equal(h.get('claim-caption').textContent,'Verbindung fehlt');
+});
 test('an ordinary touch rejection cannot release an already owned control gate',()=>{const h=harness();h.update(true);h.gate.commandSent(42,'touch_delta');h.gate.reply(42,false);h.update(true);assert.equal(h.gate.busy(),false);assert.equal(h.slider.hidden,true);assert.equal(h.get('control-lock').hidden,false);assert.equal(h.manualEnds(),0);assert.equal(h.commands.length,0);});
 test('explicit unavailable ownership disables claiming without denying maintenance on a deliberately stopped machine',()=>{
   const h=harness();h.update(false,true,false,false,false);assert.equal(h.slider.attributes['aria-disabled'],'true');assert.equal(h.get('claim-caption').textContent,'Nicht verfügbar');h.drag();assert.equal(h.commands.length,0);

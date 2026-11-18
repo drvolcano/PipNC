@@ -1021,7 +1021,15 @@ window.PipNcControlGate=(()=>{
     const programs=root.querySelector('.program-shell');if(programs){programs.style.visibility=hidePrograms?'hidden':'';programs.inert=hidePrograms;programs.setAttribute('aria-hidden',String(hidePrograms));}
     get('home').hidden=kind!=='ready';
     const recover=get('recover');if(recover)recover.hidden=!showAcknowledgement;
-    get('control-fault').hidden=kind!=='fault'||showAcknowledgement;
+    const notice=get('control-fault');
+    notice.hidden=kind!=='fault'||showAcknowledgement;
+    if(!notice.hidden){
+      const primary=view?.controller?.diagnostics?.primary;
+      const poweredOff=native&&primary?.severity==='warning'&&primary.message?.id===6004;
+      const label=poweredOff?'Ausgeschaltet':'Störung';
+      if(notice.textContent!==label)notice.textContent=label;
+      notice.dataset.level=poweredOff?'warning':'critical';
+    }
     slider.update({visible:locked,active:claimAvailable(),busy:!!pending,
       caption:!online?'Verbindung fehlt':readonly?'Nur Anzeige':pending?'Freigabe …':!claimAvailable()?'Nicht verfügbar':'Bedienen'});
     get('control-lock').hidden=locked;get('control-lock').disabled=!online||!!pending||(native&&!window.PipNcPermissions.allowed(view,'release_control'));
