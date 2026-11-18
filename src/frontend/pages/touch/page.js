@@ -9,6 +9,7 @@ window.PipNcTouchModel=(()=>{
       this.scale=scale;this.y=y;this.time=time;this.rawTime=time-eventAgeMs;this.ended=false;this.last=null;this.reset();
     }
     reset(){this.delta=0;this.duration=0;this.first=null;this.latest=null;this.dirty=false;}
+    discard(time,rawTime){this.time=time;this.rawTime=rawTime;this.reset();this.last=null;}
     move(y,time,ticket,eventAgeMs=0){
       if(this.ended)return false;
       const rawTime=time-eventAgeMs;
@@ -226,7 +227,17 @@ window.PipNcTouch=(()=>{
   function move(event){
     const old=contact;if(!old||old.pointer!==event.pointerId)return;event.preventDefault();
     const now=performance.now(),age=now-event.timeStamp,dx=event.clientX-old.x,dy=event.clientY-old.y;
-    if(!Number.isFinite(age)||age<0||age>80||!usable(old.kind)){end();return;}
+    const invalidAge=!Number.isFinite(age)||age<0||age>80,nextTicket=ticket();
+    if(!usable(old.kind)||(!nativePolicy()&&invalidAge)){end();return;}
+    if(nativePolicy()&&(invalidAge||!nextTicket||event.timeStamp<old.rawAt)){
+      // Discard delayed input and its distance, while retaining the held pointer.
+      old.x=event.clientX;old.y=event.clientY;
+      if(old.stroke){
+        old.rawAt=Math.max(old.rawAt,Number.isFinite(age)&&age>=0?event.timeStamp:now);
+        old.stroke.discard(now,old.rawAt);old.lastIntentVelocity=0;old.switchAnchor=null;
+      }else if(!old.waiting)rebase(old);
+      return;
+    }
     if(old.waiting||old.brakeOnly){old.x=event.clientX;old.y=event.clientY;old.at=now;old.rawAt=now-age;return;}
     const first=!old.axis,totalX=event.clientX-old.anchorX,totalY=event.clientY-old.anchorY;
     if(first&&Math.max(Math.abs(old.kind==='z'?0:totalX),Math.abs(totalY))<3){old.x=event.clientX;old.y=event.clientY;return;}
@@ -240,7 +251,7 @@ window.PipNcTouch=(()=>{
     if(pixels)api.motionIntent?.({axis:old.axis,direction:Math.sign(pixels)});
     const rawNow=now-age,dt=Math.max(1,Math.min(100,rawNow-(first?old.anchorRaw:old.rawAt)))/1000;
     old.accepted+=pixels;
-    if(!old.stroke.move(-old.accepted,now,ticket(),age)){end();return;}
+    if(!old.stroke.move(-old.accepted,now,nextTicket,age)){end();return;}
     old.visualRate=amount/dt;old.lastIntentVelocity=pixels*.001*multiplier/dt;if(pixels){old.hadMotion=true;old.lastMotionRaw=rawNow;old.switchAnchor=null;}
     if(old.axis==='Z')visual.phase+=amount;else visual.orientations[old.axis]=G.spin(visual.orientations[old.axis],old.axis,amount);
     old.x=event.clientX;old.y=event.clientY;old.at=now;old.rawAt=rawNow;render();

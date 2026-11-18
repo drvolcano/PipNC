@@ -190,15 +190,37 @@ static void quick_touch_and_release(void){
 static void touch_input(void){
     reset();acquire();touch_begin("t1");CHECK(!delta("t1",2,5,0));CHECK(controls==0);
     CHECK(!delta("t1",1,5,81));CHECK(controls==0);
-    char good[33];strcpy(good,ticket);strcpy(ticket,"not-a-native-grant");CHECK(!delta("t1",1,5,0));strcpy(ticket,good);
-    CHECK(delta("t1",1,5,0));CHECK(controls==1&&received.id==101&&received_until==now+100000&&session.manual.native_id==101);
+    char good[33];strcpy(good,ticket);strcpy(ticket,"not-a-native-grant");CHECK(!delta("t1",2,5,0));strcpy(ticket,good);
+    CHECK(delta("t1",3,5,0));CHECK(controls==1&&received.id==101&&received_until==now+100000&&session.manual.native_id==101);
     p4_ui_commands_tick(&session,&runtime,now);CHECK(session.manual.started); /* predecessor HOLD remains irrelevant */
-    adoption();CHECK(delta("t1",2,10,0));CHECK(received.id==101&&received.velocity_mm_s==10.);
-    CHECK(!delta("t1",2,10,0));CHECK(controls==2);
-    now+=71000;runtime.control.sample_us=now;p4_ui_commands_tick(&session,&runtime,now);CHECK(releases==1&&session.manual.released);
-    CHECK(!delta("t1",3,10,0));CHECK(controls==3); /* only controlled V0 release */
+    adoption();CHECK(delta("t1",4,10,0));CHECK(received.id==101&&received.velocity_mm_s==10.);
+    CHECK(!delta("t1",4,10,0));CHECK(controls==2);
+    now+=71000;runtime.control.sample_us=now;p4_ui_commands_tick(&session,&runtime,now);
+    CHECK(releases==1&&session.manual.stopping&&!session.manual.released);
+    CHECK(delta("t1",5,10,0)&&controls==3); /* do not replace the brake with new velocity */
     p4_ui_commands_tick(&session,&runtime,now);CHECK(releases==1);
-    actual_hold(101);p4_ui_commands_tick(&session,&runtime,now);CHECK(session.manual.kind==P4_UI_MANUAL_NONE);
+    actual_hold(101);p4_ui_commands_tick(&session,&runtime,now);
+    CHECK(session.manual.kind==P4_UI_MANUAL_TOUCH&&!session.manual.started&&controls==3);
+    CHECK(delta("t1",6,10,70)&&controls==3); /* a sample in the brake window cannot move */
+    CHECK(delta("t1",7,10,0)&&controls==4&&received.id==102&&received.velocity_mm_s==10.);
+    adoption();
+    CHECK(command("touch_release",",\"token\":\"t1\""));
+    CHECK(!delta("t1",8,10,0)&&error.id==PIPNC_DIAG_UI_TOUCH_CONTACT_INVALID&&controls==5);
+    actual_hold(102);p4_ui_commands_tick(&session,&runtime,now);CHECK(session.manual.kind==P4_UI_MANUAL_NONE);
+}
+static void touch_wait_for_input(void){
+    reset();acquire();touch_begin("t1");
+    now+=160000;runtime.control.sample_us=now;
+    CHECK(!delta("t1",1,5,0)&&error.id==PIPNC_DIAG_UI_TOUCH_INPUT_STALE&&controls==0);
+    grant();CHECK(!delta("t1",1,5,0)&&controls==0);
+    CHECK(delta("t1",2,5,0)&&controls==1&&received.velocity_mm_s==5.);
+    adoption();
+    /* The heartbeat can end the physical contact but never restore motion. */
+    now+=71000;runtime.control.sample_us=now;p4_ui_commands_tick(&session,&runtime,now);
+    actual_hold(101);
+    CHECK(handle("{\"type\":\"heartbeat\",\"jog_token\":null,\"touch_token\":null,\"controller_epoch\":\"p4-0000000000000007\"}"));
+    CHECK(session.manual.kind==P4_UI_MANUAL_NONE);
+    grant();CHECK(!delta("t1",3,5,0)&&error.id==PIPNC_DIAG_UI_TOUCH_CONTACT_INVALID&&controls==3);
 }
 static void touch_zero_resume(void){
     reset();acquire();touch_begin("t1");CHECK(delta("t1",1,5,0));adoption();CHECK(delta("t1",2,0,0)&&session.manual.stopping);
@@ -341,6 +363,6 @@ static void typed_range_diagnostics(void){
 }
 int main(int argc,char **argv){
     CHECK(argc==2);char fixture_error[128];CHECK(p4_test_machine_fixture(&initial,argv[1],fixture_error,sizeof(fixture_error)));
-    identity();ui_major();subscriptions();home_and_gates();jog_and_old_hold();quick_touch_and_release();touch_input();touch_zero_resume();ticket_and_scope_guards();aux_and_limits();workspace_actions();motion_lock();operator_stop_keeps_grant();core_event_ack();typed_range_diagnostics();
+    identity();ui_major();subscriptions();home_and_gates();jog_and_old_hold();quick_touch_and_release();touch_input();touch_wait_for_input();touch_zero_resume();ticket_and_scope_guards();aux_and_limits();workspace_actions();motion_lock();operator_stop_keeps_grant();core_event_ack();typed_range_diagnostics();
     printf("UI commands: %u checks passed\n",checks);return 0;
 }

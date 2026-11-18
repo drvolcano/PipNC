@@ -116,6 +116,18 @@ test('STOP is never consumed by a two-finger gesture',()=>{const h=create();h.fi
 test('page changes cancel gain gestures and cannot generate a drive command',()=>{const h=create();h.finger('pointerdown',1,150,200);h.finger('pointerdown',2,250,200);h.api.end();assert.equal(h.api.active(),false);assert.equal(h.count('touch_begin'),0);});
 test('ordinary one-finger touch release can still admit coast',()=>{const h=create();h.inertia(true);h.finger('pointerdown',1,180,200);h.advance(20);h.finger('pointermove',1,200,200);h.advance(5);h.finger('pointerup',1,200,200);assert.equal(h.last('touch_release').data.coast,true);assert.equal(h.count('touch_brake'),0);});
 test('fresh raw motion uses the current grant after delayed delivery of an older ticket',()=>{const h=create({autoPublish:false});h.at(80);h.publish({manual_input:{ticket:'issued-0'}});h.at(120);h.down();h.at(145);h.move(220,200);assert.equal(h.last('touch_begin').data.ticket,'issued-0');h.at(150);h.publish({manual_input:{ticket:'issued-100'}});h.at(160);h.flush();const packet=h.last('touch_delta').data;assert.equal(packet.age_ms,15);assert.ok(packet.velocity_mm_s>0);assert.equal(packet.ticket,'issued-100');assert.ok(160-Number(packet.ticket.split('-')[1])<150);});
+test('a delayed native pointer sample or a brief ticket gap brakes without ending the held finger',()=>{
+ const h=moving({native:true});const token=h.api.token();
+ h.advance(20);h.move(245,200,81);h.advance(5);
+ assert.equal(h.api.token(),token);assert.equal(h.last('touch_delta').data.velocity_mm_s,0);assert.equal(h.count('touch_release'),0);
+ h.publish({manual_input:{}});h.move(260,200);
+ h.advance(55);h.move(265,200);h.advance(20);
+ assert.equal(h.api.token(),token);assert.equal(h.count('touch_begin'),1);
+ close(h.last('touch_delta').data.delta_mm,.05);
+ for(let i=0;i<45;i++){h.move(i%2?260:265,200);h.advance(50);}
+ assert.equal(h.api.token(),token);assert.equal(h.count('touch_release'),0);
+ h.up();assert.equal(h.last('touch_release').data.token,token);
+});
 test('TOUCH shows current per-axis maxima and hides stale or absent values without sending motion',()=>{const h=create();h.publish({axis_max_speed:{X:50,Y:50,Z:30}});const label=h.get('touch-axis-speed-limits');assert.equal(label.textContent,'Max. X 50 · Y 50 · Z 30 mm/s');assert.equal(label.hidden,false);assert.equal(h.commands.length,0);h.connection(false);assert.equal(label.hidden,true);h.connection(true);assert.equal(label.hidden,true);h.publish({axis_max_speed:{Z:30,X:'50',Y:NaN}});assert.equal(label.textContent,'Max. Z 30 mm/s');assert.equal(h.commands.length,0);});
 test('unconfirmed native limits cannot start a touch move',()=>{const h=create();h.publish({motion_limits_ready:false});h.down();h.advance(20);h.move(220,200);h.advance(5);assert.equal(h.count('touch_begin'),0);assert.equal(h.count('touch_delta'),0);});
 test('loss of native limit confirmation releases an existing touch without coast or a new begin',()=>{const h=moving();const begins=h.count('touch_begin'),deltas=h.count('touch_delta');h.publish({motion_limits_ready:false});assert.equal(h.count('touch_release'),1);assert.equal(h.last('touch_release').data.coast,undefined);h.move(230,200);h.advance(5);assert.equal(h.count('touch_begin'),begins);assert.equal(h.count('touch_delta'),deltas);});

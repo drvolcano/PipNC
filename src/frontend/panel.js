@@ -1559,7 +1559,7 @@ function command(action, data = {}) {
   const id = ++commandId;
   const attempt=socket,epoch=controllerEpoch,message={type:"command", id, action, ...data,...(action==='stop'&&data.scope!=='manual'?{}:{controller_epoch:epoch})};
   window.PipNcTouch?.commandSent?.(id,action,data);window.PipNcControlGate?.commandSent(id,action);
-  pending.set(id, performance.now());
+  pending.set(id, {at:performance.now(),touchToken:action==='touch_delta'&&state?.controller?.runtime==='esp32-p4'?data.token:null});
   if(bulk){
     const abort=new AbortController();httpCommands.set(id,{attempt,epoch,abort:()=>abort.abort()});
     sendHttpMessage(message,transport,attempt,epoch,abort.signal).finally(bulkRelease);
@@ -1676,12 +1676,19 @@ function receiveReply(message,attempt,channel='WebSocket',boundEpoch=null){
   }else if(message.type==='ack'||message.type==='error'){
     const sent=pending.get(message.id);
     if(sent!==undefined){
-      $('latency').textContent=`${channel} · ${Math.round(performance.now()-sent)} ms`;
+      $('latency').textContent=`${channel} · ${Math.round(performance.now()-sent.at)} ms`;
       pending.delete(message.id);httpCommands.delete(message.id);
       if(message.type==='ack'&&message.commit)window.PipNcCommitReceipt?.record(message.commit,'pos');
       window.PipNcTouch?.acknowledged?.(message.id,message.type==='ack');window.PipNcControlGate?.reply(message.id,message.type==='ack');
     }
     if(message.type==='error'){
+      if(sent?.touchToken){
+        if(message.message?.id===20013)return; // An old sample cannot authorize motion.
+        if(message.message?.id===20012){
+          if(window.PipNcTouch?.token()===sent.touchToken)window.PipNcTouch.end();
+          return;
+        }
+      }
       window.PipNcTouch?.end();
       const text=message.message&&typeof message.message==='object'?PipNcStatusText.message(message.message):message.error||
         ((state?.controller?.runtime!=='esp32-p4'||state.controller.ui_version!==12)&&typeof message.message==='string'?message.message:'')||'Befehl abgelehnt.';
@@ -2146,7 +2153,7 @@ setInterval(() => {
 }, 50);
 setInterval(() => {
   closeStaleConnection(performance.now());
-  for (const [id, sent] of pending) if (performance.now() - sent > 2000) {
+  for (const [id, sent] of pending) if (performance.now() - sent.at > 2000) {
     pending.delete(id); showError("Befehl nicht bestätigt. Bitte Verbindung prüfen.");
     if (socket?.readyState === WebSocket.OPEN) { command("stop",{scope:'manual'}); socket.close(); }
     break;

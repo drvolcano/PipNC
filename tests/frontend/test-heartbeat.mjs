@@ -82,7 +82,7 @@ test('ESP stale display closes on the existing50ms heartbeat tick before another
 });
 
 test('unacknowledged-command expiry still sends scopedSTOP and closes',()=>{
-  const h=harness({runtime:'esp32-p4',heartbeat_ms:50});h.context.pending.set(99,1);h.housekeep(2201);
+  const h=harness({runtime:'esp32-p4',heartbeat_ms:50});h.context.pending.set(99,{at:1,touchToken:null});h.housekeep(2201);
   assert.deepEqual(JSON.parse(JSON.stringify(h.commands)),[['stop',{scope:'manual'}]]);assert.equal(h.closes(),1);assert.equal(h.context.pending.size,0);
 });
 test('latched protocol mismatch sends no heartbeat and cannot create a stale-close/reconnect cycle',()=>{

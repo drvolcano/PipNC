@@ -95,9 +95,14 @@ void p4_ui_commands_tick(P4UiSession *s,const P4RuntimeSnapshot *r,uint64_t now)
     if(s->owner_token[0]&&!p4_runtime_owned(s->owner_token)){memset(s->owner_token,0,sizeof(s->owner_token));s->input_locked=false;clear_manual(s);return;}
     if(s->manual.kind==P4_UI_MANUAL_NONE)return;
     if(r->control.fault||r->control.reference_mask!=7||r->mode!=P4_RUNNING){clear_manual(s);return;}
-    if(s->manual.kind==P4_UI_MANUAL_TOUCH&&!s->manual.released&&s->manual.input_until_us&&
+    if(s->manual.kind==P4_UI_MANUAL_TOUCH&&s->manual.started&&!s->manual.released&&!s->manual.stopping&&s->manual.input_until_us&&
        (s->manual.input_until_us<=now||s->manual.input_until_us-now<=BRAKE_WINDOW_US)){
-        PipNcDiagnostic error={0};(void)release_manual(s,&error);
+        /* Brake the current move. Only contact loss or an explicit release ends the finger's token. */
+        s->manual.stopping=true;
+        s->manual.desired_velocity=0.;
+        s->manual.sent_velocity=0.;
+        s->manual.input_until_us=0;
+        PipNcDiagnostic error={0};(void)send(s,NULL,true,&error);
     }
     if(s->manual.started&&!s->manual.native_id&&r->control.command_id>s->manual.after_command_id&&
        (r->control.mode==P4_CONTROL_VELOCITY||r->control.mode==P4_CONTROL_HOLD))s->manual.native_id=r->control.command_id;
@@ -162,23 +167,27 @@ static bool touch_delta(P4UiSession *s,const cJSON *j,const P4RuntimeSnapshot *r
     if(!fields(j,"type,id,action,controller_epoch,token,sequence,delta_mm,dt_ms,age_ms,ticket,velocity_mm_s"))return fail(error,PIPNC_DIAG_UI_TOUCH_SCHEMA);
     P4UiManual *m=&s->manual;const char *token=text(j,"token");uint64_t seq;double age,v,delta,dt;
     if(m->kind!=P4_UI_MANUAL_TOUCH||m->released||!same(token,m->token))return fail(error,PIPNC_DIAG_UI_TOUCH_CONTACT_INVALID);
-    const uint64_t grant=grant_until(s,j,now);
-    if(!integer(j,"sequence",SAFE_INTEGER,&seq)||!seq||seq<=m->sequence||(!m->sequence&&seq!=1)||!number(j,"age_ms",0,80,&age)||!number(j,"velocity_mm_s",-1e9,1e9,&v)||!number(j,"delta_mm",-1e9,1e9,&delta)||!number(j,"dt_ms",1,100,&dt)||!grant)
+    if(!integer(j,"sequence",SAFE_INTEGER,&seq)||!seq||seq<=m->sequence||(!m->sequence&&seq!=1))
         return fail(error,PIPNC_DIAG_UI_TOUCH_INPUT_STALE);
-    (void)delta;(void)dt;m->sequence=seq;
-    uint64_t budget=(uint64_t)floor((100.-age)*1000.);uint64_t until=now+budget;if(grant<until)until=grant;m->input_until_us=until;
+    /* Even a discarded sample counts toward the sequence of this contact. */
+    m->sequence=seq;
+    const uint64_t grant=grant_until(s,j,now);
+    if(!grant||!number(j,"age_ms",0,80,&age)||!number(j,"velocity_mm_s",-1e9,1e9,&v)||!number(j,"delta_mm",-1e9,1e9,&delta)||!number(j,"dt_ms",1,100,&dt))
+        return fail(error,PIPNC_DIAG_UI_TOUCH_INPUT_STALE);
+    (void)delta;(void)dt;
+    if(m->stopping)return true; /* Wait for tick to observe HOLD for this motion ID. */
+    uint64_t budget=INPUT_WINDOW_US-(uint64_t)ceil(age*1000.);uint64_t until=now+budget;if(grant<until)until=grant;
     P4MachineSettings machine;if(!p4_runtime_machine(&machine)||!machine.motion_config_valid)return fail(error,PIPNC_DIAG_UI_CONFIG_MISSING);
     const P4AxisSettings *a=&machine.axis[m->axis];v=fmax(-a->max_speed,fmin(a->max_speed,v));
     if(v&&!direction_allowed(&machine,r,m->axis,v>0?1:-1))v=0.;
-    m->desired_velocity=v;
-    if(!m->started&&(v==0.||until-now<=BRAKE_WINDOW_US))return true;
     if(until-now<=BRAKE_WINDOW_US)v=0.;
-    if(m->stopping){if(!held(r)||r->control.command_id!=m->native_id)return true;m->started=false;m->native_id=0;m->stopping=false;}
+    if(!m->started&&(v==0.||!held(r)))return true;
     P4ControlRequest request={.epoch=s->epoch,.mode=P4_CONTROL_VELOCITY,.axis=m->axis,.id=m->started?m->native_id:0,
         .velocity_mm_s=v,.acceleration=a->acceleration,.deceleration=a->deceleration,.aux_mask=r->control.output.aux_mask};
     uint64_t native_id=0,broker;if(!next_sequence(s,&broker,error))return false;
     if(!p4_runtime_touch_control(s->owner_token,broker,&request,until,&native_id,error))return false;
-    m->started=true;m->native_id=native_id;m->sent_velocity=v;if(v==0.)m->stopping=true;
+    m->started=true;m->native_id=native_id;m->desired_velocity=m->sent_velocity=v;
+    m->input_until_us=v!=0.?until:0;m->stopping=v==0.;
     return true;
 }
 bool p4_ui_commands_handle(P4UiSession *s,const cJSON *j,uint64_t now,PipNcDiagnostic *error){
@@ -286,7 +295,7 @@ bool p4_ui_commands_handle_result(P4UiSession *s,const cJSON *j,uint64_t now,P4S
     if(same(action,"touch_begin")||same(action,"jog_start")){
         int a=axis(j);const char *token=text(j,"token");bool touch=same(action,"touch_begin");
         if(!fields(j,touch?"type,id,action,controller_epoch,axis,token,ticket,drive_mode":"type,id,action,controller_epoch,axis,token,direction,speed")||a<0||!token_valid(token)||used(s,token)||s->manual.kind!=P4_UI_MANUAL_NONE||!held(&r))return fail(error,PIPNC_DIAG_UI_NEW_CONTACT_REQUIRED);
-        if(touch){uint64_t until=grant_until(s,j,now);if(!same(text(j,"drive_mode"),"velocity")||!until)return fail(error,PIPNC_DIAG_UI_TOUCH_GRANT_EXPIRED);s->manual=(P4UiManual){.kind=P4_UI_MANUAL_TOUCH,.axis=a,.input_until_us=until};snprintf(s->manual.token,sizeof(s->manual.token),"%s",token);return true;}
+        if(touch){if(!same(text(j,"drive_mode"),"velocity")||!grant_until(s,j,now))return fail(error,PIPNC_DIAG_UI_TOUCH_GRANT_EXPIRED);s->manual=(P4UiManual){.kind=P4_UI_MANUAL_TOUCH,.axis=a};snprintf(s->manual.token,sizeof(s->manual.token),"%s",token);return true;}
         double direction,speed;P4MachineSettings machine;p4_runtime_machine(&machine);
         if(!number(j,"direction",-1,1,&direction)||(direction!=1.&&direction!=-1.)||!number(j,"speed",.1,machine.axis[a].max_speed,&speed))return fail(error,PIPNC_DIAG_UI_JOG_PARAMETERS);
         if(!direction_allowed(&machine,&r,a,direction>0?1:-1))return fail_axis(error,PIPNC_DIAG_UI_DIRECTION_LIMIT,a);

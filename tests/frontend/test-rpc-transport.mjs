@@ -69,6 +69,24 @@ test('motion lock rejects only starts/ON and never fabricates owner loss or bloc
   }
   assert.ok(h.ws.every(message=>['jog_stop','touch_brake','touch_release','stop','output'].includes(message.action)));assert.equal(h.c.state.can_control,true);
 });
+test('native touch sample rejection is scoped to its contact and leaves machine faults visible',()=>{
+  const h=harness();let contact='old';
+  h.c.window.PipNcTouch.token=()=>contact;
+  h.c.command('touch_delta',{token:contact});
+  h.c.receiveReply({type:'error',id:1,message:{id:20013}},h.c.socket);
+  assert.equal(h.ack.some(([kind])=>kind==='end'),false);
+  h.c.command('touch_delta',{token:contact});contact='new';
+  h.c.receiveReply({type:'error',id:2,message:{id:20012}},h.c.socket);
+  assert.equal(h.ack.some(([kind])=>kind==='end'),false,'old reply cannot end a newer finger');
+  h.c.command('touch_delta',{token:contact});
+  h.c.receiveReply({type:'error',id:3,message:{id:20012}},h.c.socket);
+  assert.equal(h.ack.filter(([kind])=>kind==='end').length,1);
+  assert.deepEqual(h.errors,[]);
+  h.c.command('touch_delta',{token:contact});
+  h.c.receiveReply({type:'error',id:4,message:{id:20043}},h.c.socket);
+  assert.equal(h.ack.filter(([kind])=>kind==='end').length,2);
+  assert.equal(h.errors.length,1);
+});
 test('ESP RPC uses same-origin fetch with exact envelope/source and the private session header',async()=>{
   const h=harness(),sourceText='G1 X1 F600\n'.repeat(20000);
   const result=h.c.request('program_compile',{source:sourceText});await settle();
