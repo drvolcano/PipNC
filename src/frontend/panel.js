@@ -855,6 +855,7 @@ window.PipNcCommitReceipt=(()=>{
 })();
 function recordCommitReceipt(commit,resource){return window.PipNcCommitReceipt.record(commit,resource);}
 const $ = id => document.getElementById(id);
+const pipncGuiRevision='__PIPNC_GUI_REVISION__';
 const all = selector => [...document.querySelectorAll(selector)];
 // Appearance belongs to this browser, independently of machine settings or RPCs.
 const appearance=(()=>{
@@ -1332,7 +1333,8 @@ function programRunStatus(state,submittedTempo=null){
 function renderStatus() {
   const fresh=isFresh();
   paintConnectionLabels(fresh);
-  const list=chooseStatus({state,fresh,page:activePage,
+  const reload=typeof uiReloadRequired!=='undefined'&&uiReloadRequired;
+  const list=reload?[{text:'GUI veraltet · Seite neu laden'}]:chooseStatus({state,fresh,page:activePage,
     motion:motionNotice&&performance.now()<motionNotice.expires?motionNotice:null,
     receipt:typeof window!=='undefined'?window.PipNcCommitReceipt?.notice():null,
     toolsDirty:typeof window!=='undefined'&&!!window.PipNcTools?.hasChanges(),
@@ -1351,11 +1353,11 @@ function renderStatus() {
   $('message').classList.toggle('unsaved-warning',list.some(item=>['tools-dirty','core-event'].includes(item.code)));
   const noticePage=list.find(item=>item.navigate&&item.code!=='program')?.navigate??
     (list.some(item=>item.code==='core-event')?'core':list.some(item=>item.code==='tools-dirty')?'tools':list.find(item=>item.code==='program')?.navigate??null);
-  const noticeLink=noticePage!==null&&activePage!==noticePage;
-  $('message').classList.toggle('tools-link',noticeLink);$('message').tabIndex=noticeLink?0:-1;
-  $('message').setAttribute('role',noticeLink?'button':'status');
-  $('message').onclick=noticeLink?()=>setView(noticePage):null;
-  $('message').onkeydown=noticeLink?event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setView(noticePage);}}:null;
+  const activate=reload?()=>location.reload():noticePage!==null&&activePage!==noticePage?()=>setView(noticePage):null;
+  $('message').classList.toggle('tools-link',!!activate);$('message').tabIndex=activate?0:-1;
+  $('message').setAttribute('role',activate?'button':'status');
+  $('message').onclick=activate;
+  $('message').onkeydown=activate?event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();activate();}}:null;
 }
 function mountDiagnostics(){
   if(!state?.controller||typeof state.controller.id!=='string')return;
@@ -1749,7 +1751,9 @@ function render(next) {
   const uiVersion=Number.isInteger(advertised)&&advertised>=12?12:advertised===11?11:advertised===10?10:advertised===9?9:advertised===8?8:advertised===7?7:advertised===6?6:5;
   const readyKey=state.mode+':'+controllerEpoch+':'+uiVersion;
   if (readyMode !== readyKey && socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({type:'ready', ui_version:uiVersion, mode:state.mode,controller_epoch:controllerEpoch}));
+    const ready={type:'ready',ui_version:uiVersion,mode:state.mode,controller_epoch:controllerEpoch};
+    if(state.controller?.gui_revision!==undefined)ready.gui_revision=pipncGuiRevision;
+    socket.send(JSON.stringify(ready));
     readyMode = readyKey;
   }
   syncDiagnosticView();
@@ -1895,8 +1899,11 @@ function connect() {
     const message = JSON.parse(event.data);
     if (message.type === "state") {
       clearTimeout(connectTimeout);
+      if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)return;
       const advertised=message.controller;
-      if(advertised?.runtime==='esp32-p4'&&(advertised.ui_version_mismatch===true||Number.isInteger(advertised.ui_version)&&advertised.ui_version>12)){
+      const localRevision=typeof pipncGuiRevision==='undefined'?'':pipncGuiRevision;
+      const staleBundle=(localRevision.length===64||advertised?.gui_revision!==undefined)&&advertised?.gui_revision!==localRevision;
+      if(advertised?.runtime==='esp32-p4'&&(staleBundle||advertised.ui_version_mismatch===true||Number.isInteger(advertised.ui_version)&&advertised.ui_version>12)){
         uiReloadRequired=true;readyMode=null;
         for(const query of queries.values()){clearTimeout(query.timer);query.abort?.();query.reject(new Error('Seite neu laden.'));}queries.clear();
         abortHttpCommands();pending.clear();window.PipNcTouch?.end(false);
@@ -1904,7 +1911,6 @@ function connect() {
         stateDisplay.reset();diagnosticViews.reset();
         window.PipNcPrograms?.updateState(null,{details:false});controls();renderStatus();return;
       }
-      if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)return;
       if(stateDisplay.receive(message,render)){
         const controller=message.controller;
         // Receipt flow control is independent of painting, visibility and

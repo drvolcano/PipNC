@@ -1,4 +1,5 @@
 #include "p4_ui_commands.h"
+#include "p4_assets.h"
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
@@ -191,10 +192,14 @@ bool p4_ui_commands_handle_result(P4UiSession *s,const cJSON *j,uint64_t now,P4S
     const char *type=text(j,"type");
     if(same(type,"ready")){
         uint64_t version;
-        if(!fields(j,"type,ui_version,mode,controller_epoch")||!same(text(j,"mode"),"live")||!matching_epoch(j,s->epoch))return fail(error,PIPNC_DIAG_UI_EPOCH_MISMATCH);
+        if(!fields(j,"type,ui_version,mode,controller_epoch,gui_revision")||!same(text(j,"mode"),"live")||!matching_epoch(j,s->epoch))return fail(error,PIPNC_DIAG_UI_EPOCH_MISMATCH);
         if(!integer(j,"ui_version",SAFE_INTEGER,&version)||version!=P4_UI_VERSION){
             p4_ui_commands_close(s);s->ui_version_mismatch=true;
             return fail_range(error,PIPNC_DIAG_UI_VERSION_MISMATCH,-1,"ui_version",get(j,"ui_version"),P4_UI_VERSION,P4_UI_VERSION);
+        }
+        if(!same(text(j,"gui_revision"),p4_assets_source_sha256())){
+            p4_ui_commands_close(s);s->ui_version_mismatch=true;
+            return fail(error,PIPNC_DIAG_UI_VERSION_MISMATCH);
         }
         s->ui_version_mismatch=false;s->ready=true;return true;
     }

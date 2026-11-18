@@ -247,6 +247,14 @@ test('READY uses known UI7/8/9/10/11/12, legacy5/6 fallback and cannot acknowled
     assert.deepEqual(h.ws,[{type:'ready',ui_version:expected,mode:'live',controller_epoch:'A'}]);assert.equal(h.c.state.can_control,false);
   }
 });
+test('READY echoes the executing bundle revision on a matching ESP32',()=>{
+  const h=harness(),revision='a'.repeat(64);
+  Object.assign(h.c,{readyMode:null,pipncGuiRevision:revision,renderStatus(){},controls(){}});
+  runInContext(source.slice(source.indexOf('function render(next) {'),source.indexOf('function paintState() {')),h.c);
+  const next={controller:{...metadata,epoch:'A',ui_version:12,gui_revision:revision},mode:'live',can_control:false,hardware_connected:false,referenced:{}};
+  h.c.render(next);h.c.render(next);
+  assert.deepEqual(h.ws,[{type:'ready',ui_version:12,mode:'live',controller_epoch:'A',gui_revision:revision}]);
+});
 test('actual close handler aborts side requests and invalidates current state without reopening authority',async()=>{
   for(const action of ['tools_read','settings_save']){
   const h=harness();

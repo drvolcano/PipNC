@@ -208,6 +208,11 @@ AL-Zustand und Zeitgrenzen, bevor er Eingangsdaten als frisch freigibt.
 
 ### Befehlsformat
 
+- Beim Verbindungsaufbau veröffentlicht der ESP32 `controller.gui_revision`
+  im Maschinenstatus. Die GUI vergleicht sie mit der Prüfsumme ihres
+  eingebetteten Pakets und sendet im `ready` ihre `gui_revision` zusammen mit
+  `ui_version`, `mode` und `controller_epoch`. Fehlende oder abweichende
+  Prüfsummen in `ready` sperren die Bedienfreigabe dieser Sitzung.
 - Über `/ws` trägt ein `command` die Felder `type`, `id`, `action` und
   `controller_epoch` sowie die Parameter der Aktion. Die Controller-Epoch
   hat die Form `p4-` gefolgt von 16 Hexziffern. Die Sitzung und der Auftrag

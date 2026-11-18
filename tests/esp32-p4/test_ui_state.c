@@ -3,6 +3,7 @@
  * p4_ui_state.c, p4_settings.c and the actual cJSON.c; not p4_ui_commands.c.
  * The pure owner-authority query is stubbed explicitly below. */
 #include "../../src/firmware/main/p4_ui_state.h"
+#include "p4_assets.h"
 #include "fixture_machine.h"
 #include <assert.h>
 #include <math.h>
@@ -14,6 +15,7 @@ static unsigned checks,owned_queries;
 static bool actual_owned=true;
 #define CHECK(condition) do{++checks;assert(condition);}while(0)
 bool p4_ui_commands_owned(const P4UiSession *session){++owned_queries;return session&&actual_owned;}
+const char *p4_assets_source_sha256(void){return "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";}
 
 static const cJSON *get(const cJSON *o,const char *path){
     const char *p=path;
@@ -60,6 +62,7 @@ static void basic(const P4MachineSettings *m){
     P4RuntimeSnapshot r=runtime(m),before=r;P4UiSession s=session();s.view=P4_UI_VIEW_POS;P4UiSession old=s;P4MachineSettings config=*m;
     cJSON *o=state(&r,m,&s);equals(o,"type","state");numeric(o,"seq",43);truth(o,"hardware_connected",true);equals(o,"mode","live");
     equals(o,"controller.id","ethercat");equals(o,"controller.runtime","esp32-p4");equals(o,"controller.epoch","p4-0000000000000011");numeric(o,"controller.heartbeat_ms",50);numeric(o,"controller.fresh_ms",250);numeric(o,"controller.request_timeout_ms",150000);numeric(o,"controller.ui_version",12);truth(o,"controller.ui_version_mismatch",false);truth(o,"controller.motion_locked",false);
+    equals(o,"controller.gui_revision",p4_assets_source_sha256());
     const char *obsolete[]={"options","can_select","switching"};for(unsigned i=0;i<3;i++)CHECK(!cJSON_GetObjectItemCaseSensitive(get(o,"controller"),obsolete[i]));
     CHECK(!cJSON_GetObjectItemCaseSensitive(get(o,"controller.diagnostics"),"switch_ready"));CHECK(!cJSON_GetObjectItemCaseSensitive(get(o,"controller.diagnostics"),"switch_reasons"));
     equals(o,"controller.request_url","/api/ui-request");equals(o,"controller.request_token","synthetic-http-context");CHECK(cJSON_GetArraySize(get(o,"controller.bulk_commands"))==7);CHECK(!cJSON_GetObjectItemCaseSensitive(o,"manual_input"));

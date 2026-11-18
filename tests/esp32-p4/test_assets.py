@@ -140,6 +140,9 @@ int main(int argc,char **argv) {
         for item in self.manifest['routes']:
             if item['route'] in ('/', '/panel.html'):
                 expected = panel
+            elif item['route'] == '/panel.js':
+                expected = (self.frontend / 'panel.js').read_bytes().replace(
+                    assets.GUI_REVISION_TOKEN, self.manifest['source_tree_sha256'].encode('ascii'))
             elif item['source'] in assets.GENERATED_SOURCES:
                 expected = (self.generated / assets.GENERATED_SOURCES[item['source']]).read_bytes()
             else:
@@ -207,19 +210,34 @@ int main(int argc,char **argv) {
                 with self.assertRaises((OSError, ValueError)):
                     assets.build(tree, generated=self.generated)
 
-    def test_missing_duplicate_markup_tokens_and_bad_revision_rejected(self):
-        for tokens in (0, 2):
-            with tempfile.TemporaryDirectory() as temporary:
-                tree = Path(temporary) / 'frontend'
-                shutil.copytree(self.frontend, tree)
-                (tree / 'panel.html').write_bytes(assets.TOKEN * tokens)
-                with self.assertRaises(ValueError):
-                    assets.build(tree, generated=self.generated)
+    def test_missing_duplicate_template_tokens_and_bad_revision_rejected(self):
+        for name, token in (('panel.html', assets.TOKEN), ('panel.js', assets.GUI_REVISION_TOKEN)):
+            for tokens in (0, 2):
+                with self.subTest(name=name, tokens=tokens), tempfile.TemporaryDirectory() as temporary:
+                    tree = Path(temporary) / 'frontend'
+                    shutil.copytree(self.frontend, tree)
+                    (tree / name).write_bytes(b'content ' + token * tokens)
+                    with self.assertRaises(ValueError):
+                        assets.build(tree, generated=self.generated)
         for revision in ('0179ac2', '../secret', 'z'*40, ''):
             with self.assertRaises(ValueError):
                 assets.build(self.frontend, revision, generated=self.generated)
         revision = '0179ac259f4cf3d0943209ef3f93ffa444197776'
         self.assertEqual(assets.build(self.frontend, revision, generated=self.generated)[2]['source_revision'], revision)
+
+    def test_css_only_change_updates_the_revision_embedded_in_javascript(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            tree = Path(temporary) / 'frontend'
+            shutil.copytree(self.frontend, tree)
+            with (tree / 'pages.css').open('ab') as css:
+                css.write(b'\n/* changed styles */\n')
+            binary, header, manifest = assets.build(tree, generated=self.generated)
+            revision = manifest['source_tree_sha256'].encode('ascii')
+            self.assertNotEqual(manifest['source_tree_sha256'], self.manifest['source_tree_sha256'])
+            self.assertIn(b'P4_ASSETS_SOURCE_SHA256 "' + revision + b'"', header)
+            panel = next(item for item in manifest['routes'] if item['route'] == '/panel.js')
+            start = panel['offset']
+            self.assertIn(b"const pipncGuiRevision='" + revision + b"'", binary[start:start + panel['size_bytes']])
 
     def test_generated_sources_are_exact_binary_routes_without_general_path_escape(self):
         item = next(x for x in self.manifest['routes'] if x['route'] == '/program-preview.wasm')

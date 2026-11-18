@@ -190,6 +190,18 @@ test('future versions and reported mismatch latch a manual reload without ACK, a
     h.c.socket.onclose();assert.equal([...h.timers.values()].some(t=>t.at===1500),false,'close cannot queue another connection');
   }
 });
+test('a packed GUI only adopts ESP32 state from its own bundle even when the protocol is unchanged',()=>{
+  const revision='a'.repeat(64);
+  for(const serverRevision of [revision,'b'.repeat(64),undefined]){
+    const h=receiptHarness(12);h.c.pipncGuiRevision=revision;
+    const message=h.state(1);message.controller.gui_revision=serverRevision;
+    h.receive(message);
+    const matches=serverRevision===revision;
+    assert.equal(h.c.uiReloadRequired,!matches);
+    assert.equal(h.events.some(event=>event[0]==='accept'),matches);
+    assert.equal(h.receipts().length,matches?1:0);
+  }
+});
 test('the real socket acknowledges barrier states before paint and permits the two post-reply states without replay or a claim',async()=>{
   const h=receiptHarness();h.receive(h.state(1));h.paint();h.c.stateDisplay.resume();h.time(50);h.receive(h.state(2));await settle();
   assert.equal(h.c.stateDisplay.syncing(),true);assert.equal(h.queries.size,1);assert.deepEqual(h.receipts().map(message=>message.seq),[1,2]);

@@ -11,6 +11,7 @@
  * functions are separately extracted verbatim by test_runtime_broker.py.
  */
 #include "p4_ui_commands.h"
+#include "p4_assets.h"
 #include "fixture_machine.h"
 #include <assert.h>
 #include <math.h>
@@ -95,7 +96,9 @@ static bool handle(const char *body){cJSON *j=cJSON_Parse(body);CHECK(j);bool ok
 static bool command(const char *action,const char *arguments){char body[2048];
     snprintf(body,sizeof(body),"{\"type\":\"command\",\"id\":%llu,\"action\":\"%s\",\"controller_epoch\":\"p4-0000000000000007\"%s}",(unsigned long long)++client_id,action,arguments?arguments:"");return handle(body);
 }
-static void ready(void){CHECK(handle("{\"type\":\"ready\",\"ui_version\":12,\"mode\":\"live\",\"controller_epoch\":\"p4-0000000000000007\"}"));}
+#define GUI_REVISION "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+const char *p4_assets_source_sha256(void){return GUI_REVISION;}
+static void ready(void){CHECK(handle("{\"type\":\"ready\",\"ui_version\":12,\"mode\":\"live\",\"controller_epoch\":\"p4-0000000000000007\",\"gui_revision\":\"" GUI_REVISION "\"}"));}
 static void acquire(void){ready();CHECK(command("take_control",NULL));CHECK(p4_ui_commands_owned(&session));}
 static void grant(void){uint8_t random[16];memset(random,(int)(client_id+1),sizeof(random));p4_ui_commands_grant(&session,random,now,ticket);CHECK(strlen(ticket)==32);}
 static void touch_begin(const char *token){char args[256];grant();snprintf(args,sizeof(args),",\"axis\":\"X\",\"token\":\"%s\",\"ticket\":\"%s\",\"drive_mode\":\"velocity\"",token,ticket);CHECK(command("touch_begin",args));}
@@ -132,6 +135,12 @@ static void ui_major(void){
     reset();CHECK(!handle("{\"type\":\"ready\",\"ui_version\":10,\"mode\":\"live\",\"controller_epoch\":\"p4-0000000000000007\"}"));CHECK(session.ui_version_mismatch&&!session.ready);
     reset();CHECK(!handle("{\"type\":\"ready\",\"ui_version\":11,\"mode\":\"live\",\"controller_epoch\":\"p4-0000000000000007\"}"));CHECK(session.ui_version_mismatch&&!session.ready);
     reset();CHECK(!handle("{\"type\":\"ready\",\"ui_version\":13,\"mode\":\"live\",\"controller_epoch\":\"p4-0000000000000007\"}"));CHECK(session.ui_version_mismatch&&!session.ready);
+    reset();CHECK(!handle("{\"type\":\"ready\",\"ui_version\":12,\"mode\":\"live\",\"controller_epoch\":\"p4-0000000000000007\"}"));
+    CHECK(session.ui_version_mismatch&&!session.ready&&error.id==PIPNC_DIAG_UI_VERSION_MISMATCH);
+    CHECK(!command("take_control",NULL)&&!acquires);acquire();
+    CHECK(!handle("{\"type\":\"ready\",\"ui_version\":12,\"mode\":\"live\",\"controller_epoch\":\"p4-0000000000000007\",\"gui_revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"));
+    CHECK(session.ui_version_mismatch&&!session.ready&&!owner&&error.id==PIPNC_DIAG_UI_VERSION_MISMATCH);
+    CHECK(command("stop",NULL)&&stops==1);
 }
 static bool view(const char *page,uint64_t id){char body[256];snprintf(body,sizeof(body),"{\"type\":\"view\",\"page\":\"%s\",\"view_id\":%llu,\"controller_epoch\":\"p4-0000000000000007\"}",page,(unsigned long long)id);return handle(body);}
 static void subscriptions(void){

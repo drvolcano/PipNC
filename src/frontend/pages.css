@@ -302,12 +302,14 @@ html[data-theme="system"] .topbar #message.motion-limit {background:#8b2e22;colo
 .control-actions {display:grid;grid-column:1;grid-row:1;min-width:0}
 .control-actions > * {grid-area:1 / 1}
 .control-shell[data-state="fault"] .control-actions {grid-column:1 / 3}
-.control-recover {width:100%;height:50px;min-height:50px;padding:8px;font-size:14px;font-weight:700;background:#3b320e;color:var(--amber)}
-.control-fault {min-height:50px;align-content:center;font-size:14px;color:var(--amber)}
+.control-recover,.control-fault {width:100%;height:50px;min-height:50px;padding:8px;font-size:14px;font-weight:700}
+.control-recover {background:#3b320e;color:var(--amber)}
+.control-fault {display:grid;place-items:center;align-self:start;background:#371919;border:1px solid #69302d;color:#ff9a91}
 @media(hover:hover) and (pointer:fine){.control-recover:hover:not(:disabled) {background:#514419}}
 .control-recover:active:not(:disabled) {background:var(--amber);color:var(--bg)}
 .control-recover:disabled {background:#29240f;color:#9f9147}
 html[data-theme="system"] .control-recover {background:#fff0c2;border-color:#a76e08;color:#794e00}
+html[data-theme="system"] .control-fault {background:#fbe4e2;border-color:#dcaaa5;border-radius:6px;color:#9e241c}
 @media(hover:hover) and (pointer:fine){html[data-theme="system"] .control-recover:hover:not(:disabled) {background:#ffe39a}}
 html[data-theme="system"] .control-recover:active:not(:disabled) {background:#925600;color:#fff}
 .control-recover[hidden],.control-fault[hidden] {display:none}

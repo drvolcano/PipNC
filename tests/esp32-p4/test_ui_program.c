@@ -5,6 +5,7 @@
 #include "../../src/firmware/main/p4_ui_program.h"
 #include "fixture_machine.h"
 #include "../../src/firmware/main/p4_ui_state.h"
+#include "../../src/firmware/main/p4_assets.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +30,7 @@ static cJSON *received_context;
 static unsigned allocations,fail_at,live_allocations;
 #define CHECK(x) do{checks++;if(!(x)){fprintf(stderr,"ui program line%d %s [ID %u]\n",__LINE__,#x,error.id);abort();}}while(0)
 static cJSON *get(const cJSON *o,const char *key){return cJSON_GetObjectItemCaseSensitive(o,key);}
+const char *p4_assets_source_sha256(void){return "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";}
 int64_t esp_timer_get_time(void){return (int64_t)now;}
 void p4_runtime_snapshot(P4RuntimeSnapshot *out){*out=state;}
 bool p4_runtime_machine(P4MachineSettings *out){*out=machine;return true;}

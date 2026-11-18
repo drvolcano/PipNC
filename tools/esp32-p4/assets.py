@@ -18,6 +18,7 @@ import sys
 MAX_FILE = 1024 * 1024
 MAX_TOTAL = 2 * 1024 * 1024
 TOKEN = b'__SIGNAL_MARKUP__'
+GUI_REVISION_TOKEN = b'__PIPNC_GUI_REVISION__'
 # These are the only generated sources allowed outside src/frontend/. Never resolve
 # arbitrary ../ paths from the route table or recursively include build output.
 GENERATED_SOURCES = {
@@ -103,10 +104,13 @@ def build(frontend, source_revision=None, generated=None):
     template = sources['panel.html']
     if template.count(TOKEN) != 1:
         raise ValueError('panel.html must contain exactly one signal markup token')
+    if sources['panel.js'].count(GUI_REVISION_TOKEN) != 1:
+        raise ValueError('panel.js must contain exactly one GUI revision token')
     panel = template.replace(TOKEN, sources['signal-markup.html'], 1)
     source_files = [{'path': name, 'size_bytes': len(sources[name]),
                      'sha256': sha(sources[name])} for name in names]
     source_hash = sha(json.dumps(source_files, sort_keys=True, separators=(',', ':')).encode())
+    sources['panel.js'] = sources['panel.js'].replace(GUI_REVISION_TOKEN, source_hash.encode('ascii'), 1)
     entries, payloads, binary = [], {}, bytearray()
     routes = (('/', 'panel.html+signal-markup.html', 'text/html; charset=utf-8'),
               ('/panel.html', 'panel.html+signal-markup.html', 'text/html; charset=utf-8')) + ROUTES

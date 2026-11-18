@@ -76,7 +76,8 @@ test('locking hides the common acknowledgement and keeps STOP available',()=>{
  h.get('control-lock').onclick();assert.equal(h.get('control-fault').hidden,true);
  const css=readFileSync(new URL('../../src/frontend/pages.css',import.meta.url),'utf8');
  assert.match(css,/\.control-shell\[data-state="fault"\] \.control-actions \{grid-column:1 \/ 3\}/);
- assert.match(css,/\.control-recover \{width:100%;/);
+ assert.match(css,/\.control-recover,\.control-fault \{width:100%;height:50px;/);
+ assert.match(css,/\.control-fault \{display:grid;place-items:center;align-self:start;/);
 });
 test('an ordinary touch rejection cannot release an already owned control gate',()=>{const h=harness();h.update(true);h.gate.commandSent(42,'touch_delta');h.gate.reply(42,false);h.update(true);assert.equal(h.gate.busy(),false);assert.equal(h.slider.hidden,true);assert.equal(h.get('control-lock').hidden,false);assert.equal(h.manualEnds(),0);assert.equal(h.commands.length,0);});
 test('explicit unavailable ownership disables claiming without denying maintenance on a deliberately stopped machine',()=>{

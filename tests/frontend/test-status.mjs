@@ -67,6 +67,19 @@ test('one connection state updates the badge and message together immediately',(
   assert.equal(nodes.get('mode').textContent,'Offline');assert.equal(message.textContent,'Verbinde …');
   context.state=previous;context.isFresh=previousFresh;
 });
+test('a stale GUI reuses the status field to reload on demand',()=>{
+  const previousFresh=context.isFresh;
+  let reloads=0;
+  context.isFresh=()=>false;context.uiReloadRequired=true;context.location={reload(){reloads++;}};
+  context.renderStatus();
+  const message=nodes.get('message');
+  assert.equal(nodes.get('mode').textContent,'Offline');
+  assert.equal(message.textContent,'GUI veraltet · Seite neu laden');
+  assert.equal(message.role,'button');assert.equal(message.tabIndex,0);assert.equal(reloads,0);
+  message.onclick();message.onkeydown({key:'Enter',preventDefault(){}});assert.equal(reloads,2);
+  delete context.uiReloadRequired;delete context.location;context.isFresh=previousFresh;context.renderStatus();
+  assert.equal(message.role,'status');assert.equal(message.onclick,null);
+});
 test('request errors do not vanish on subsequent state renders',()=>{context.showError('Verbindungstest fehlgeschlagen.');for(let i=0;i<100;i++)context.renderStatus();assert.match(nodes.get('message').textContent,/Verbindungstest fehlgeschlagen/);});
 test('reference prerequisites are scoped to motion pages and do not appear in CAT or other editors',()=>{context.statusError=null;for(const page of ['manual','touch','gcode','memory','programs','settings','diagnostic','core','tools','help']){context.activePage=page;context.renderStatus();assert.equal(nodes.get('message').textContent.includes('Referenz fehlt'),['manual','touch','gcode','memory'].includes(page));}});
 test('limit toast is red, identifies exact bound, and expires after four seconds',()=>{context.state={...state,referenced:{X:true,Y:true,Z:true}};statusNow=0;context.recordMotionLimit({axis:'X',direction:1,boundary:400,kind:'native'},true);assert.match(nodes.get('message').textContent,/X.*400 mm erreicht/);assert.ok(nodes.get('message').classes.has('motion-limit'));statusNow=4001;context.renderStatus();assert.ok(!nodes.get('message').classes.has('motion-limit'));});
