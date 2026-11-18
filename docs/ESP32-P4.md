@@ -6,6 +6,14 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.32/UI12 ist per WLAN-OTA auf dem Rev3-ESP32 bereitgestellt.**
+Chrome zeigte **Netzwerk** als Gruppe in PAR neben **Achsen** und **Referenz**.
+Der Tab lud und erlaubte Eingaben in einer Sitzung ohne Bewegungsfreigabe.
+Die Firmware wies eine veraltete Speicherrevision zurück. Der technische
+Endpunkt blieb ohne Admin-Schlüssel gesperrt. Der ESP32 stand zur
+Prüfung im Büro bei abgestecktem EtherCAT. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.32.json`.
+
 **0.3.31/UI12 ist per WLAN-OTA auf dem Rev3-ESP32 bereitgestellt.** Der
 ESP32 stand dabei im Büro mit USB und WLAN. Der Boot-Selbsttest bestand.
 Der Hostname wurde über den neuen Netzwerk-Endpunkt auf `pipnc` gespeichert
