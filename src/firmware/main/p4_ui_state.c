@@ -375,18 +375,10 @@ cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSe
     boolean(&j,controller,"events_pending",events_pending(r));
     string(&j,controller,"core_state",r->core_state==P4_CORE_RUN?"RUN":"STOP");
     number(&j,controller,"core_status_bits",r->core_status_bits);number(&j,controller,"core_ack_required_bits",r->core_ack_required_bits);
-    uint64_t acknowledge_id=0;
-    if(p4_ui_permission(&facts,access,P4_UI_EVENT_ACK).allowed){
-        for(unsigned i=0;i<P4_CORE_EVENT_SLOTS;i++){
-            const P4CoreEvent *e=&r->core_events[i];
-            if((e->kind==P4_CORE_EVENT_BOOT||e->kind==P4_CORE_EVENT_BUS)&&e->pending&&e->requires_ack&&
-               !e->recovering&&e->id&&e->id<=UI_SAFE_INTEGER){
-                acknowledge_id=e->id;
-                break;
-            }
-        }
-    }
-    if(acknowledge_id)integer(&j,controller,"core_ack_id",acknowledge_id);
+    const P4CoreEvent *event=primary.event;
+    if(event&&(event->kind==P4_CORE_EVENT_BOOT||event->kind==P4_CORE_EVENT_BUS)&&event->requires_ack&&
+       !event->recovering&&event->id&&event->id<=UI_SAFE_INTEGER&&p4_ui_permission(&facts,access,P4_UI_EVENT_ACK).allowed)
+        integer(&j,controller,"core_ack_id",event->id);
     else null(&j,controller,"core_ack_id");
     number(&j,controller,"heartbeat_ms",50);number(&j,controller,"fresh_ms",250);number(&j,controller,"request_timeout_ms",150000);
     static const char *const command_requests[]={"program_pause","program_resume","program_abort","program_override"};

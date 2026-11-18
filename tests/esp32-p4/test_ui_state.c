@@ -503,13 +503,13 @@ static void motion_lock_and_events(const P4MachineSettings *m){
     r.core_events[0].cause=p4_message(P4_MSG_CORE_BOOT);r.core_events[1].cause=p4_message(P4_MSG_CORE_BUS_INTERRUPTED);
     before=r;o=state(&r,m,&s);truth(o,"controller.events_pending",true);equals(o,"controller.core_state","STOP");truth(o,"controller.motion_ready",false);
     numeric(o,"controller.core_status_bits",P4_CORE_STATUS_BOOT|P4_CORE_STATUS_BUS);numeric(o,"controller.core_ack_required_bits",P4_CORE_STATUS_BOOT|P4_CORE_STATUS_BUS);
-    truth(o,"can_control",true);truth(o,"control_available",true);numeric(o,"controller.core_ack_id",1);
+    truth(o,"can_control",true);truth(o,"control_available",true);numeric(o,"controller.core_ack_id",2);
     CHECK(cJSON_GetArraySize(get(o,"core.events"))==P4_CORE_EVENT_SLOTS);
     const cJSON *boot=cJSON_GetArrayItem(get(o,"core.events"),0),*bus=cJSON_GetArrayItem(get(o,"core.events"),1);
     numeric(boot,"id",1);equals(boot,"kind","boot");numeric(boot,"code",1);numeric(boot,"raised_us",100);truth(boot,"can_ack",true);truth(boot,"requires_ack",true);
     numeric(bus,"id",2);equals(bus,"kind","bus");numeric(bus,"code",2);truth(bus,"can_ack",true);truth(bus,"pending",true);
     CHECK(!memcmp(&before,&r,sizeof(r)));r.core_events[0].cause=p4_message(P4_MSG_UNKNOWN);coded(boot,"cause",P4_MSG_CORE_BOOT);cJSON_Delete(o);r=before;
-    s.view=P4_UI_VIEW_NONE;o=state(&r,m,&s);numeric(o,"controller.core_ack_id",1);cJSON_Delete(o);
+    s.view=P4_UI_VIEW_NONE;o=state(&r,m,&s);numeric(o,"controller.core_ack_id",2);cJSON_Delete(o);
     r.core_events[0].pending=false;o=state(&r,m,&s);numeric(o,"controller.core_ack_id",2);cJSON_Delete(o);
     actual_owned=false;o=state(&r,m,&s);nil(o,"controller.core_ack_id");cJSON_Delete(o);
     actual_owned=true;r=before;s.view=P4_UI_VIEW_CORE;
@@ -620,17 +620,28 @@ static void episode_primary(const P4MachineSettings *m){
     const P4Mode retries[]={P4_IDLE,P4_SHADOW,P4_STARTING};
     for(unsigned i=0;i<3;i++){
         r.mode=retries[i];r.shadow_active=r.mode==P4_SHADOW;r.master.opened=r.master.link_up=false;r.master.state=P4_MASTER_STOPPED;
-        cJSON *o=state(&r,m,&s);primary_aliases(o,"warning","core");coded(o,"message",P4_MSG_MASTER_WKC);numeric(o,"message.params.actual",8);numeric(o,"message.params.expected",12);cJSON_Delete(o);
+        cJSON *o=state(&r,m,&s);primary_aliases(o,"warning","core");coded(o,"message",P4_MSG_MASTER_WKC);numeric(o,"message.params.actual",8);numeric(o,"message.params.expected",12);
+        nil(o,"controller.core_ack_id");cJSON_Delete(o);
     }
-    /* Restored OP keeps the precise outstanding BUS episode ahead of BOOT;
-     * only exact acknowledgement removes it. Physical DI outranks resolved BUS. */
+    /* Once OP is restored, Quittieren targets the visible BUS episode.
+     * The next visible reason follows the same order until the machine is on. */
     P4CoreEvent events[P4_CORE_EVENT_SLOTS];memcpy(events,r.core_events,sizeof(events));r=policy_runtime(m);memcpy(r.core_events,events,sizeof(events));r.core_events[1].recovering=false;r.core_state=P4_CORE_STOP;r.core_status_bits=P4_CORE_STATUS_BOOT|P4_CORE_STATUS_BUS;
-    cJSON *o=state(&r,m,&s);primary_aliases(o,"warning","core");coded(o,"message",P4_MSG_MASTER_WKC);permission(o,"event_ack",true,P4_MSG_NONE);cJSON_Delete(o);
+    cJSON *o=state(&r,m,&s);primary_aliases(o,"warning","core");coded(o,"message",P4_MSG_MASTER_WKC);permission(o,"event_ack",true,P4_MSG_NONE);numeric(o,"controller.core_ack_id",2);cJSON_Delete(o);
     r.core_status_bits|=P4_CORE_STATUS_DI1;r.core_events[2]=(P4CoreEvent){.id=3,.kind=P4_CORE_EVENT_DI1,.pending=true,.requires_ack=false,.cause=p4_message(P4_MSG_CORE_SHUTDOWN_OPEN)};
-    o=state(&r,m,&s);coded(o,"message",P4_MSG_CORE_SHUTDOWN_OPEN);cJSON_Delete(o);r.core_events[2].pending=false;r.core_status_bits&=~P4_CORE_STATUS_DI1;
-    r.core_events[1].pending=false;r.core_status_bits=P4_CORE_STATUS_BOOT;o=state(&r,m,&s);coded(o,"message",P4_MSG_CORE_BOOT);cJSON_Delete(o);
+    r.core_status_bits|=P4_CORE_STATUS_DI2;r.core_events[3]=(P4CoreEvent){.id=4,.kind=P4_CORE_EVENT_DI2,.pending=true,.cause=p4_message(P4_MSG_CORE_CONTACTOR_OFF)};
+    r.master.digital_inputs&=~3U;
+    o=state(&r,m,&s);coded(o,"message",P4_MSG_MASTER_WKC);numeric(o,"controller.core_ack_id",2);cJSON_Delete(o);
+    r.control.fault=true;r.control.error=p4_message_axis(P4_MSG_CONTROL_FOLLOWING_ERROR,1);
+    o=state(&r,m,&s);primary_aliases(o,"critical","control");coded(o,"message",P4_MSG_CONTROL_FOLLOWING_ERROR);nil(o,"controller.core_ack_id");cJSON_Delete(o);
+    r.control.fault=false;r.control.error=p4_message(P4_MSG_NONE);
+    r.core_events[1].pending=false;r.core_status_bits&=~P4_CORE_STATUS_BUS;
+    o=state(&r,m,&s);coded(o,"message",P4_MSG_CORE_SHUTDOWN_OPEN);nil(o,"controller.core_ack_id");cJSON_Delete(o);
+    r.core_events[2].pending=false;r.core_status_bits&=~P4_CORE_STATUS_DI1;r.master.digital_inputs|=1U;
+    o=state(&r,m,&s);coded(o,"message",P4_MSG_CORE_BOOT);numeric(o,"controller.core_ack_id",1);permission(o,"home",false,P4_MSG_UI_CORE_STOP);cJSON_Delete(o);
+    r.core_events[0].pending=false;r.core_status_bits&=~P4_CORE_STATUS_BOOT;
+    o=state(&r,m,&s);coded(o,"message",P4_MSG_CORE_CONTACTOR_OFF);nil(o,"controller.core_ack_id");permission(o,"home",false,P4_MSG_UI_CORE_STOP);cJSON_Delete(o);
     r.control.fault=true;r.control.error=p4_message_axis(P4_MSG_CONTROL_FOLLOWING_ERROR,1);s.ui_version_mismatch=true;
-    o=state(&r,m,&s);primary_aliases(o,"critical","control");coded(o,"message",P4_MSG_CONTROL_FOLLOWING_ERROR);numeric(o,"message.params.axis",1);cJSON_Delete(o);
+    o=state(&r,m,&s);primary_aliases(o,"critical","control");coded(o,"message",P4_MSG_CONTROL_FOLLOWING_ERROR);numeric(o,"message.params.axis",1);nil(o,"controller.core_ack_id");cJSON_Delete(o);
 }
 int main(int argc,char **argv){
     P4MachineSettings m=fixture(argc>1?argv[1]:"src/firmware/Machine.example.ini");

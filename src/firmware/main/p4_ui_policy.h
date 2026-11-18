@@ -14,7 +14,7 @@ typedef struct {
 } P4UiFacts;
 typedef struct {bool ready,operator_session,owned,locked,manual;} P4UiAccess;
 typedef struct {bool allowed;P4Message reason;} P4UiPermission;
-typedef struct {P4Message message;const char *severity,*source,*state;} P4UiDiagnostic;
+typedef struct {P4Message message;const char *severity,*source,*state;const P4CoreEvent *event;} P4UiDiagnostic;
 typedef enum {
     P4_UI_HOME,P4_UI_PARK,P4_UI_PROBE,P4_UI_PROBE_CHECK,P4_UI_JOG,P4_UI_MOVE,P4_UI_TOUCH,
     P4_UI_SPINDLE_ON,P4_UI_SPINDLE_OFF,P4_UI_COOLANT_ON,P4_UI_COOLANT_OFF,
@@ -132,6 +132,15 @@ static inline P4UiPermission p4_ui_permission(const P4UiFacts *f,P4UiAccess a,P4
 static inline unsigned p4_ui_event_bit(unsigned kind){
     switch(kind){case P4_CORE_EVENT_BOOT:return P4_CORE_STATUS_BOOT;case P4_CORE_EVENT_BUS:return P4_CORE_STATUS_BUS;case P4_CORE_EVENT_DI1:return P4_CORE_STATUS_DI1;case P4_CORE_EVENT_DI2:return P4_CORE_STATUS_DI2;default:return 0;}
 }
+static inline unsigned p4_ui_event_priority(unsigned kind){
+    switch(kind){
+        case P4_CORE_EVENT_BUS:return 4;
+        case P4_CORE_EVENT_DI1:return 3;
+        case P4_CORE_EVENT_BOOT:return 2;
+        case P4_CORE_EVENT_DI2:return 1;
+        default:return 0;
+    }
+}
 static inline P4UiDiagnostic p4_ui_diagnostic(const P4UiFacts *f,bool mismatch){
     const P4RuntimeSnapshot *r=f->runtime;const P4MasterSnapshot *m=&r->master;const P4ControlSnapshot *c=&r->control;
     P4UiDiagnostic d={.message=p4_message(P4_MSG_NONE),.severity="ready",.source="none",.state="ready"};
@@ -140,19 +149,20 @@ static inline P4UiDiagnostic p4_ui_diagnostic(const P4UiFacts *f,bool mismatch){
         d.source=r->runtime_error.id?"runtime":m->fault_reason.id?"ethercat":"control";d.severity="critical";d.state="fault";
     }else if(mismatch){d.message=p4_message(P4_MSG_UI_VERSION);d.source="ui";d.severity="warning";d.state="warning";}
     if(d.message.id)return d;
-    /* An existing blocking episode outranks its retry progress. Current bus
-     * loss and physical DI conditions outrank a historical BOOT indication;
-     * restored-but-unacknowledged BUS still remains ahead of BOOT. */
+    /* An open bus episode keeps priority until acknowledged. The shutdown
+     * circuit precedes boot acknowledgement, while normal power-off follows it. */
     if(r->core_state==P4_CORE_STOP){
         unsigned best=0;
         for(unsigned i=0;i<P4_CORE_EVENT_SLOTS;i++){
             const P4CoreEvent *event=&r->core_events[i];
             if(!event->pending||!(p4_ui_event_bit(event->kind)&r->core_status_bits&P4_CORE_MOTION_INHIBIT_MASK))continue;
-            unsigned rank=event->kind==P4_CORE_EVENT_BUS?(event->recovering||!f->bus_live?90U:70U):
-                event->kind==P4_CORE_EVENT_DI1?82U:event->kind==P4_CORE_EVENT_DI2?81U:60U;
-            if(rank>best){best=rank;d.message=event->cause.id?event->cause:p4_message(P4_MSG_UI_CORE_STOP);}
+            const unsigned rank=p4_ui_event_priority(event->kind);
+            if(rank>best){best=rank;d.event=event;}
         }
-        if(best){d.source="core";d.severity="warning";d.state="warning";return d;}
+        if(d.event){
+            d.message=d.event->cause.id?d.event->cause:p4_message(P4_MSG_UI_CORE_STOP);
+            d.source="core";d.severity="warning";d.state="warning";return d;
+        }
     }
     if(r->runtime_error.id){d.message=r->runtime_error;d.source="runtime";d.severity="warning";d.state="warning";
     }else if(f->busy){d.message=p4_message(r->shadow_active?P4_MSG_SHADOW_ACTIVE:r->benchmark_active?P4_MSG_BENCHMARK_ACTIVE:P4_MSG_UI_BUSY);d.source=r->shadow_active?"shadow":r->benchmark_active?"benchmark":"runtime";d.severity="info";d.state="busy";}

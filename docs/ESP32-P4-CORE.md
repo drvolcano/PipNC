@@ -111,10 +111,11 @@ Nicht quittierpflichtige Bedingungen haben keinen GUI-Quittierknopf.
 CORE zeigt die vier Bedingungen Start, EtherCAT, Abschaltzweig und Maschine
 in einer festen OK-Tabelle. `1` bedeutet erfüllt, `0` bedeutet offen und
 `—` bedeutet fehlende aktuelle Daten. Die zentrale Statuszeile nennt die
-aktuelle Ursache und verweist bei Bedarf auf CORE. Der gemeinsame Knopf
-„Quittieren“ beim Bedienen-Schieber übernimmt die aktuell vom Server
-freigegebene Ereignis-ID und erhält die Bedienfreigabe. Der Knopf folgt der
-Sichtbarkeit der Bedienknöpfe und benötigt eine quittierbare Meldung.
+aktuelle Ursache und verweist bei Bedarf auf CORE. Die Anzeige priorisiert
+Hardwarestörungen und offene EtherCAT-Ausfälle. Darauf folgen der offene
+Abschaltzweig, „Start quittieren“ und „Maschine ausgeschaltet“. Der gemeinsame
+Knopf „Quittieren“ gilt für das angezeigte Ereignis, sobald es quittierbar
+ist und die Bedienknöpfe sichtbar sind. Die Bedienfreigabe bleibt erhalten.
 CAT zeigt aktuelle Bus-/PDO-Daten und bietet den Antriebsreset separat an.
 
 ## Bediensperre und STOP
