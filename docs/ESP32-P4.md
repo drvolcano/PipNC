@@ -6,12 +6,15 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.3.56 startet TOUCH mit P=5, V=0,60, D=0,50 und F=0 ms.** Derselbe
-Startwertsatz gilt für ×10 und ×100. Die vier Regler bleiben verfügbar.
+**0.3.56 ist per WLAN-OTA auf dem Rev3 installiert.** TOUCH startet mit
+P=5, V=0,60, D=0,50 und F=0 ms bei ×10 und ×100. Die vier Regler bleiben
+verfügbar. Boot-Selbsttest, GUI und EtherCAT OP mit WKC 12 wurden verifiziert.
+Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.56.json`.
 Die Auswahl beruht auf der X-Testreihe unter
 `Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/touch-tuning-x-0.3.55.json`.
 
-**0.3.55 ist per WLAN-OTA auf dem Rev3 installiert.** TOUCH zeigt P, V, D und
+**0.3.55 war zuvor auf dem Rev3 installiert.** TOUCH zeigt P, V, D und
 F im 2×2-Raster rechts neben Z. Die Regler
 sind etwa anderthalbmal so groß, haben mehr Abstand und lassen sich auch
 knapp außerhalb des sichtbaren Rings greifen. F stellt die Filterzeit
