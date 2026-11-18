@@ -30,6 +30,7 @@ typedef struct {
     int mode;
     double target_mm, target_velocity, ramp_velocity, output_velocity, error_mm, final_mm;
     double move_speed, move_distance, previous_actual_mm, wheel_gain;
+    double wheel_damping, wheel_reference_velocity;
     unsigned settled_samples;
     bool previous_actual_valid;
     int fault_kind;
@@ -153,7 +154,8 @@ static inline double motion_clamp(double value,double low,double high) {
 }
 static inline bool motion_position_goal(const MotionAxis *m) {
     return m->mode==MOTION_RELATIVE ||
-           (m->mode==MOTION_HANDWHEEL && m->wheel_gain>0. && m->target_velocity==0.);
+           (m->mode==MOTION_HANDWHEEL && m->wheel_gain>0. && m->target_velocity==0. &&
+            (m->wheel_damping==0. || m->wheel_reference_velocity==0.));
 }
 
 /* Distance includes one next sample of travel, then the full deceleration.
@@ -226,7 +228,11 @@ static inline void motion_step(MotionAxis *m,double actual,double dt,bool ready)
     double desired=m->target_velocity;
     if(wheel){
         const double remaining=m->final_mm-m->target_mm;
-        desired=motion_clamp(desired+m->wheel_gain*remaining,-m->config.max_speed,m->config.max_speed);
+        /* Differentiate the plan error using the wheel trajectory velocity,
+         * without differentiating packet steps or quantized encoder counts. */
+        const double error_rate=m->wheel_reference_velocity-m->ramp_velocity;
+        desired=motion_clamp(desired+m->wheel_gain*remaining+m->wheel_damping*error_rate,
+                             -m->config.max_speed,m->config.max_speed);
         if(position_goal)desired=copysign(fmin(fabs(desired),sqrt(2.*m->config.deceleration*fabs(remaining))),desired);
     }else if(position_goal) {
         const double remaining=m->final_mm-m->target_mm;
@@ -272,7 +278,8 @@ static inline void motion_step(MotionAxis *m,double actual,double dt,bool ready)
     if(fabs(m->error_mm)>m->config.max_error) {motion_fail_kind(m,actual,MOTION_FAULT_FOLLOWING);return;}
 
     const double correction=fabs(m->error_mm)<=motion_work_tolerance(m)?0.:m->config.kv*m->error_mm;
-    const bool releasing=(m->mode==MOTION_VELOCITY || (wheel&&m->wheel_gain==0.))&&m->target_velocity==0.;
+    const bool releasing=(m->mode==MOTION_VELOCITY || (wheel&&m->wheel_gain==0.&&
+        (m->wheel_damping==0.||m->wheel_reference_velocity==0.)))&&m->target_velocity==0.;
     /* A velocity release is a stop, not a return to the integrated plan anchor. */
     double raw_output=releasing?0.:m->ramp_velocity+correction;
     if(m->work_limited && m->mode==MOTION_VELOCITY && raw_output*m->target_velocity<0.)raw_output=0.;

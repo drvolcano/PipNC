@@ -6,7 +6,14 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.3.53 ist lokal für Rev3 vorbereitet.** Erkennt die Webapp eine andere
+**0.3.54 ergänzt auf TOUCH drei Drehregler rechts neben Z.** P reicht von
+0 bis 30 pro Sekunde, V und D von 0 bis 2. Ein Vollkreis entspricht jeweils
+dem Maximum. Auf dem Touchscreen werden die Regler mit zwei Fingern gedreht.
+D multipliziert die Differenz zwischen Handrad- und geplanter Geschwindigkeit.
+Die Werte gelten für den nächsten Griff. Die Ausgangswerte bleiben P=0,
+V=1 und D=0.
+
+**0.3.53 wurde lokal für Rev3 vorbereitet.** Erkennt die Webapp eine andere
 GUI-Revision, lädt sie im Stillstand einmal automatisch dieselbe Ansicht neu.
 Bei aktiver Bedienfreigabe, Änderungen in PAR, TOOLS oder GEN sowie geladenem
 oder bearbeitetem G-Code steht „Neu laden“ zur Verfügung. Normale Anzeigetexte

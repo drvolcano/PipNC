@@ -15,7 +15,9 @@
 #define P4_CONTROL_LEASE_US UINT64_C(250000)
 #define P4_CONTROL_FRAME_US UINT64_C(2000)
 #define P4_WHEEL_COAST_US UINT64_C(1500000)
-#define P4_WHEEL_P_MAX 10.
+#define P4_WHEEL_P_MAX 30.
+#define P4_WHEEL_V_MAX 2.
+#define P4_WHEEL_D_MAX 2.
 enum { P4_CONTROL_STOP, P4_CONTROL_VELOCITY, P4_CONTROL_ABSOLUTE,
        P4_CONTROL_HOME, P4_CONTROL_HOLD, P4_CONTROL_RECOVER, P4_CONTROL_AUX,
        P4_CONTROL_PROGRAM, P4_CONTROL_EVENT_ACK };
@@ -53,7 +55,7 @@ typedef struct {
     unsigned event_index; uint64_t event_nonce;
     unsigned wheel_action;
     uint64_t wheel_grip,wheel_update,wheel_input_until_us;
-    double wheel_displacement_mm,wheel_p,wheel_v;
+    double wheel_displacement_mm,wheel_p,wheel_v,wheel_d;
 } P4ControlRequest;
 static inline bool p4_wheel_armed(const P4ControlRequest *r){
     return r->wheel_action==P4_WHEEL_TRACK||r->wheel_action==P4_WHEEL_COAST;

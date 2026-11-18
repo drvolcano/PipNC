@@ -41,6 +41,7 @@ function create({autoPublish=true,missingFields=false,reentrantChanges=false,nat
  publish();let pad=get('touch-xy'),x=200,y=200;
  return{api,server,commands,errors,notices,get,markup:()=>markup,publish,admission(value){admission=value;publish();},
   finger(type,id,px,py){dispatch(get('touch-xy'),type,{pointerId:id,pointerType:'touch',isPrimary:id===1,clientX:px,clientY:py});},
+  dial(name,type,values){dispatch(get('touch-regulator-'+name),type,values);},
   down(kind='xy',px=kind==='xy'?200:500,py=200){pad=get(kind==='xy'?'touch-xy':'touch-z');x=px;y=py;dispatch(pad,'pointerdown',{clientX:x,clientY:y});},
   move(px,py,age=0){x=px;y=py;dispatch(pad,'pointermove',{clientX:x,clientY:y,timeStamp:now-age});},
   up(age=0){dispatch(pad,'pointerup',{clientX:x,clientY:y,timeStamp:now-age});},
@@ -173,13 +174,23 @@ test('the first native sample can follow touch_begin at the next timer tick',()=
 test('handwheel uses the adjustable gains for a whole grip and sends cumulative position',()=>{
  const h=create({autoPublish:false,native:true,wheel:true});
  assert.equal(h.get('touch-regulator').hidden,false);
- h.change('touch-regulator-p','2');h.change('touch-regulator-v','0,5');
+ h.dial('p','keydown',{key:'End'});
+ h.dial('v','pointerdown',{pointerType:'touch',pointerId:1,clientX:220,clientY:200});
+ h.dial('v','pointermove',{pointerType:'touch',pointerId:1,clientX:200,clientY:180});
+ assert.equal(h.get('touch-regulator-v').attributes['aria-valuenow'],'1','one finger cannot change the setting');
+ h.dial('v','pointerdown',{pointerType:'touch',pointerId:2,clientX:240,clientY:180});
+ h.dial('v','pointermove',{pointerType:'touch',pointerId:2,clientX:200,clientY:220});
+ h.dial('v','pointerup',{pointerType:'touch',pointerId:2});
+ h.dial('v','pointerup',{pointerType:'touch',pointerId:1});
+ h.dial('d','keydown',{key:'PageUp'});
+ assert.equal(h.get('touch-regulator-p').style.getPropertyValue('--dial-fill'),'360deg');
+ assert.equal(h.count('touch_begin'),0);
  h.down('z');h.at(20);h.move(500,199);
  const begin=h.last('touch_begin').data;
- assert.equal(begin.p,2);assert.equal(begin.v,.5);assert.equal(begin.drive_mode,'handwheel');
- assert.equal(h.get('touch-regulator-p').disabled,true);
- h.change('touch-regulator-p','8');
- assert.equal(h.get('touch-regulator-p').value,'2');
+ assert.equal(begin.p,30);assert.equal(begin.v,1.5);assert.equal(begin.d,.5);assert.equal(begin.drive_mode,'handwheel');
+ assert.equal(h.get('touch-regulator-p').attributes['aria-disabled'],'true');
+ h.dial('p','keydown',{key:'Home'});
+ assert.equal(h.get('touch-regulator-p').attributes['aria-valuenow'],'30');
  h.at(50);h.move(500,190);close(h.last('touch_delta').data.displacement_mm,.1);
  h.at(80);h.move(500,200);close(h.last('touch_delta').data.displacement_mm,0);
  const before=h.count('touch_delta');h.advance(100);

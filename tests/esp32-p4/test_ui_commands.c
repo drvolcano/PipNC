@@ -236,13 +236,15 @@ static void touch_continuous_velocity(void){
 static void handwheel_commands(void){
     reset();acquire();grant();
     char args[512];
-    snprintf(args,sizeof(args),",\"axis\":\"X\",\"token\":\"wheel\",\"ticket\":\"%s\",\"drive_mode\":\"handwheel\",\"p\":11,\"v\":0",ticket);
+    snprintf(args,sizeof(args),",\"axis\":\"X\",\"token\":\"wheel\",\"ticket\":\"%s\",\"drive_mode\":\"handwheel\",\"p\":31,\"v\":0",ticket);
     CHECK(!command("touch_begin",args)&&!controls);
-    snprintf(args,sizeof(args),",\"axis\":\"X\",\"token\":\"wheel\",\"ticket\":\"%s\",\"drive_mode\":\"handwheel\",\"p\":3,\"v\":0.5",ticket);
+    snprintf(args,sizeof(args),",\"axis\":\"X\",\"token\":\"wheel\",\"ticket\":\"%s\",\"drive_mode\":\"handwheel\",\"p\":12,\"v\":1.5,\"d\":2.1",ticket);
+    CHECK(!command("touch_begin",args)&&!controls);
+    snprintf(args,sizeof(args),",\"axis\":\"X\",\"token\":\"wheel\",\"ticket\":\"%s\",\"drive_mode\":\"handwheel\",\"p\":12,\"v\":1.5,\"d\":0.65",ticket);
     CHECK(command("touch_begin",args)&&!controls);
     snprintf(args,sizeof(args),",\"token\":\"wheel\",\"sequence\":1,\"delta_mm\":0.1,\"displacement_mm\":0.3,\"velocity_mm_s\":4,\"dt_ms\":25,\"age_ms\":2,\"ticket\":\"%s\"",ticket);
     CHECK(command("touch_delta",args));
-    CHECK(received.wheel_action==P4_WHEEL_TRACK&&received.wheel_displacement_mm==.3&&received.wheel_p==3.&&received.wheel_v==.5);
+    CHECK(received.wheel_action==P4_WHEEL_TRACK&&received.wheel_displacement_mm==.3&&received.wheel_p==12.&&received.wheel_v==1.5&&received.wheel_d==.65);
     CHECK(received.id==101&&received_until==now+98000);
     adoption();
     snprintf(args,sizeof(args),",\"token\":\"wheel\",\"coast\":true,\"age_ms\":4,\"ticket\":\"%s\"",ticket);
@@ -251,7 +253,7 @@ static void handwheel_commands(void){
     CHECK(command("touch_release",args)&&controls==2);
     snprintf(args,sizeof(args),",\"token\":\"wheel\",\"age_ms\":1,\"ticket\":\"%s\"",ticket);
     CHECK(command("touch_grab",args)&&!session.manual.released&&received.wheel_grip==2);
-    CHECK(received.id==101&&received.wheel_displacement_mm==0.&&received.velocity_mm_s==0.);
+    CHECK(received.id==101&&received.wheel_displacement_mm==0.&&received.velocity_mm_s==0.&&received.wheel_d==.65);
     snprintf(args,sizeof(args),",\"token\":\"wheel\",\"coast\":true,\"age_ms\":1,\"ticket\":\"%s\"",ticket);
     CHECK(command("touch_release",args)&&session.manual.coasting);
     CHECK(handle("{\"type\":\"heartbeat\",\"jog_token\":null,\"touch_token\":null,\"controller_epoch\":\"p4-0000000000000007\"}"));

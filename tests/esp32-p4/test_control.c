@@ -102,8 +102,9 @@ static void wheel_setup(Fixture *f,double p,double v){
 }
 static void handwheel(void){
     Fixture f;
-    for(unsigned i=0;i<2;i++){
-        const double v=i?.5:1.;
+    const double velocities[]={1.,.5,1.5};
+    for(unsigned i=0;i<3;i++){
+        const double v=velocities[i];
         wheel_setup(&f,0.,v);
         wheel_update(&f,P4_WHEEL_TRACK,1,1.,4.);
         CHECK(tick(&f)==0&&f.c.motion[0].target_velocity==4.*v);
@@ -121,6 +122,13 @@ static void handwheel(void){
     p4_control_snapshot(&f.c,&s);CHECK(llabs(s.position_count[0]-20*1280)<16);
     wheel_update(&f,P4_WHEEL_COAST,1,0.,0.);finish(&f);
     CHECK(f.c.mode==P4_CONTROL_HOLD&&f.c.home.reference_mask==7);
+
+    wheel_setup(&f,0.,0.);f.r.wheel_d=1.;
+    wheel_update(&f,P4_WHEEL_TRACK,1,.4,4.);wheel_ticks(&f,75);
+    CHECK(f.c.motion[0].wheel_reference_velocity==4.&&f.c.motion[0].ramp_velocity>1.);
+    wheel_ticks(&f,350);
+    CHECK(f.c.motion[0].wheel_reference_velocity==0.&&f.c.motion[0].output_velocity==0.);
+    wheel_update(&f,P4_WHEEL_BRAKE,1,0.,0.);finish(&f);
 
     wheel_setup(&f,3.,1.);
     for(unsigned i=1;i<=8;i++){wheel_update(&f,P4_WHEEL_TRACK,1,.15*i,3.);wheel_ticks(&f,50);}
@@ -154,7 +162,7 @@ static void handwheel(void){
     CHECK(request(&f,P4_CONTROL_STOP,0,-1,0.)==0);
     CHECK(tick(&f)==0&&!f.c.wheel.action&&!f.c.enable_mask&&!f.out.velocity[0]);
 
-    wheel_setup(&f,5.,1.);
+    wheel_setup(&f,P4_WHEEL_P_MAX,1.5);f.r.wheel_d=P4_WHEEL_D_MAX;
     P4ControlLimits box={.revision=1,.min_count={0,0,0},
         .max_count={20*1280+640,65*1280,16000},.z_guard=true};
     CHECK(p4_control_set_limits(&f.c,42,&box)==0);

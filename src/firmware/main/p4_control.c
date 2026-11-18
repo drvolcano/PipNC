@@ -172,7 +172,8 @@ static int wheel_request(P4Control *c,const P4ControlRequest *r,MotionAxis *moti
     if(!r->wheel_update||!r->wheel_grip||r->wheel_action>P4_WHEEL_COAST||
        !isfinite(r->wheel_displacement_mm)||fabs(r->wheel_displacement_mm)>1e9||
        !isfinite(r->wheel_p)||r->wheel_p<0.||r->wheel_p>P4_WHEEL_P_MAX||
-       !isfinite(r->wheel_v)||r->wheel_v<0.||r->wheel_v>1.||
+       !isfinite(r->wheel_v)||r->wheel_v<0.||r->wheel_v>P4_WHEEL_V_MAX||
+       !isfinite(r->wheel_d)||r->wheel_d<0.||r->wheel_d>P4_WHEEL_D_MAX||
        fabs(r->velocity_mm_s)>1e9)return -1;
     if(r->id!=c->command_id){
         if(r->wheel_action!=P4_WHEEL_TRACK||
@@ -180,8 +181,9 @@ static int wheel_request(P4Control *c,const P4ControlRequest *r,MotionAxis *moti
         *wheel=(P4Wheel){.target_mm=actual};
         motion->mode=MOTION_HANDWHEEL;
         motion->wheel_gain=r->wheel_p;wheel->velocity_gain=r->wheel_v;
+        motion->wheel_damping=r->wheel_d;
     }else if(motion->mode!=MOTION_HANDWHEEL||!wheel->action)return -1;
-    if(r->wheel_p!=motion->wheel_gain||r->wheel_v!=wheel->velocity_gain)return -1;
+    if(r->wheel_p!=motion->wheel_gain||r->wheel_v!=wheel->velocity_gain||r->wheel_d!=motion->wheel_damping)return -1;
     if(r->wheel_update==wheel->update)return 0;
     if(r->wheel_update<wheel->update||r->wheel_grip<wheel->grip)return -1;
     if(r->wheel_grip!=wheel->grip){
@@ -203,7 +205,8 @@ static int wheel_request(P4Control *c,const P4ControlRequest *r,MotionAxis *moti
             r->velocity_mm_s:0.;
         const double delivered=motion->output_velocity;
         const double cap=r->deceleration*((double)P4_WHEEL_COAST_US/1e6);
-        wheel->coast_initial_mm_s=input*delivered>0.?copysign(fmin(cap,fmin(fabs(input),fabs(delivered))),input):0.;
+        const double coast_limit=fabs(delivered)/fmax(1.,wheel->velocity_gain);
+        wheel->coast_initial_mm_s=input*delivered>0.?copysign(fmin(cap,fmin(fabs(input),coast_limit)),input):0.;
         wheel->coast_started_us=c->sample_us;
     }
     wheel->action=r->wheel_action;
@@ -223,6 +226,7 @@ static void wheel_sample(P4Control *c,MotionAxis *motion,uint64_t previous_us){
         speed=wheel->coast_initial_mm_s*(1.-last);
     }
     motion->final_mm=wheel->target_mm;
+    motion->wheel_reference_velocity=motion_clamp(speed,-motion->config.max_speed,motion->config.max_speed);
     motion->target_velocity=motion_clamp(speed*wheel->velocity_gain,-motion->config.max_speed,motion->config.max_speed);
 }
 static bool program_start_position(const P4Control *c,const P4Stream *p){

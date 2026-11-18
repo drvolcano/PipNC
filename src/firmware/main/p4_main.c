@@ -477,7 +477,7 @@ static bool runtime_control_input(const char *token,uint64_t sequence,const P4Co
              choice->acceleration!=active_request.acceleration||choice->deceleration!=active_request.deceleration||
              choice->speed_mm_s!=active_request.speed_mm_s||choice->aux_mask!=active_request.aux_mask||
              (p4_wheel_armed(choice)?!p4_wheel_armed(&active_request)||choice->wheel_p!=active_request.wheel_p||
-                choice->wheel_v!=active_request.wheel_v||
+                choice->wheel_v!=active_request.wheel_v||choice->wheel_d!=active_request.wheel_d||
                 (state.control.mode==P4_CONTROL_HOLD&&state.control.command_id==choice->id):
                 active_request.wheel_action!=P4_WHEEL_NONE||(active_request.velocity_mm_s==0.&&choice->velocity_mm_s!=0.)))){
             pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21123);

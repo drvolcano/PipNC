@@ -25,7 +25,7 @@ typedef struct {
     double desired_velocity,sent_velocity;
     bool stopping,handwheel,coasting;
     uint64_t wheel_grip;
-    double wheel_displacement_mm,wheel_p,wheel_v;
+    double wheel_displacement_mm,wheel_p,wheel_v,wheel_d;
 } P4UiManual;
 typedef enum { P4_UI_VIEW_NONE,P4_UI_VIEW_POS,P4_UI_VIEW_CODE,P4_UI_VIEW_TOOLS,
                P4_UI_VIEW_PAR,P4_UI_VIEW_CAT,P4_UI_VIEW_CORE } P4UiView;

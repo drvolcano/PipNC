@@ -48,6 +48,9 @@ window.PipNcTouchModel=(()=>{
     if(slot)return {axis,direction,boundary,position,kind:'slot',slot};
     return {axis,direction,boundary,position,kind:Number.isFinite(native)&&Math.abs(native-boundary)>1e-9?'test':'native'};
   }
+  function rotationDelta(previous,angle){
+    return Math.atan2(Math.sin(angle-previous),Math.cos(angle-previous));
+  }
   class RotationFactor {
     constructor(value=10){this.value=Math.max(1,Math.min(100,value));this.angle=null;}
     angleOf(a,b){return Math.hypot(b.x-a.x,b.y-a.y)>=24?Math.atan2(b.y-a.y,b.x-a.x):null;}
@@ -55,7 +58,7 @@ window.PipNcTouchModel=(()=>{
     move(a,b){
       const angle=this.angleOf(a,b),old=this.angle;this.angle=angle;
       if(angle===null||old===null)return this.value;
-      const delta=Math.atan2(Math.sin(angle-old),Math.cos(angle-old));
+      const delta=rotationDelta(old,angle);
       this.value=Math.max(1,Math.min(100,Math.exp(Math.log(this.value)+delta/(Math.PI/2)*Math.log(100))));
       return this.value;
     }
@@ -79,7 +82,7 @@ window.PipNcTouchModel=(()=>{
       .map(axis=>axis+' '+limits[axis].toLocaleString('de-AT',{maximumFractionDigits:3}));
     return parts.length?'Max. '+parts.join(' · ')+' mm/s':'';
   }
-  return {VelocityStroke,limitFeedback,RotationFactor,wheelFactor,gainArc,speedLimitText};
+  return {VelocityStroke,limitFeedback,RotationFactor,rotationDelta,wheelFactor,gainArc,speedLimitText};
 })();
 // The approved inverse sphere grab, independent of packets and machine state.
 window.PipNcTouchGeometry=(()=>{
@@ -104,7 +107,13 @@ window.PipNcTouch=(()=>{
   const G=window.PipNcTouchGeometry,NS='http://www.w3.org/2000/svg';
   const el=id=>document.getElementById(id),surfaces=()=>[el('touch-xy'),el('touch-z')].filter(Boolean);
   let api=null,state=null,fresh=false,page=null,contact=null,released=null,multiplier=10,ticketAt=0,lastTicket=null,timer=null,blockedClick=false,lastScale=null;
-  const gains={p:0,v:1};
+  const gains={p:0,v:1,d:0};
+  const gainDials={
+    p:{max:30,step:.1,label:'P Positionskorrektur pro Sekunde'},
+    v:{max:2,step:.05,label:'V Faktor der Geschwindigkeitsvorsteuerung'},
+    d:{max:2,step:.05,label:'D Faktor der Geschwindigkeitskorrektur'}
+  };
+  let activeDial=null;
   const visual={orientations:{X:[1,0,0,0],Y:[1,0,0,0]},painted:{},phase:0,lastFrame:null,paths:{X:[],Y:[]}};
   const SEND_INTERVAL_MS=25;
   const xyPointers=new Map();let twist=null,gestureWait=false;
@@ -115,7 +124,7 @@ window.PipNcTouch=(()=>{
   }
   function rotationDown(event){
     const pad=el('touch-xy');
-    if(event.pointerType!=='touch'||page!=='touch'||!(event.target===pad||event.target?.closest?.('#touch-xy')))return false;
+    if(activeDial||event.pointerType!=='touch'||page!=='touch'||!(event.target===pad||event.target?.closest?.('#touch-xy')))return false;
     if(gestureWait){end();event.preventDefault();event.stopImmediatePropagation?.();return true;}
     xyPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
     if(xyPointers.size<2)return false;
@@ -144,6 +153,7 @@ window.PipNcTouch=(()=>{
   const programActive=()=>['running','paused','waiting_tool'].includes(state?.program?.status);
   const nativePolicy=()=>window.PipNcPermissions?.native(state)===true;
   const wheelMode=()=>nativePolicy()&&state?.touch?.drive_mode==='handwheel';
+  const gainsLocked=()=>!!(contact||released||gestureWait||state?.touch?.active);
   const supported=()=>state?.controller?.touch_distance===true&&(state?.touch?.drive_mode==='velocity'||wheelMode())&&typeof state?.touch?.stationary==='boolean'&&typeof state?.touch?.inertia_enabled==='boolean';
   function allowed(axis){
     if(nativePolicy())return page==='touch'&&fresh&&state?.can_control===true&&supported()&&(contact?.token&&contact.axis===axis||window.PipNcPermissions.allowed(state,'touch'));
@@ -171,6 +181,7 @@ window.PipNcTouch=(()=>{
   }
   function end(send=true,event=null,preserveRotation=false){
     const old=contact;contact=null;
+    activeDial?.cancel();
     if(!preserveRotation)rotationReset();
     if(old){
       old.stroke?.end();
@@ -265,7 +276,7 @@ window.PipNcTouch=(()=>{
     }
   }
   function down(event){
-    if(gestureWait||event.button!==0||event.isPrimary===false)return;
+    if(activeDial||gestureWait||event.button!==0||event.isPrimary===false)return;
     const pad=event.currentTarget,kind=pad===el('touch-z')?'z':'xy';
     if(contact){if(event.pointerId!==contact.pointer)end();return;}
     const resume=regrabAxis(kind);
@@ -351,6 +362,86 @@ window.PipNcTouch=(()=>{
     multiplier=window.PipNcTouchModel.wheelFactor(multiplier,dy,mode);
     renderGain();
   }
+  function gainMarkup(){
+    return Object.entries(gainDials).map(([name,{max,label}])=>`
+      <div class="touch-dial" id="touch-regulator-${name}" tabindex="0" role="slider" aria-label="${label}"
+        aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${gains[name]}">
+        <span class="touch-dial-name" aria-hidden="true">${name.toUpperCase()}</span>
+        <span class="touch-dial-value" id="touch-dial-value-${name}" aria-hidden="true"></span>
+      </div>`).join('');
+  }
+  function bindGainDial(name,{max,step}){
+    const dial=el('touch-regulator-'+name),display=el('touch-dial-value-'+name);
+    const pointers=new Map();
+    let touch=false,angle=null,value=gains[name];
+    const enabled=()=>page==='touch'&&wheelMode()&&!gainsLocked();
+    const clamp=next=>Math.max(0,Math.min(max,next));
+    function paint(){
+      dial.style.setProperty('--dial-fill',360*gains[name]/max+'deg');
+      dial.setAttribute('aria-valuenow',String(gains[name]));
+      display.textContent=gains[name].toLocaleString('de-AT',{maximumFractionDigits:2});
+    }
+    function set(next){
+      const rounded=Math.round(Math.round(clamp(next)/step)*step*100)/100;
+      if(rounded===gains[name])return;
+      gains[name]=rounded;paint();
+    }
+    function direction(){
+      const [first,second]=pointers.values();
+      if(touch){
+        if(!second||Math.hypot(second.x-first.x,second.y-first.y)<16)return null;
+        return Math.atan2(second.y-first.y,second.x-first.x);
+      }
+      const box=dial.getBoundingClientRect(),x=first.x-box.left-box.width/2,y=first.y-box.top-box.height/2;
+      return Math.hypot(x,y)>=8?Math.atan2(y,x):null;
+    }
+    function finish(event){
+      if(!pointers.delete(event.pointerId))return;
+      angle=null;value=gains[name];
+      dial.classList.remove('turning');
+      if(!pointers.size)cancel();
+    }
+    function cancel(){
+      const captured=[...pointers.keys()];pointers.clear();angle=null;
+      if(activeDial===gesture)activeDial=null;
+      dial.classList.remove('turning');
+      for(const pointer of captured)if(dial.hasPointerCapture(pointer))dial.releasePointerCapture(pointer);
+    }
+    const gesture={cancel};
+    dial.addEventListener('pointerdown',event=>{
+      const isTouch=event.pointerType==='touch';
+      if(!enabled()||event.button!==0||activeDial&&activeDial!==gesture||
+         pointers.size&&(!touch||!isTouch||pointers.size>=2))return;
+      event.preventDefault();
+      if(!pointers.size){touch=isTouch;value=gains[name];}
+      activeDial=gesture;
+      pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+      dial.setPointerCapture(event.pointerId);
+      angle=direction();
+      dial.classList.toggle('turning',angle!==null);
+    });
+    dial.addEventListener('pointermove',event=>{
+      if(!pointers.has(event.pointerId))return;
+      if(!enabled()){cancel();return;}
+      pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+      const previous=angle;angle=direction();
+      dial.classList.toggle('turning',angle!==null);
+      if(previous===null||angle===null)return;
+      value=clamp(value+max*window.PipNcTouchModel.rotationDelta(previous,angle)/(2*Math.PI));set(value);
+    });
+    for(const event of ['pointerup','pointercancel','lostpointercapture'])dial.addEventListener(event,finish);
+    dial.addEventListener('wheel',event=>{
+      if(!enabled()||activeDial||event.ctrlKey||!event.deltaY||Math.abs(event.deltaX)>Math.abs(event.deltaY))return;
+      event.preventDefault();set(gains[name]-Math.sign(event.deltaY)*step);
+    },{passive:false});
+    dial.addEventListener('keydown',event=>{
+      if(!enabled()||activeDial)return;
+      const change={ArrowUp:step,ArrowRight:step,ArrowDown:-step,ArrowLeft:-step,PageUp:10*step,PageDown:-10*step,Home:-max,End:max}[event.key];
+      if(!Number.isFinite(change))return;
+      event.preventDefault();set(gains[name]+change);
+    });
+    paint();
+  }
   function render(){
     if(!el('touch-xy'))return;
     const scale=G.scale(rect());if(scale!==lastScale){el('touch-view').style.setProperty('--surface-scale',String(scale));lastScale=scale;}
@@ -372,7 +463,9 @@ window.PipNcTouch=(()=>{
     const limits=el('touch-axis-speed-limits'),limitText=window.PipNcTouchModel.speedLimitText(state,fresh);
     limits.textContent=limitText;limits.hidden=!limitText;
     el('touch-regulator').hidden=!wheelMode();
-    for(const name of ['p','v'])el('touch-regulator-'+name).disabled=!!(contact||released||state?.touch?.active);
+    const locked=gainsLocked();
+    if(locked||page!=='touch'||!wheelMode())activeDial?.cancel();
+    for(const name of Object.keys(gainDials))el('touch-regulator-'+name).setAttribute('aria-disabled',String(locked));
     renderGain();el('touch-xy').classList.toggle('gain-adjusting',gestureWait);
     let note=null;if(!nativePolicy()&&fresh&&!supported())note={text:'Touchsteuerung veraltet · Server und Seite neu laden.',level:'error'};else if(!nativePolicy()&&fresh&&state?.motion_limits_ready===false)note={text:'Fahrgrenzen sind noch nicht bestätigt · Touchfahrt gesperrt.',level:'warning'};else if(state?.touch?.coasting)note={text:state.touch.axis+' Auslauf · '+Number(state.touch.coast_remaining_seconds??0).toFixed(1)+' s',level:'info'};else if(state?.touch?.limited)note={text:'Tempo begrenzt.',level:'warning'};api?.status(note);
   }
@@ -398,7 +491,7 @@ window.PipNcTouch=(()=>{
   }
   function mount(){
     const section=document.createElement('section');section.id='touch-view';section.className='content-page touch-page';section.setAttribute('aria-label','Touchachsen');section.hidden=true;
-    section.innerHTML=`<div class="touch-layout"><div class="touch-surfaces"><div class="touch-surface touch-sphere" id="touch-xy" tabindex="0" role="group" aria-label="X und Y Touchfläche. Faktor mit Mausrad oder durch Drehen mit zwei Fingern ändern." aria-disabled="true"><svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><circle class="outline" cx="200" cy="200" r="156"/><g id="touch-globe-X"></g><g id="touch-globe-Y"></g><g class="touch-gain" aria-hidden="true"><path class="gain-track" d="M200 28A172 172 0 0 1 372 200"/><path id="touch-gain-progress" class="gain-progress" d="M200 28A172 172 0 0 1 372 200"/><text id="touch-gain-value" x="365" y="32">×10</text></g><path class="axis-stub stub-X" d="M25 200H39 M361 200H375"/><path class="axis-stub stub-Y" d="M200 25V39 M200 361V375"/><text class="label-X" x="12" y="200">X−</text><text class="label-X" x="388" y="200">X+</text><text class="label-Y" x="200" y="12">Y+</text><text class="label-Y" x="200" y="388">Y−</text></svg></div><div class="touch-surface touch-z" id="touch-z" tabindex="0" role="group" aria-label="Z Touchfläche" aria-disabled="true"><svg viewBox="0 0 160 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><defs><clipPath id="touch-z-rib-clip" clipPathUnits="userSpaceOnUse"><rect x="0" y="44" width="160" height="312"/></clipPath></defs><path class="z-rail" d="M80 44V356 M73 51L80 44L87 51 M73 349L80 356L87 349"/><g clip-path="url(#touch-z-rib-clip)"><g class="z-ribs" id="touch-ticks-Z"></g></g><text class="label-Z" x="80" y="12">Z+</text><text class="label-Z" x="80" y="388">Z−</text></svg></div></div><div class="touch-toolbar"><div id="touch-regulator" hidden><label>P · 1/s<input id="touch-regulator-p" inputmode="decimal" value="0" aria-label="P Positionskorrektur pro Sekunde"></label><label>V · ×<input id="touch-regulator-v" inputmode="decimal" value="1" aria-label="V Faktor der Geschwindigkeitsvorsteuerung"></label></div><small id="touch-axis-speed-limits" class="axis-speed-limits" aria-label="Achsgrenzen" hidden></small></div></div>`;
+    section.innerHTML=`<div class="touch-layout"><div class="touch-surfaces"><div class="touch-surface touch-sphere" id="touch-xy" tabindex="0" role="group" aria-label="X und Y Touchfläche. Faktor mit Mausrad oder durch Drehen mit zwei Fingern ändern." aria-disabled="true"><svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><circle class="outline" cx="200" cy="200" r="156"/><g id="touch-globe-X"></g><g id="touch-globe-Y"></g><g class="touch-gain" aria-hidden="true"><path class="gain-track" d="M200 28A172 172 0 0 1 372 200"/><path id="touch-gain-progress" class="gain-progress" d="M200 28A172 172 0 0 1 372 200"/><text id="touch-gain-value" x="365" y="32">×10</text></g><path class="axis-stub stub-X" d="M25 200H39 M361 200H375"/><path class="axis-stub stub-Y" d="M200 25V39 M200 361V375"/><text class="label-X" x="12" y="200">X−</text><text class="label-X" x="388" y="200">X+</text><text class="label-Y" x="200" y="12">Y+</text><text class="label-Y" x="200" y="388">Y−</text></svg></div><div class="touch-surface touch-z" id="touch-z" tabindex="0" role="group" aria-label="Z Touchfläche" aria-disabled="true"><svg viewBox="0 0 160 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><defs><clipPath id="touch-z-rib-clip" clipPathUnits="userSpaceOnUse"><rect x="0" y="44" width="160" height="312"/></clipPath></defs><path class="z-rail" d="M80 44V356 M73 51L80 44L87 51 M73 349L80 356L87 349"/><g clip-path="url(#touch-z-rib-clip)"><g class="z-ribs" id="touch-ticks-Z"></g></g><text class="label-Z" x="80" y="12">Z+</text><text class="label-Z" x="80" y="388">Z−</text></svg></div><div id="touch-regulator" role="group" aria-label="Handrad-Regelparameter" hidden>${gainMarkup()}</div></div><div class="touch-toolbar"><small id="touch-axis-speed-limits" class="axis-speed-limits" aria-label="Achsgrenzen" hidden></small></div></div>`;
     el('manual-view').after(section);
     for(const axis of ['X','Y'])for(const points of G.gridCurves[axis]){const path=document.createElementNS(NS,'path');path.setAttribute('class','ring');el('touch-globe-'+axis).append(path);visual.paths[axis].push(path);}
     for(let i=-12;i<=12;i++){const line=document.createElementNS(NS,'line');line.setAttribute('x1',64);line.setAttribute('x2',96);line.setAttribute('y1',200+i*16);line.setAttribute('y2',200+i*16);el('touch-ticks-Z').append(line);}
@@ -416,14 +509,7 @@ window.PipNcTouch=(()=>{
       });
       for(const kind of ['pointercancel','lostpointercapture','pointerleave'])pad.addEventListener(kind,event=>{if(contact?.pointer===event.pointerId)end();});
     }
-    for(const [name,max] of [['p',10],['v',1]]){
-      const field=el('touch-regulator-'+name);
-      field.onchange=()=>{
-        const input=field.value.trim().replace(',','.'),value=Number(input);
-        if(!field.disabled&&input&&Number.isFinite(value)&&value>=0&&value<=max)gains[name]=value;
-        field.value=String(gains[name]);
-      };
-    }
+    for(const [name,config] of Object.entries(gainDials))bindGainDial(name,config);
     el('touch-xy').addEventListener('wheel',scrollGain,{passive:false});
     document.addEventListener('pointermove',rotationMove,true);document.addEventListener('pointerup',rotationUp,true);document.addEventListener('pointercancel',rotationUp,true);document.addEventListener('lostpointercapture',event=>{if(gestureWait&&xyPointers.has(event.pointerId))end();},true);
     document.addEventListener('pointerdown',coastTap,true);document.addEventListener('click',event=>{if(!inStop(event)&&blockedClick){blockedClick=false;event.preventDefault();event.stopImmediatePropagation?.();}},true);

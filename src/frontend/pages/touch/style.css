@@ -2,7 +2,7 @@
 .touch-page{align-self:stretch;display:flex;min-height:0}
 .pip-app[data-view="touch"]{grid-template-rows:auto auto minmax(280px,1fr)}
 .touch-layout{flex:1;min-width:0;min-height:0;display:grid;grid-template-columns:minmax(0,min(var(--readout-span),calc(100% - 318px)));gap:14px;align-items:stretch;grid-template-rows:minmax(0,1fr) auto}
-.touch-surfaces{min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0 14px}
+.touch-surfaces{min-height:0;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);grid-auto-columns:auto;gap:12px;margin:0 14px;container-type:inline-size}
 .touch-surface{--ink:var(--dim);position:relative;min-height:260px;min-width:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:move;overflow:hidden;background:var(--bg)}
 .touch-surface:before,.touch-surface:after{position:absolute;content:"";left:2px;right:2px;height:9px;border-left:1px solid var(--faint);border-right:1px solid var(--faint);pointer-events:none;z-index:2}
 .touch-surface:before{top:2px;border-top:1px solid var(--faint)}.touch-surface:after{bottom:2px;border-bottom:1px solid var(--faint)}
@@ -11,12 +11,12 @@
 .touch-surface:focus-visible{outline:1px solid var(--amber);outline-offset:3px}
 .touch-surface svg{overflow:visible}.touch-surface svg path,.touch-surface svg line,.touch-surface svg circle{fill:none;stroke:var(--ink);stroke-width:1.3;vector-effect:non-scaling-stroke}
 .touch-surface svg text{font-family:Consolas,"SFMono-Regular","Liberation Mono",monospace;fill:var(--ink);font-size:18px;dominant-baseline:middle;text-anchor:middle;stroke:none}
-.touch-sphere{grid-column:span 2}.touch-sphere svg{position:absolute;inset:4px;width:calc(100% - 8px);height:calc(100% - 8px)}
+.touch-sphere{grid-column:1}.touch-sphere svg{position:absolute;inset:4px;width:calc(100% - 8px);height:calc(100% - 8px)}
 .touch-sphere .outline{stroke:var(--dim);stroke-width:1.2}.touch-sphere .ring{stroke:#477a31;stroke-width:1;fill:none}
 .touch-sphere .axis-stub{stroke:var(--dim);stroke-width:1.2}
 .touch-sphere.x-chosen .stub-Y,.touch-sphere.y-chosen .stub-X{stroke:var(--amber)}
 .touch-sphere.x-chosen .label-X,.touch-sphere.y-chosen .label-Y{fill:var(--amber)}
-.touch-z{cursor:ns-resize}.touch-z svg{position:absolute;left:50%;top:50%;width:calc(160px * var(--surface-scale,1));height:calc(400px * var(--surface-scale,1));transform:translate(-50%,-50%)}
+.touch-z{grid-column:2;cursor:ns-resize}.touch-z svg{position:absolute;left:50%;top:50%;width:calc(160px * var(--surface-scale,1));height:calc(400px * var(--surface-scale,1));transform:translate(-50%,-50%)}
 .touch-z.z-chosen .z-rail{stroke:var(--amber)}.touch-z .z-ribs{stroke:var(--dim)}
 .pip-app[data-view="touch"] .axis-label.touch-current{color:var(--amber)}
 .pip-app[data-view="touch"] .coord.touch-current:before{border-color:#8d8131}
@@ -30,7 +30,12 @@
 .touch-surface.gain-adjusting #touch-gain-value {fill:var(--amber);stroke:none}
 
 .touch-toolbar {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 16px;margin:0 14px}
-#touch-regulator {display:flex;gap:10px}
-#touch-regulator label {flex-direction:row;align-items:center;white-space:nowrap}
-#touch-regulator input {width:4.3em;min-height:44px;padding:6px;text-align:right;font-size:inherit}
+#touch-regulator {grid-area:1/3;place-self:center;display:grid;gap:8px}
+.touch-dial {--dial-ink:var(--green);position:relative;isolation:isolate;display:grid;place-items:center;width:64px;width:clamp(60px,14cqw,100px);aspect-ratio:1;border-radius:50%;color:var(--dial-ink);background:conic-gradient(var(--dial-ink) var(--dial-fill,0deg),var(--dim) 0);touch-action:none;cursor:grab}
+.touch-dial::before {content:"";position:absolute;inset:3px;border-radius:inherit;background:var(--bg);z-index:-1}
+.touch-dial-name {position:absolute;top:13%;font-size:11px;color:var(--dim);line-height:1}
+.touch-dial-value {font-size:clamp(16px,4cqw,22px);font-variant-numeric:tabular-nums}
+.touch-dial.turning {--dial-ink:var(--amber);cursor:grabbing}
+.touch-dial:focus-visible {outline:2px solid var(--amber);outline-offset:2px}
+.touch-dial[aria-disabled="true"] {cursor:default;opacity:.55}
 #touch-axis-speed-limits {text-align:center}
