@@ -21,6 +21,9 @@
 #if defined(CONFIG_ESP_HOSTED_DFLT_TASK_FROM_SPIRAM) && CONFIG_ESP_HOSTED_DFLT_TASK_FROM_SPIRAM
 #error "PSRAM-stack Hosted tasks need a separately reviewed StaticPinned adapter"
 #endif
+#if defined(CONFIG_ESP_HOSTED_TRANSPORT_RESTART_ON_FAILURE) && CONFIG_ESP_HOSTED_TRANSPORT_RESTART_ON_FAILURE
+#error "Disable ESP_HOSTED_TRANSPORT_RESTART_ON_FAILURE to preserve CORE and EtherCAT"
+#endif
 #if configNUM_CORES != 2
 #error "The Hosted CPU0 adapter requires the validated dual-core configuration"
 #endif

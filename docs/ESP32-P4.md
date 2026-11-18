@@ -1189,9 +1189,18 @@ deren sonstige Dateien ersetzen.
 ## WLAN und Updates
 
 Im Stationbetrieb verbindet sich der C6 mit dem konfigurierten WLAN. Die
-Oberfläche ist nach erfolgreicher IP-Zuweisung über die gemeldete IP erreichbar;
-`espnc.local` benötigt zusätzlich mDNS. Der Hostname allein garantiert keine
-Namensauflösung im WLAN. Normale GUI und Statusseite sind ohne Basic lesbar;
+Oberfläche ist nach erfolgreicher IP-Zuweisung über die gemeldete IP erreichbar.
+`pipnc.local` setzt funktionierende mDNS-Auflösung voraus.
+
+Ab 0.3.35 versucht ein eigener Task auf CPU0 den WLAN-Wiederaufbau, solange der
+Stationsmodus aktiv ist. Die Wartezeit steigt von einer auf höchstens 30 Sekunden.
+Fehlt die IP-Zuweisung nach 20 Sekunden, trennt der Task die Verbindung für einen
+neuen Versuch. ESP-Hosted meldet SDIO-Transportfehler und kann darüber keinen
+Neustart des P4 auslösen. `/api/status` zählt Verbindungsversuche und
+Transportfehler. Ein dauerhaft blockierter C6 kann weiterhin einen Neustart
+am Gerät erfordern.
+
+Normale GUI und Statusseite sind ohne Basic lesbar;
 direkte privilegierte Wartungs-/Benchmark-/Update-REST-Aufrufe brauchen den
 Adminschlüssel aus `Network.ini`. Die normalen Wartungsaktionen der GUI bleiben
 an ihre bestehende Bedienverbindung gebunden. Die Original-GUI enthält keinen

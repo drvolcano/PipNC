@@ -2,6 +2,7 @@
 #include "p4_runtime.h"
 #include "p4_ethernet.h"
 #include "p4_web.h"
+#include "p4_wifi_retry.h"
 #include "p4_file_service.h"
 #include "p4_config.h"
 #include "p4_program.h"
@@ -22,6 +23,7 @@
 #include "esp_app_desc.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "esp_hosted_event.h"
 #include "esp_random.h"
 #include "bootloader_random.h"
 #include "freertos/FreeRTOS.h"
@@ -93,7 +95,8 @@ static uint64_t touch_input_until_us;
 static bool override_begin_pending;
 static uint64_t override_revision,override_epoch,override_id,override_generation;static double override_percent;
 static atomic_uint stop_requested;
-static unsigned wifi_retries;
+static P4WifiRetry wifi_retry;
+static TaskHandle_t wifi_retry_worker;
 static SemaphoreHandle_t realtime_initialized;
 /* One boot intent, never a reconnect/retry policy. Protected by state_lock. */
 static bool boot_autostart_pending=true;
@@ -1680,29 +1683,78 @@ static void realtime_worker(void *arg) {
         }
     }
 }
-static void wifi_event(void *arg,esp_event_base_t base,int32_t id,void *data) {
+static void wifi_work(void *arg){
     (void)arg;
-    if(base==WIFI_EVENT && id==WIFI_EVENT_STA_START) {
-        ESP_ERROR_CHECK(esp_wifi_connect());
-    }else if(base==WIFI_EVENT && id==WIFI_EVENT_STA_DISCONNECTED) {
-        const wifi_event_sta_disconnected_t *event=data;
+    for(;;){
         const uint64_t now=(uint64_t)esp_timer_get_time();
-        portENTER_CRITICAL(&state_lock);state.wifi_connected=false;state.wifi_ip[0]=0;
-        if(state.wifi_disconnect_count<UINT64_MAX)++state.wifi_disconnect_count;
-        state.wifi_last_disconnect_reason=event->reason;state.wifi_last_disconnect_us=now;portEXIT_CRITICAL(&state_lock);
-        ESP_LOGW(TAG,"WLAN getrennt (Grund %u)",(unsigned)event->reason);
-        if(wifi_retries++<10) {
-            esp_err_t result=esp_wifi_connect();
-            if(result!=ESP_OK)ESP_LOGE(TAG,"WLAN reconnect: %s",esp_err_to_name(result));
-        }else ESP_LOGE(TAG,"WLAN: zehn Wiederholungen erfolglos; Network.ini/Zugangspunkt pruefen.");
-    }else if(base==IP_EVENT && id==IP_EVENT_STA_GOT_IP) {
-        const ip_event_got_ip_t *event=data;char ip[16];
-        snprintf(ip,sizeof(ip),IPSTR,IP2STR(&event->ip_info.ip));wifi_retries=0;
-        const uint64_t now=(uint64_t)esp_timer_get_time();
-        portENTER_CRITICAL(&state_lock);state.wifi_connected=true;snprintf(state.wifi_ip,sizeof(state.wifi_ip),"%s",ip);
-        state.wifi_last_got_ip_us=now;portEXIT_CRITICAL(&state_lock);
-        ESP_LOGI(TAG,"WLAN verbunden: http://%s/  http://%s.local/",ip,network.hostname);
+        portENTER_CRITICAL(&state_lock);
+        const P4WifiAction action=p4_wifi_retry_action(&wifi_retry,now);
+        const uint32_t wait_ms=p4_wifi_retry_wait_ms(&wifi_retry,now);
+        if(action==P4_WIFI_CONNECT&&state.wifi_connect_attempts<UINT32_MAX)++state.wifi_connect_attempts;
+        portEXIT_CRITICAL(&state_lock);
+        if(action==P4_WIFI_NO_ACTION){
+            TickType_t wait_ticks=wait_ms==UINT32_MAX?portMAX_DELAY:pdMS_TO_TICKS(wait_ms);
+            ulTaskNotifyTake(pdTRUE,wait_ticks?wait_ticks:1);
+            continue;
+        }
+        /* Hosted RPC can wait for the C6. Keep it out of the SDK event loop
+         * and out of the motion worker. No CORE action follows a WLAN fact. */
+        const esp_err_t result=action==P4_WIFI_CONNECT?esp_wifi_connect():esp_wifi_disconnect();
+        if(action==P4_WIFI_CONNECT){
+            const uint64_t finished=(uint64_t)esp_timer_get_time();
+            portENTER_CRITICAL(&state_lock);
+            state.wifi_last_connect_result=result;
+            if(result!=ESP_OK&&wifi_retry.phase==P4_WIFI_CONNECTING)p4_wifi_retry_later(&wifi_retry,finished);
+            portEXIT_CRITICAL(&state_lock);
+            if(result!=ESP_OK)ESP_LOGW(TAG,"WLAN connect: %s",esp_err_to_name(result));
+        }
     }
+}
+static void wifi_event(void *arg,esp_event_base_t base,int32_t id,void *data){
+    (void)arg;
+    const uint64_t now=(uint64_t)esp_timer_get_time();
+    char ip[16]={0};bool online=false;
+    const bool disconnected=base==WIFI_EVENT&&id==WIFI_EVENT_STA_DISCONNECTED;
+    const unsigned reason=disconnected?((const wifi_event_sta_disconnected_t*)data)->reason:0;
+    if(base==IP_EVENT&&id==IP_EVENT_STA_GOT_IP){
+        const ip_event_got_ip_t *event=data;
+        snprintf(ip,sizeof(ip),IPSTR,IP2STR(&event->ip_info.ip));
+    }
+    portENTER_CRITICAL(&state_lock);
+    const P4WifiPhase previous=wifi_retry.phase;
+    if(base==WIFI_EVENT&&id==WIFI_EVENT_STA_START)p4_wifi_retry_start(&wifi_retry,now);
+    else if(base==WIFI_EVENT&&id==WIFI_EVENT_STA_STOP){
+        wifi_retry=(P4WifiRetry){0};
+        state.wifi_connected=false;state.wifi_ip[0]=0;
+    }else if(base==WIFI_EVENT&&id==WIFI_EVENT_STA_CONNECTED)p4_wifi_retry_associated(&wifi_retry,now);
+    else if(disconnected){
+        state.wifi_connected=false;state.wifi_ip[0]=0;
+        if(state.wifi_disconnect_count<UINT64_MAX)++state.wifi_disconnect_count;
+        state.wifi_last_disconnect_reason=reason;state.wifi_last_disconnect_us=now;
+        p4_wifi_retry_later(&wifi_retry,now);
+    }else if(base==IP_EVENT&&id==IP_EVENT_STA_GOT_IP){
+        online=p4_wifi_retry_got_ip(&wifi_retry);
+        if(online){
+            state.wifi_connected=true;memcpy(state.wifi_ip,ip,sizeof(ip));state.wifi_last_got_ip_us=now;
+        }
+    }else if(base==IP_EVENT&&id==IP_EVENT_STA_LOST_IP){
+        state.wifi_connected=false;state.wifi_ip[0]=0;
+        p4_wifi_retry_lost_ip(&wifi_retry,now);
+    }else if(base==ESP_HOSTED_EVENT&&id==ESP_HOSTED_EVENT_TRANSPORT_FAILURE){
+        if(state.wifi_transport_failures<UINT32_MAX)++state.wifi_transport_failures;
+        state.wifi_last_transport_failure_us=now;
+        if(wifi_retry.phase!=P4_WIFI_STOPPED){
+            state.wifi_connected=false;state.wifi_ip[0]=0;
+            /* A stale station link may still be associated. Clear it at the
+             * IP timeout before making a fresh connect call. */
+            p4_wifi_retry_lost_ip(&wifi_retry,now);
+        }
+    }
+    const bool changed=previous!=wifi_retry.phase;
+    portEXIT_CRITICAL(&state_lock);
+    if(changed&&wifi_retry_worker)xTaskNotifyGive(wifi_retry_worker);
+    if(disconnected)ESP_LOGW(TAG,"WLAN getrennt (Grund %u)",reason);
+    if(online)ESP_LOGI(TAG,"WLAN verbunden: http://%s/  http://%s.local/",ip,network.hostname);
 }
 static void wifi_start(void) {
     const bool station=network.mode==P4_SETTINGS_STATION;
@@ -1710,6 +1762,11 @@ static void wifi_start(void) {
     ESP_ERROR_CHECK(esp_netif_set_hostname(interface,network.hostname));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT,ESP_EVENT_ANY_ID,wifi_event,NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT,IP_EVENT_STA_GOT_IP,wifi_event,NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(ESP_HOSTED_EVENT,ESP_HOSTED_EVENT_TRANSPORT_FAILURE,wifi_event,NULL));
+    if(station){
+        ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT,IP_EVENT_STA_LOST_IP,wifi_event,NULL));
+        assert(xTaskCreatePinnedToCore(wifi_work,"p4_wifi",4096,NULL,3,&wifi_retry_worker,0)==pdPASS);
+    }
     wifi_init_config_t init=WIFI_INIT_CONFIG_DEFAULT();init.nvs_enable=0;
     ESP_ERROR_CHECK(esp_wifi_init(&init));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));

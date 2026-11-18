@@ -196,6 +196,7 @@ class HostedCpu0Tests(unittest.TestCase):
             "ESP_IDF_VERSION=0": "changing ESP-IDF",
             "CONFIG_ESP_HOSTED_USE_MEMPOOL=0": "mempool members",
             "CONFIG_ESP_HOSTED_DFLT_TASK_FROM_SPIRAM=1": "StaticPinned",
+            "CONFIG_ESP_HOSTED_TRANSPORT_RESTART_ON_FAILURE=1": "preserve CORE and EtherCAT",
             "configNUM_CORES=1": "dual-core",
             "H_USE_MEMPOOL=0": "OS table configuration",
             "CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=0": "explicitly on CPU0",

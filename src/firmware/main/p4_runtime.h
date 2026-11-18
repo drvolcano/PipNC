@@ -43,8 +43,9 @@ typedef struct {
     PipNcDiagnostic network_error,machine_error;
     /* Boot-lifetime WLAN event evidence, retained across reconnects. */
     uint64_t wifi_disconnect_count;
-    uint32_t wifi_last_disconnect_reason;
-    uint64_t wifi_last_disconnect_us,wifi_last_got_ip_us;
+    uint32_t wifi_last_disconnect_reason,wifi_connect_attempts,wifi_transport_failures;
+    int32_t wifi_last_connect_result;
+    uint64_t wifi_last_disconnect_us,wifi_last_got_ip_us,wifi_last_transport_failure_us;
     uint32_t skipped_alarms,max_alarm_lateness_us,ethernet_rx_drops;
     P4Message runtime_error;
     P4CycleTiming timing;

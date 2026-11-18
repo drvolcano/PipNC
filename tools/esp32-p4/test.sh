@@ -15,6 +15,8 @@ case "${1:-}" in
   *) echo 'Usage: test.sh [--sanitize]' >&2; exit 2;;
 esac
 p4_includes=(-Itests/esp32-p4/stubs -Isrc/firmware/components/soem/port -I.local/SOEM/soem -I.local/SOEM/osal)
+"${CC:-cc}" "${p4_flags[@]}" -Isrc/firmware/main tests/esp32-p4/test_wifi_retry.c -o "$p4_out/wifi-retry"
+"$p4_out/wifi-retry"
 "${CC:-cc}" "${p4_flags[@]}" -Isrc/firmware/main \
   tests/esp32-p4/test_settings.c src/firmware/main/p4_settings.c -lm -o "$p4_out/settings"
 "$p4_out/settings"

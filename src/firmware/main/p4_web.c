@@ -374,6 +374,10 @@ static esp_err_t status_handler(httpd_req_t *req) {
     cJSON_AddStringToObject(network,"hostname",s.hostname);cJSON_AddStringToObject(network,"ip",s.wifi_ip);
     add_u64(network,"disconnect_count",s.wifi_disconnect_count);cJSON_AddNumberToObject(network,"last_disconnect_reason",s.wifi_last_disconnect_reason);
     add_u64(network,"last_disconnect_us",s.wifi_last_disconnect_us);add_u64(network,"last_got_ip_us",s.wifi_last_got_ip_us);
+    cJSON_AddNumberToObject(network,"connect_attempts",s.wifi_connect_attempts);
+    cJSON_AddNumberToObject(network,"last_connect_result",s.wifi_last_connect_result);
+    cJSON_AddNumberToObject(network,"transport_failures",s.wifi_transport_failures);
+    add_u64(network,"last_transport_failure_us",s.wifi_last_transport_failure_us);
     cJSON_AddStringToObject(network,"source",s.network_source);cJSON_AddBoolToObject(network,"admin_configured",s.admin_configured);
     if(!p4_message_put(network,"error",p4_diagnostic_json(s.network_error)))goto bad;
     cJSON *machine=cJSON_AddObjectToObject(j,"machine_config");
