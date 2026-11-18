@@ -453,6 +453,20 @@ bool p4_master_stage(const P4MasterOutputFrame *frame, uint64_t valid_until_us) 
     report.stage_error=p4_message(P4_MSG_NONE);
     return true;
 }
+bool p4_master_stop_aux_in_hold(void) {
+    const int64_t now=esp_timer_get_time();
+    if(now<0||report.state!=P4_MASTER_OPERATIONAL||report.fault||report.recovery_active||drives_have_error()||
+       !report.link_up||report.last_wkc!=P4_MASTER_EXPECTED_WKC||report.aggregate_al_state!=EC_STATE_OPERATIONAL||
+       !report.motion_enabled||!report.inputs_valid||!report.di_valid||(report.digital_inputs&3U)!=3U||
+       !report.stage_valid||report.stage_valid_until_us<=(uint64_t)now||staged.reset_authorized)return false;
+    for(unsigned axis=0;axis<P4_MASTER_DRIVES;axis++){
+        const uint8_t *last=report.outputs+1+8*axis;
+        if((report.drives[axis].status_word&(1U<<4))||get16(last)||get16(last+2)||get16(last+4)!=5||get16(last+6)||
+           staged.control[axis]!=5||staged.velocity[axis])return false;
+    }
+    staged.aux_mask=0;
+    return true;
+}
 static bool project_outputs(void) {
     if (!report.mapped || memcmp(ec_slave[0].outputs, report.outputs, sizeof(report.outputs))) {
         report.output_invariant_failures++;

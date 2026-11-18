@@ -484,6 +484,23 @@ static void output_stages(void){
  /* Movement is admitted only to the controller-owned path, never commissioning. */
  start_motion();frame=hold_frame();frame.control[0]=1;frame.velocity[0]=1000;CHECK(p4_master_stage(&frame,(uint64_t)clock_us+2000));wr(ec_slave[P4_MASTER_FIRST_DRIVE_SLAVE].inputs+2,1,2);clock_us+=1000;p4_master_cycle();CHECK(report.state==P4_MASTER_OPERATIONAL&&report.drives[0].counter_delta==1);
 }
+static void idle_stop_keeps_hold(void){
+ start_motion();ec_slave[P4_MASTER_DI_SLAVE].inputs[0]=3;
+ P4MasterOutputFrame frame=hold_frame();frame.aux_mask=3;
+ CHECK(p4_master_stage(&frame,(uint64_t)clock_us+2000));
+ CHECK(!p4_master_stop_aux_in_hold()); /* HOLD has not been transmitted yet. */
+ clock_us+=1000;p4_master_cycle();CHECK(report.outputs[0]==7&&report.digital_inputs==3);
+ frame=hold_frame();frame.aux_mask=3;
+ CHECK(p4_master_stage(&frame,(uint64_t)clock_us+2000));
+ report.drives[0].status_word|=1U<<4;
+ CHECK(!p4_master_stop_aux_in_hold());
+ report.drives[0].status_word&=(uint16_t)~(1U<<4);
+ CHECK(p4_master_stop_aux_in_hold()&&report.stage_valid&&report.stage_sequence==frame.sequence);
+ clock_us+=1000;p4_master_cycle();CHECK(report.outputs[0]==1&&report.motion_enabled&&!report.stage_valid&&!report.fault);
+ for(unsigned axis=0;axis<P4_MASTER_DRIVES;axis++)CHECK(report.outputs[1+8*axis+4]==5);
+ frame=hold_frame();frame.aux_mask=3;frame.control[0]=1;frame.velocity[0]=1000;
+ CHECK(p4_master_stage(&frame,(uint64_t)clock_us+2000)&&!p4_master_stop_aux_in_hold());
+}
 static void explicit_recovery(void){
  reset();drive_error_on_map=true;CHECK(p4_master_start()==0&&report.state==P4_MASTER_OPERATIONAL&&!report.fault&&report.drives[0].error&&!reset_frames&&report.inputs_valid&&report.actuators_off&&!report.motion_enabled);
  reset();drive_error_on_map=true;CHECK(p4_master_start_recovery()==0);CHECK(report.state==P4_MASTER_OPERATIONAL&&!report.fault&&!report.recovery_active&&report.recovery_phase==P4_PHASE_COMPLETE&&report.actuators_off&&!report.motion_enabled&&!report.stage_valid);
@@ -639,7 +656,7 @@ static void numeric_diagnostics(void){
  CHECK(!report.fault&&report.fault_reason.id==P4_MSG_NONE&&report.recovery_phase==P4_PHASE_FAILED&&report.recovery_error.id==P4_MSG_MASTER_RECOVERY_NOT_READY&&!report.recovery_error.fields);
 }
 int main(void){
- configuration();fault_diagnostics();soft_motion_caps();output_stages();explicit_recovery();drive_error_keeps_inputs();inplace_recovery();alive_mapping();cyclic_dispatch();receive_phase_diagnostics();numeric_diagnostics();reset();start();for(unsigned n=0;n<200;n++){clock_us+=1000;p4_master_cycle();CHECK(report.state==P4_MASTER_OPERATIONAL&&report.inputs_valid&&report.last_wkc==P4_MASTER_EXPECTED_WKC);}
+ configuration();fault_diagnostics();soft_motion_caps();output_stages();idle_stop_keeps_hold();explicit_recovery();drive_error_keeps_inputs();inplace_recovery();alive_mapping();cyclic_dispatch();receive_phase_diagnostics();numeric_diagnostics();reset();start();for(unsigned n=0;n<200;n++){clock_us+=1000;p4_master_cycle();CHECK(report.state==P4_MASTER_OPERATIONAL&&report.inputs_valid&&report.last_wkc==P4_MASTER_EXPECTED_WKC);}
  CHECK(!report.wc_incomplete_cycles&&!report.deadline_misses&&report.max_cycle_us<=700);
  wr(ec_slave[P4_MASTER_FIRST_DRIVE_SLAVE].inputs+6,0x8805,2);clock_us+=1000;p4_master_cycle();CHECK(report.state==P4_MASTER_OPERATIONAL&&report.drives[0].warning&&report.reference_inputs==1);
  process_wkc=P4_MASTER_EXPECTED_WKC-1;clock_us+=1000;p4_master_cycle();CHECK(report.fault==P4_MASTER_FAULT_WKC&&report.state==P4_MASTER_FAULT&&report.safeop_requested&&report.wc_incomplete_cycles==1);

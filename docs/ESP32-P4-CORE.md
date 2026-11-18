@@ -10,21 +10,30 @@ der GUI zur Steuerung. „Offline“ erscheint im gleichen Feld mit rotem Hinter
 Die Bedientaste zeigt die Bedienfreigabe. Ein gesperrtes Bedienfenster beendet
 keinen Basisdienst.
 
+## Zuständigkeit des CORE
+
+Im Soll besitzt CORE den EtherCAT-Master und führt den zeitkritischen Zyklus
+mit Referenz, Bewegungssteuerung, Ausgängen und Überwachung direkt aus.
+EtherCAT ist seine einzige direkte Verbindung nach außen. Befehle, Istwerte
+und Meldungen tauscht CORE intern mit den anderen Diensten auf dem ESP32 aus.
+Bedienoberfläche, Netzwerk, Dateizugriff und Persistenz liegen außerhalb des
+CORE. Die [Dateigrenze](#dateigrenze) hält die aktuellen Abweichungen fest.
+
 ## Fachliche Schnittstelle
 
 Die Tabellen vergleichen die gewünschte Schnittstelle mit dem implementierten
-Stand 0.3.29. „Bedienen“ schaltet die Eingabe des jeweiligen Endgeräts frei.
+Stand 0.3.30. „Bedienen“ schaltet die Eingabe des jeweiligen Endgeräts frei.
 Treffen gültige Befehle ein, übernimmt der CORE deren Ausführung und Überwachung.
 
 ### EIN
 
-| Befehl | Soll | Ist in 0.3.29 |
+| Befehl | Soll | Ist in 0.3.30 |
 | --- | --- | --- |
 | Jog | In beide Richtungen mit Geschwindigkeit oder Stop | X/Y/Z einzeln, mit Vorzeichen und Geschwindigkeit. Stop, Kontaktverlust oder fehlender Eingabenachweis bremsen denselben Jog auf null. |
 | Tippen um Distanz | Abgegrenzter Schritt mit Distanz | `move` übernimmt Achse, Richtung, Distanz und Geschwindigkeit und fährt das Ziel innerhalb der wirksamen Grenzen an. |
 | Programmstart | Geladener G-Code. Die Dateiauswahl und der SD-Zugriff liegen außerhalb der CORE-Schnittstelle. | Die Bedienung übergibt die Quelle samt Werkzeugkontext und Dokument-Key. Der CORE prüft die Quelle und übernimmt den Lauf. |
-| Programmstop | Lauf beenden | `program_abort` ruft den allgemeinen NC-STOP auf. Er beendet den Lauf, schaltet die Aktorausgänge ab und verwirft zusätzlich den Maschinenbezug. |
-| Programmpause | Lauf unterbrechen | Pause hält den Programmpunkt. Zusätzlich existiert `program_resume` zum gezielten Fortsetzen, mit eigener Ereigniskennung bei M0. |
+| Programmstop | Harter NC-STOP. Der CORE entscheidet anhand seines Zustands unmittelbar vor dem STOP, ob ein gültiger Maschinenbezug erhalten werden kann. | `program_abort` beendet den aktiven Auftrag und setzt Antriebsfreigaben, AUX-Ausgänge und Bezug zurück. Ein allgemeiner NC-STOP bei bestätigtem Leerlauf erhält das bestehende HOLD und schaltet AUX im fälligen PDO aus. |
+| Programmpause | Auf der Bahn geregelt bis zum Stillstand ausrampen. Lauf und Maschinenbezug bleiben zum Fortsetzen erhalten. | Der Planer bremst auf null und bestätigt die Pause nach erreichtem Stillstand. `program_resume` setzt am erreichten Bahnpunkt fort. M0 hat eine eigene Ereigniskennung. |
 | Parken | Für eine spätere Ausbaustufe vorsehen | Im ESP32-Stand offen. |
 | Homen | Referenzfahrt starten | Vorhanden. Der CORE ermittelt den Maschinenbezug für die Achsen. |
 | Tasten | Messfahrt mit einem physischen Taster für eine spätere Ausbaustufe vorsehen | Im ESP32-Stand offen. |
@@ -37,7 +46,7 @@ Treffen gültige Befehle ein, übernimmt der CORE deren Ausführung und Überwac
 | Rückmeldung | Inhalt |
 | --- | --- |
 | Istposition und Referenz je Achse | X/Y/Z mit gemessener Position, Referenzstatus und Datenfrische. |
-| CORE-Status | `RUN` oder `STOP`, wirksame Sperrgründe, offene Quittierung und aktueller Auftragszustand. |
+| CORE-Status | `RUN` oder `STOP`, wirksame Sperrgründe, offene Quittierung und aktueller Auftragszustand. Im Soll ist dafür auch der bestätigte CORE-Leerlauf sichtbar. |
 | Spindel und Kühlung | Jeweils Ein/Aus aus dem ausgegebenen EtherCAT-Prozessabbild. Eine physische Rückmeldung des angeschlossenen Verbrauchers braucht einen eigenen Eingang. |
 
 Zusätzlich liefert der Ist-Stand den Programmzustand mit Run-ID und
@@ -55,11 +64,25 @@ wirksamen Maschinenparameter als Werte. Er prüft sie und übernimmt sie an
 der passenden Zyklusgrenze. Damit haben G-Code, Tools und Settings dieselbe
 Zuständigkeitsgrenze.
 
-| Daten | Ist in 0.3.29 | Abweichung vom Soll |
+Der Dateidienst hält die Werkzeugtabelle und POS als Schattenkopien im RAM.
+Er lädt sie nach dem Einbinden der SD-Karte. Anzeige, Programmvorbereitung
+und interne Übergaben lesen anschließend den bestätigten RAM-Stand. Ein
+bestätigter Speichervorgang aktualisiert die RAM-Fassung. So bleibt die
+wirksame Fassung bei Schreibfehlern eindeutig. Die für einen Auftrag
+übergebenen Werkzeugwerte bleiben für diesen Auftrag gebunden.
+
+- POS hat sechs feste XYZ-Speicherplätze A–F samt Nullpunktzuordnung,
+  ausgewählten Grenzen und Z-Guard. Istposition und Maschinenbezug kommen
+  weiterhin aus dem CORE und werden live bestimmt.
+- Für Werkzeuge sind zunächst bis zu 100 Einträge vorgesehen. Das Limit
+  gilt für die Anzahl der Datensätze. Bestehende Werkzeugnummern bleiben
+  gültig. Ein vorhandener größerer Bestand muss sichtbar gemeldet werden.
+
+| Daten | Ist in 0.3.30 | Abweichung vom Soll |
 | --- | --- | --- |
 | G-Code | Der reguläre Programmstart erhält geladenen Text. Ein separater Wartungsbenchmark liest seine Beispieldatei noch über die Laufzeit. | Regulärer Start entspricht dem Soll. Der Benchmark hat einen eigenen Dateizugriff in der Laufzeit. |
-| Werkzeuge | Der Dateidienst bedient die TOOL-Seite. Die Programmvorbereitung in der Laufzeit liest die Werkzeugtabelle beim Start nochmals von SD. | Der Start muss die bereits geladenen Werkzeugwerte übernehmen. |
-| Maschinenparameter und POS | Die Firmware lädt beim Start Maschinen- und POS-Daten über den Speicherdienst. Die Laufzeit stößt beim Ändern außerdem das Speichern an und übernimmt danach die wirksamen Werte. | Persistenz und Übergabe der geprüften Werte sind noch über die Laufzeit gekoppelt. |
+| Werkzeuge | Der Dateidienst liest die Tabelle für die TOOL-Seite. Die Programmvorbereitung in der Laufzeit liest die Werkzeugtabelle beim Start nochmals von SD. | Beide sollen die RAM-Schattenkopie des Dateidienstes verwenden. |
+| Maschinenparameter und POS | Die Firmware lädt beim Start Maschinen- und POS-Daten und hält die Werte bereits im RAM der Laufzeit. Die Laufzeit stößt beim Ändern das Speichern an. | Der Dateidienst soll die Schattenkopie verwalten und CORE die wirksamen Werte übergeben. |
 
 ## CORE-Zustand und Statusbits
 
@@ -108,8 +131,37 @@ angenommenes Programm wird zurückgezogen. Angenommene NC-Befehle und der
 Maschinenbezug laufen unabhängig von der Sitzung weiter. Nach erneuter
 Bedienübernahme kann der laufende Auftrag anhand seiner Run-ID gesteuert werden.
 
-NC-STOP verwirft Fahrt, Bezug und Bewegungs-/AUX-Anforderungen. Der gesunde
-EtherCAT-Zyklus und seine native Überwachung laufen weiter.
+Eine Programmpause ist ein geregelter Halt. CORE reduziert die Geschwindigkeit
+entlang der Bahn auf null und bestätigt die Pause erst nach dem Stillstand.
+Auftrag, erreichter Bahnpunkt und Maschinenbezug bleiben erhalten. Der Auftrag
+läuft mit einem ausdrücklichen Fortsetzen weiter. Auch ein Jog-STOP bremst
+den Handkontakt mit seiner Rampe.
+
+Programmstop und NC-STOP beenden den Auftrag hart und ohne Abbremsrampe.
+Der gesunde EtherCAT-Zyklus und seine native Überwachung laufen weiter. Der
+verdrahtete Not-Halt bleibt ein eigener Abschaltweg.
+
+Der CORE erfasst seinen Zustand beim Eintreffen von STOP.
+
+- War CORE bereits bestätigt im Leerlauf, kann ein gültiger Maschinenbezug
+  erhalten bleiben. Leerlauf bedeutet frischen, bestätigten Achsstillstand
+  ohne aktiven oder noch anstehenden Bewegungsauftrag. Die Achspositionen
+  bleiben über das bestehende HOLD gesichert. Der Master prüft das letzte und
+  das bereitstehende PDO auf HOLD und Tempo null. Der interne Schrittzähler
+  allein erkennt ein mechanisches Nachgeben nach dem Abschalten der Antriebe
+  nicht.
+- Bei aktivem oder unklarem Zustand verfällt der Maschinenbezug. Ein laufender
+  oder pausierter Auftrag zählt weiterhin als aktiv. Bei Bewegung sind beim
+  harten STOP Schrittverluste möglich.
+
+Im Handbetrieb liefert die vorhandene native Verriegelung den Übergang zum
+Leerlauf. Jog, Touch und Tippen um Distanz zählen bis zum Ende der Bewegung
+einschließlich der Bremsrampe als aktiv. Die Freigabe für die nächste Fahrt
+folgt erst auf den bestätigten HOLD-Zustand mit frischen Prozessdaten.
+
+Leerlauf beschreibt hier den NC-Aktivitätszustand. Die `RUN`-/`STOP`-Anzeige
+meldet die Bewegungsfreigabe. Der interne Laufzeitmodus `P4_IDLE` gehört zum
+Bus-Lebenszyklus. Die Leerlaufregel ist ab 0.3.30 wirksam.
 Erst der ausdrückliche Wartungsauftrag
 `master_stop` unter CAT beendet den Master und sperrt den automatischen
 Wiederanlauf bis zu einem ausdrücklichen Start. Raw `/api/stop` bleibt dieser
@@ -135,8 +187,8 @@ erkennbar.
 | `jog_start`, `jog_stop`, `touch_begin`, `touch_delta`, `touch_release`, `touch_brake`, `touch_end` | `P4_CONTROL_VELOCITY` erhält einen Handkontakt mit Achse, Sollgeschwindigkeit und Rampen. TOUCH braucht zusätzlich einen frischen serverseitigen Eingabenachweis. Freigabe, Ablauf oder Verbindungsverlust erzeugen Sollgeschwindigkeit null auf derselben nativen ID. |
 | `output` mit `spindle` oder `coolant` und `value` | `P4_CONTROL_HOLD` bei referenzierten, gehaltenen Achsen oder `P4_CONTROL_AUX` bei bestätigten ausgeschalteten Antrieben. Einschalten braucht Bewegungsfreigabe, Ausschalten ist auch bei gesetzter Bediensperre möglich. |
 | `program_start` | Bindet Quelle, Werkzeugkontext und Dokument-Key. Nach bestätigter Vorbereitung, Startposition und HOLD nimmt der CORE `P4_CONTROL_PROGRAM` mit der Programm-ID an. Danach plant und fährt er autonom. |
-| `program_pause`, `program_resume`, `program_override` | Pause und Fortsetzen ändern den laufenden `P4_CONTROL_PROGRAM`-Auftrag. M0-Fortsetzen nutzt `P4_CONTROL_EVENT_ACK` mit Ereignisindex und Nonce. Override wird bei dafür freigegebenem Halt an die aktuelle Planbindung übergeben. |
-| `program_abort`, `stop` | Programmabbruch prüft den aktuellen Auftrag und die Bedienhoheit. Der ausdrückliche NC-STOP verwirft Auftrag, Referenz und Aktorausgänge und hält EtherCAT im Takt. `stop` mit `scope: manual` gibt ausschließlich den Handkontakt frei. |
+| `program_pause`, `program_resume`, `program_override` | Pause fordert beim laufenden `P4_CONTROL_PROGRAM` das geregelte Ausrampen an. Fortsetzen verwendet den bestätigten Haltepunkt. M0-Fortsetzen nutzt `P4_CONTROL_EVENT_ACK` mit Ereignisindex und Nonce. Override wird bei dafür freigegebenem Halt an die aktuelle Planbindung übergeben. |
+| `program_abort`, `stop` | Programmabbruch prüft den aktuellen Auftrag und die Bedienhoheit. Der ausdrückliche NC-STOP schaltet AUX ab und hält EtherCAT im Takt. Nur bei bestätigt bereits gehaltenen Achsen und ohne aktiven Auftrag bleibt HOLD samt Referenz erhalten. `stop` mit `scope: manual` gibt ausschließlich den Handkontakt frei. |
 | `event_ack` mit `event_id` | Quittiert genau das offene, quittierbare Ereignis im aktuellen, wieder gesunden Controller. Meldungsquittierung startet keine Fahrt. |
 | CAT-Wartung `master_stop`, Bus-Start, `recover`, Shadow und Benchmark | Explizite Wartung. Master-STOP schließt den Bus, Bus-Start prüft Station und PDOs. Recovery ist ein begrenzter Reset in bestätigtem Stillstand. Shadow simuliert, Benchmark misst. |
 | NC-Parameter und POS-Grenzen übernehmen | Die Laufzeit prüft den bestätigten HOLD-/OFF-Zustand und übernimmt gespeicherte Werte an einer frischen Zyklusgrenze. Geänderte Referenzgeometrie bindet die Konfiguration an eine neue Epoch und verwirft den alten Maschinenbezug. |

@@ -187,6 +187,8 @@ int p4_master_recover_drives(void);
  * the owner must keep checking EVERY fresh counter sample even with gate off.
  * A controller fault requires immediate timer/master shutdown. */
 bool p4_master_motion_permission(bool enabled);
+/* CPU1 only. Remove AUX from the next confirmed HOLD frame. */
+bool p4_master_stop_aux_in_hold(void);
 /* Every accepted sequence is strictly newer for this boot, including across
  * stop/start/permission changes. Consumed once before the next TX; expiry must
  * be >now and <=now+2000 us. Missing/expired/invalid stages fail closed while

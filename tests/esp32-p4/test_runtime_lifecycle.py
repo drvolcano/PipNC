@@ -101,6 +101,7 @@ static jmp_buf worker_exit;
 static int scene,queue_calls,init_calls,abort_calls,master_stops,permission_off;
 static int request_calls,detach_calls,dispose_calls,task_calls,notify_calls,limit_calls;
 static unsigned attach_calls;static bool stop_during_program_attach,stop_during_program_request;
+static bool hold_stage_valid;
 static unsigned storage_saves,storage_pos_saves,storage_machine_saves,storage_recovers,command_sends,master_starts;
 static bool storage_save_success,storage_recover_success,last_restore;
 static int files_depth;
@@ -119,7 +120,7 @@ static bool boot_queue_fail,timer_initialized;static unsigned worker_ready_signa
 static bool context_oom,task_create_fail;static unsigned context_live,context_copies;static int prepared_context_value;
 static bool prepare_with_stream,producer_failure,producer_stop_race;static unsigned producer_calls,program_actor_delays;
 static bool override_accept;static unsigned override_calls;
-enum {RESTART=1,RECOVER_RESTART,START_FAIL,MISSED_TICK,BOOT_STOP,OWNER_EXPIRY,PUBLICATION_COST,INITIAL_LIMITS,PERSISTENCE_STOP,STALE_SHADOW_START,VALID_SHADOW_START,TIMING_LOCK_COST,CONTROL_FAIL,CONTROL_BUDGET,SHADOW_BUDGET,BUS_FAIL,REINIT_FAIL,SHADOW_BEGIN_FAIL,TIMING_SUCCESS,CONTROL_FAIL_BUDGET,SHADOW_FAIL_BUDGET,LATE_START_NEW,EXPIRED_START,STOP_DURING_START,STALE_SHADOW_NEW,EXPIRE_DURING_START,OLD_EPOCH_START,OLD_OWNER_START,BOOT_AUTO,BOOT_AUTO_FAIL,BOOT_AUTO_BUS_FAIL,BOOT_AUTO_STOP_START,DIRECT_BOOT_RUNNING,DIRECT_BOOT_MAINT,DIRECT_BOOT_DI2_LOW,NC_SERVICE_STOP,NC_SERVICE_RELEASE,NC_SERVICE_OFFLINE_CONFIG,MASTER_SERVICE_STOP,FULL_DURING_NC,BUS_RECONNECT,OP_DRIVE_RECOVER,OP_DRIVE_TIMEOUT,OP_DRIVE_CANCEL};
+enum {RESTART=1,RECOVER_RESTART,START_FAIL,MISSED_TICK,BOOT_STOP,OWNER_EXPIRY,PUBLICATION_COST,INITIAL_LIMITS,PERSISTENCE_STOP,STALE_SHADOW_START,VALID_SHADOW_START,TIMING_LOCK_COST,CONTROL_FAIL,CONTROL_BUDGET,SHADOW_BUDGET,BUS_FAIL,REINIT_FAIL,SHADOW_BEGIN_FAIL,TIMING_SUCCESS,CONTROL_FAIL_BUDGET,SHADOW_FAIL_BUDGET,LATE_START_NEW,EXPIRED_START,STOP_DURING_START,STALE_SHADOW_NEW,EXPIRE_DURING_START,OLD_EPOCH_START,OLD_OWNER_START,BOOT_AUTO,BOOT_AUTO_FAIL,BOOT_AUTO_BUS_FAIL,BOOT_AUTO_STOP_START,DIRECT_BOOT_RUNNING,DIRECT_BOOT_MAINT,DIRECT_BOOT_DI2_LOW,NC_SERVICE_STOP,NC_SERVICE_RELEASE,NC_SERVICE_IDLE_HOLD,NC_SERVICE_OFFLINE_CONFIG,MASTER_SERVICE_STOP,FULL_DURING_NC,BUS_RECONNECT,OP_DRIVE_RECOVER,OP_DRIVE_TIMEOUT,OP_DRIVE_CANCEL};
 static void shadow_prepare_task(void*);
 static void realtime_worker(void*);
 static bool shadow_cleanup(uint32_t);
@@ -168,8 +169,12 @@ static uint32_t p4_raw_drops(void){return 0;}
 static uint32_t ulTaskNotifyTake(int clear,unsigned timeout){
     CHECK(clear==pdTRUE);if(!timeout)return 0;CHECK(timeout==100);notify_calls++;
     if(scene==DIRECT_BOOT_RUNNING||scene==DIRECT_BOOT_MAINT||scene==DIRECT_BOOT_DI2_LOW)mock_now+=1000;
-    if(scene==NC_SERVICE_RELEASE||scene==OWNER_EXPIRY)mock_now+=1000;
+    if(scene==NC_SERVICE_RELEASE||scene==NC_SERVICE_IDLE_HOLD||scene==OWNER_EXPIRY)mock_now+=1000;
     if(scene==NC_SERVICE_RELEASE&&notify_calls==2){CHECK(master_cycles==1&&controller.enable_mask==7);p4_runtime_release(owner_token);}
+    if(scene==NC_SERVICE_IDLE_HOLD&&notify_calls==2){
+        CHECK(master_cycles==1&&hold_stage_valid);
+        CHECK(p4_runtime_command(P4_STOP,&(PipNcDiagnostic){0})&&atomic_load(&stop_requested)==STOP_IDLE_HOLD);
+    }
     return scene==MISSED_TICK?0:1;
 }
 static int xQueueReceive(void *queue,void *item,unsigned wait){
@@ -213,11 +218,11 @@ static int xQueueReceive(void *queue,void *item,unsigned wait){
         if(last_queued.command==P4_START&&state.mode==P4_STARTING){*(LifecycleCommand*)item=last_queued;return pdTRUE;}
         CHECK(!timer_running&&bus_service.episode&&state.core_events[1].pending);mock_now=(int64_t)bus_service.retry_due_us;return pdFALSE;
     }
-    if((scene==NC_SERVICE_STOP||scene==NC_SERVICE_RELEASE||scene==NC_SERVICE_OFFLINE_CONFIG||scene==FULL_DURING_NC)&&queue_calls>1){
+    if((scene==NC_SERVICE_STOP||scene==NC_SERVICE_RELEASE||scene==NC_SERVICE_IDLE_HOLD||scene==NC_SERVICE_OFFLINE_CONFIG||scene==FULL_DURING_NC)&&queue_calls>1){
         if(timer_running)return pdFALSE;CHECK(scene==FULL_DURING_NC);longjmp(worker_exit,1);
     }
     if(queue_calls>1){CHECK(scene==TIMING_SUCCESS?timer_running:!timer_running);longjmp(worker_exit,1);}
-    if(scene==RESTART||scene==LATE_START_NEW||scene==OWNER_EXPIRY||scene==NC_SERVICE_STOP||scene==NC_SERVICE_RELEASE||scene==NC_SERVICE_OFFLINE_CONFIG||scene==MASTER_SERVICE_STOP||scene==FULL_DURING_NC||scene==BUS_RECONNECT)bus_service.armed=true;
+    if(scene==RESTART||scene==LATE_START_NEW||scene==OWNER_EXPIRY||scene==NC_SERVICE_STOP||scene==NC_SERVICE_RELEASE||scene==NC_SERVICE_IDLE_HOLD||scene==NC_SERVICE_OFFLINE_CONFIG||scene==MASTER_SERVICE_STOP||scene==FULL_DURING_NC||scene==BUS_RECONNECT)bus_service.armed=true;
     P4Command cmd=(scene==VALID_SHADOW_START||scene==SHADOW_BUDGET||scene==SHADOW_FAIL_BUDGET||scene==SHADOW_BEGIN_FAIL||scene==STALE_SHADOW_NEW)?P4_RUN_SHADOW:scene==RECOVER_RESTART?P4_RECOVER:P4_START;
     lifecycle=(LifecycleAdmission){.message={.command=cmd,.revision=1},.epoch=controller_epoch,.previous=P4_IDLE};lifecycle_highwater=1;
     state.mode=cmd==P4_RUN_SHADOW?P4_SHADOW:cmd==P4_RECOVER?P4_RECOVERING:P4_STARTING;
@@ -284,6 +289,7 @@ int p4_master_recover_drives(void){
  if(scene==OP_DRIVE_TIMEOUT)old_recovery_stage=true;mock_now+=30000;return scene==OP_DRIVE_TIMEOUT?-1:drive_reset_result;
 }
 bool p4_master_motion_permission(bool enabled){CHECK(!enabled);old_recovery_stage=false;permission_off++;return true;}
+bool p4_master_stop_aux_in_hold(void){CHECK(!lock_depth);return hold_stage_valid;}
 void p4_master_stop(void){master_stops++;master_opened=false;}
 void p4_master_diagnose_fault(void){}
 void p4_master_cycle(void){
@@ -333,6 +339,20 @@ int p4_control_step(P4Control *c,const P4ControlInput *input,P4ControlOutput *ou
             CHECK(scene==OP_DRIVE_TIMEOUT?state.runtime_error.id!=0:state.runtime_error.id==0);longjmp(worker_exit,1);
         }
     }
+    if(scene==NC_SERVICE_IDLE_HOLD){
+        if(master_cycles==1){
+            c->mode=P4_CONTROL_HOLD;c->finished=true;c->enable_mask=c->home.reference_mask=7;
+            c->sample_us=input->sample_us;c->deadline_us=input->sample_us+P4_CONTROL_LEASE_US;
+            c->request.aux_mask=3;hold_stage_valid=true;
+            for(unsigned axis=0;axis<3;axis++)c->output.control[axis]=5;
+        }else{
+            CHECK(master_cycles==(unsigned)notify_calls&&timer_running&&master_opened&&!master_stops&&!permission_off);
+            CHECK(c->mode==P4_CONTROL_HOLD&&c->home.reference_mask==7&&c->enable_mask==7);
+            CHECK(!c->request.aux_mask&&request_calls==1);
+            if(master_cycles==3){CHECK(state.mode==P4_RUNNING);longjmp(worker_exit,1);}
+            c->sample_us=input->sample_us;
+        }
+    }
     if(scene==NC_SERVICE_RELEASE){
         if(master_cycles==1){
             c->mode=P4_CONTROL_HOLD;c->enable_mask=c->home.reference_mask=7;
@@ -370,6 +390,7 @@ int p4_control_request(P4Control *c,const P4ControlRequest *r){
     if(r->mode==P4_CONTROL_STOP&&scene==FULL_DURING_NC)CHECK(p4_runtime_command(P4_MASTER_STOP,&(PipNcDiagnostic){0}));
     if(r->mode==P4_CONTROL_STOP){c->mode=P4_CONTROL_STOP;c->enable_mask=c->home.reference_mask=0;c->events=NULL;c->stream=NULL;c->stop_seen=true;memset(&c->output,0,sizeof(c->output));}
     if(r->mode==P4_CONTROL_HOLD)CHECK(c->mode==P4_CONTROL_HOLD&&c->finished);
+    if(hold_stage_valid&&r->mode==P4_CONTROL_HOLD){CHECK(!r->aux_mask);c->request=*r;}
     if(stop_during_program_request){stop_during_program_request=false;portENTER_CRITICAL(&state_lock);request_stop_locked();portEXIT_CRITICAL(&state_lock);}
     return 0;
 }
@@ -507,6 +528,7 @@ bool p4_plan_benchmark_run(P4PlanBenchmarkResult *out,const char *source,const P
 
 CASES = r'''
 static void reset(void){
+    hold_stage_valid=false;
     worker_ready_signals=0;timer_initialized=false;CHECK(!context_live);drive_reset_calls=0;drive_reset_result=0;memset(&di_service,0,sizeof(di_service));service_stop_injected=bus_interrupted=old_recovery_stage=false;master_cycles=0;bus_service=(BusService){.armed=false,.revision=1,.next_event_id=2};memset(&nc_configuration,0,sizeof(nc_configuration));nc_applies=caps_prepares=caps_applies=master_configures=0;nc_apply_ok=caps_apply_ok=true;nc_storage_hook=nc_apply_hook=NULL;boot_autostart_pending=boot_queue_fail=false;unlock_hook=NULL;context_copies=0;context_oom=task_create_fail=false;prepared_context_value=0;prepare_with_stream=producer_failure=producer_stop_race=false;producer_calls=program_actor_delays=0;override_accept=true;override_calls=0;
     memset(&state,0,sizeof(state));state.master.all_outputs_zero=state.master.actuators_off=true;state.mode=P4_IDLE;state.boot_verified=true;state.network_config_valid=true;state.ethernet_ready=true;state.machine_config_valid=true;state.control_configured=true;state.shadow_passed=true;
     memset(&controller,0,sizeof(controller));memset(&controller_config,0,sizeof(controller_config));memset(&program,0,sizeof(program));
@@ -1358,7 +1380,7 @@ static void service_worker_case(int selected){
  reset();bus_service.armed=false;scene=selected;if(!setjmp(worker_exit))realtime_worker(NULL);
  CHECK(master_starts==(selected==BUS_RECONNECT?2U:1U)&&!attach_calls&&!task_calls);
  if(selected==MASTER_SERVICE_STOP||selected==FULL_DURING_NC)CHECK(!timer_running&&master_stops==1&&!owner_token[0]&&!controller.enable_mask);
- else if(selected==NC_SERVICE_RELEASE)CHECK(timer_running&&master_opened&&controller.enable_mask==7&&controller.home.reference_mask==7&&!owner_token[0]);
+ else if(selected==NC_SERVICE_RELEASE||selected==NC_SERVICE_IDLE_HOLD)CHECK(timer_running&&master_opened&&controller.enable_mask==7&&controller.home.reference_mask==7&&!owner_token[0]);
  else CHECK(timer_running&&master_opened&&!controller.enable_mask&&!controller.home.reference_mask&&!owner_token[0]);
  if(selected!=BUS_RECONNECT)CHECK(!bus_service.episode&&!state.core_events[1].pending);
 }
@@ -1369,6 +1391,32 @@ static void stop_scope_case(void){
  unsigned captured=atomic_exchange(&stop_requested,0);CHECK(captured==STOP_MASTER);
  CHECK(p4_runtime_command(P4_STOP,&error)&&atomic_load(&stop_requested)==STOP_NC&&!bus_service.armed);
  CHECK(!p4_runtime_owned_command("stale",7,P4_START,&error)&&!command_sends);
+}
+static void idle_stop_case(void){
+ PipNcDiagnostic error={0};
+ for(unsigned condition=0;condition<7;condition++){
+  nc_fixture(true,true);prepare_basis();
+  controller.deadline_us=(uint64_t)mock_now+P4_CONTROL_LEASE_US;
+  controller.request.aux_mask=state.control.output.aux_mask=3;
+  hold_stage_valid=condition!=6;
+  if(condition==1)state.control.mode=P4_CONTROL_VELOCITY;
+  if(condition==2)state.control.program_active=state.control.program_paused=true;
+  if(condition==3)state.master.sample_time_us=(uint64_t)mock_now-10001;
+  if(condition==4)request_pending=true;
+  if(condition==5)state.master.digital_inputs=1;
+  CHECK(p4_runtime_command(P4_STOP,&error)&&state.mode==P4_STOPPING&&!owner_token[0]);
+  CHECK(atomic_exchange(&stop_requested,0)==((condition==0||condition==6)?STOP_IDLE_HOLD:STOP_NC));
+  if(condition==0){
+   CHECK(runtime_idle_stopped()&&controller.mode==P4_CONTROL_HOLD&&controller.home.reference_mask==7);
+   CHECK(!controller.request.aux_mask&&controller.enable_mask==7&&!permission_off&&request_calls==1);
+  }else{
+   if(condition==6)CHECK(!runtime_idle_stopped());
+   CHECK(runtime_nc_stopped()&&!controller.home.reference_mask&&!controller.enable_mask&&permission_off==1);
+  }
+ }
+ nc_fixture(true,true);prepare_basis();CHECK(p4_runtime_command(P4_STOP,&error));
+ CHECK(atomic_load(&stop_requested)==STOP_IDLE_HOLD);
+ CHECK(p4_runtime_command(P4_MASTER_STOP,&error)&&atomic_load(&stop_requested)==(STOP_IDLE_HOLD|STOP_MASTER));
 }
 static P4MasterSnapshot failed_bus(P4MasterFault fault,P4Message reason){
  P4MasterSnapshot m={.state=P4_MASTER_FAULT,.fault=fault,.opened=true,.mapped=true,.discovered_slaves=P4_MASTER_SLAVES};
@@ -1598,11 +1646,13 @@ int main(int argc,char **argv){
     else if(!strcmp(argv[1],"core-policy"))core_policy_case();
     else if(!strcmp(argv[1],"service-nc-stop"))service_worker_case(NC_SERVICE_STOP);
     else if(!strcmp(argv[1],"service-release"))service_worker_case(NC_SERVICE_RELEASE);
+    else if(!strcmp(argv[1],"service-idle-hold"))service_worker_case(NC_SERVICE_IDLE_HOLD);
     else if(!strcmp(argv[1],"service-unconfigured"))service_worker_case(NC_SERVICE_OFFLINE_CONFIG);
     else if(!strcmp(argv[1],"service-master-stop"))service_worker_case(MASTER_SERVICE_STOP);
     else if(!strcmp(argv[1],"service-full-during-nc"))service_worker_case(FULL_DURING_NC);
     else if(!strcmp(argv[1],"service-reconnect"))service_worker_case(BUS_RECONNECT);
     else if(!strcmp(argv[1],"stop-scopes"))stop_scope_case();
+    else if(!strcmp(argv[1],"idle-stop"))idle_stop_case();
     else if(!strcmp(argv[1],"bus-recovery"))bus_recovery_case();
     else if(!strcmp(argv[1],"core-events"))core_events_case();
     else if(!strcmp(argv[1],"nc-save"))nc_save_case();
@@ -1668,12 +1718,12 @@ class RuntimeLifecycle(unittest.TestCase):
         end = source.index("} ProgramPreparation;", begin) + len("} ProgramPreparation;")
         preparation_type = source[begin:end]
         names = (
-            "token_matches", "program_invalidate_locked", "brake_manual_locked", "detach_owner_locked", "mode_set", "runtime_fault", "runtime_timing_value", "runtime_timing_record", "runtime_timing_fault_total", "request_stop_with_maintenance_locked", "request_stop_locked", "new_controller_epoch_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_command", "p4_runtime_owned_command", "boot_autostart", "boot_health_complete", "runtime_acquire", "p4_runtime_acquire_checked", "p4_runtime_release", "p4_runtime_begin_update", "p4_runtime_end_update",
+            "token_matches", "program_invalidate_locked", "brake_manual_locked", "detach_owner_locked", "mode_set", "runtime_fault", "runtime_timing_value", "runtime_timing_record", "runtime_timing_fault_total", "operator_stop_can_hold_locked", "request_stop_with_maintenance_locked", "request_stop_locked", "new_controller_epoch_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_command", "p4_runtime_owned_command", "boot_autostart", "boot_health_complete", "runtime_acquire", "p4_runtime_acquire_checked", "p4_runtime_release", "p4_runtime_begin_update", "p4_runtime_end_update",
             "master_drive_error", "core_bus_healthy_locked", "core_event_bit", "core_status_bits_locked", "automatic_service_pending_locked", "service_owner_allowed_locked", "maintenance_available_locked", "p4_runtime_snapshot", "p4_runtime_ack_event", "runtime_control_input", "p4_runtime_control", "nc_request_quiet_locked", "nc_config_quiet_locked", "p4_runtime_save_nc_config_checked_result", "p4_runtime_save_nc_config_checked", "p4_runtime_save_machine_result", "p4_runtime_save_machine", "p4_runtime_recover_machine", "p4_runtime_save_workspace_checked_result", "p4_runtime_save_workspace_checked", "p4_runtime_save_workspace",
             "files_quiet_locked", "files_begin", "p4_runtime_files_begin", "p4_runtime_files_begin_checked", "p4_runtime_files_end", "program_produce", "program_prepare_task", "p4_runtime_prepare_program_context", "p4_runtime_prepare_program", "p4_runtime_override",
             "benchmark_plan", "benchmark_task", "publish_control", "publish_master", "configure_controller", "reconfigure_controller_pending",
             "shadow_cleanup", "shadow_retire", "shadow_prepare_task", "program_claim_current_locked", "take_request", "program_claim_current", "program_claim_finish", "controller_input",
-            "program_binding", "override_commands", "touch_input_brake", "owner_commands", "terminal_program", "nc_detached_off_locked", "apply_nc_configuration", "apply_workspace", "runtime_stopped", "bus_fault_retryable", "raise_bus_interruption", "bus_retry", "runtime_nc_stopped", "renew_core_deadline", "observe_external_inputs", "request_external_recovery",
+            "program_binding", "override_commands", "touch_input_brake", "owner_commands", "terminal_program", "nc_detached_off_locked", "apply_nc_configuration", "apply_workspace", "runtime_stopped", "bus_fault_retryable", "raise_bus_interruption", "bus_retry", "runtime_nc_stopped", "runtime_idle_stopped", "renew_core_deadline", "observe_external_inputs", "request_external_recovery",
             "realtime_worker",
         )
         bodies = "\n\n".join(sorted((function(source, name) for name in names), key=source.index))
@@ -1742,6 +1792,8 @@ class RuntimeLifecycle(unittest.TestCase):
     def test_disconnected_owner_keeps_hold_and_bus_beyond_the_browser_deadline(self): self.run_case("service-release")
     def test_nc_stop_does_not_close_op_for_unconfigured_presentation(self): self.run_case("service-unconfigured")
     def test_explicit_master_stop_closes_service(self): self.run_case("service-master-stop")
+    def test_operator_idle_stop_waiting_for_the_alarm_keeps_the_current_pdo(self): self.run_case("service-idle-hold")
+    def test_operator_stop_retains_only_confirmed_idle_hold(self): self.run_case("idle-stop")
     def test_full_stop_arriving_during_nc_stop_wins(self): self.run_case("service-full-during-nc")
     def test_actual_worker_recovers_bus_without_owner_ref_or_output_restore(self): self.run_case("service-reconnect")
     def test_stop_scopes_never_downgrade_full_stop(self): self.run_case("stop-scopes")

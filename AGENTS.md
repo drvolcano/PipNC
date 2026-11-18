@@ -18,6 +18,12 @@ Verdrahtung und Schrittmotortreiber nur bei einem ausdrücklichen Bezug laden.
   verbindet sich nach einem Ausfall selbst wieder. CORE verwaltet Bewegungsfreigabe,
   Ursachen und Quittierung. Bediensperre blockiert den Start neuer Bewegungen, der
   laufende Ablauf und STOP bleiben verfügbar.
+- In der Zielarchitektur besitzt CORE EtherCAT direkt und tauscht Befehle und Zustände
+  intern aus. Der Dateidienst außerhalb des CORE lädt und speichert G-Code,
+  Tools und Settings. Tools und POS sollen dort als RAM-Schattenkopien liegen.
+  Programmpause rampt geregelt aus und hält den Auftrag zum Fortsetzen.
+  Programmstop ist ein harter NC-STOP. Ein NC-STOP bei bestätigtem
+  CORE-Leerlauf kann vorhandenes HOLD und den Maschinenbezug erhalten.
 - Das Backend liefert Kennungen und Werte. Der Browser übersetzt Meldungen und
   erzeugt GEN/CODE-Vorschauen. Der native Kern plant und fährt die tatsächliche
   Bahn. Basisdaten, Seitenzusätze und große Dateien haben getrennte Datenpfade.
