@@ -78,6 +78,7 @@ typedef struct {
 } P4RuntimeSnapshot;
 void p4_runtime_snapshot(P4RuntimeSnapshot *out);
 bool p4_runtime_command(P4Command command,PipNcDiagnostic *error);
+void p4_runtime_stop(const char *token,uint64_t epoch);
 /* Acknowledge exactly one recovered episode; never resets/restarts hardware,
  * restores REF/outputs, or clears a newer episode. Current owner/epoch only. */
 bool p4_runtime_ack_event(const char *token,uint64_t epoch,uint64_t event_id,PipNcDiagnostic *error);

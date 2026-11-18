@@ -51,6 +51,10 @@ bool p4_runtime_command(P4Command command,PipNcDiagnostic *why){
     if(command==P4_STOP||command==P4_MASTER_STOP){owner=false;stops++;if(command==P4_MASTER_STOP)master_stops++;}else recovers++;
     return true;
 }
+void p4_runtime_stop(const char *token,uint64_t epoch){
+    if(epoch!=runtime.controller_epoch||!p4_runtime_owned(token))owner=false;
+    stops++;
+}
 bool p4_runtime_control(const char *token,uint64_t sequence,const P4ControlRequest *request,bool renew,bool release,PipNcDiagnostic *why){
     (void)why;CHECK(p4_runtime_owned(token)&&sequence>0);controls++;
     if(renew){CHECK(!request&&!release);renews++;return true;}
@@ -257,7 +261,8 @@ static void motion_lock(void){
     CHECK(command("output",",\"output\":\"spindle\",\"value\":false")&&received.aux_mask==0&&owner&&!stops);
     runtime.control.output.aux_mask=0;runtime.master.outputs[0]=P4_MASTER_ALIVE_MASK;
     CHECK(command("clear_offsets",NULL)&&saves==1&&session.input_locked&&owner); /* POS is still editable. */
-    CHECK(command("stop",NULL)&&stops==1&&!owner&&!session.owner_token[0]);
+    CHECK(command("stop",NULL)&&stops==1&&owner&&session.owner_token[0]&&session.input_locked);
+    CHECK(command("master_stop",NULL)&&stops==2&&master_stops==1&&!owner&&!session.owner_token[0]);
     reset();CHECK(command("master_stop",NULL)&&stops==1&&master_stops==1); /* No READY/owner prerequisite. */
 
     reset();acquire();CHECK(command("jog_start",",\"axis\":\"X\",\"direction\":1,\"speed\":5,\"token\":\"lock-jog\""));
@@ -284,6 +289,14 @@ static void motion_lock(void){
     }
     reset();acquire();CHECK(command("jog_start",",\"axis\":\"X\",\"direction\":1,\"speed\":5,\"token\":\"failed-release\""));release_success=false;
     CHECK(!command("release_control",NULL)&&!stops&&!owner&&!session.owner_token[0]&&session.manual.kind==P4_UI_MANUAL_NONE);
+}
+static void operator_stop_keeps_grant(void){
+    reset();acquire();
+    CHECK(command("jog_start",",\"axis\":\"X\",\"direction\":1,\"speed\":5,\"token\":\"before-stop\""));
+    char token[33];memcpy(token,session.owner_token,sizeof(token));
+    CHECK(command("stop",NULL)&&stops==1&&owner&&!strcmp(token,session.owner_token));
+    CHECK(!session.input_locked&&session.manual.kind==P4_UI_MANUAL_NONE);
+    CHECK(!command("jog_start",",\"axis\":\"X\",\"direction\":1,\"speed\":5,\"token\":\"before-stop\"")&&controls==1);
 }
 static void core_event_ack(void){
     reset();ready();CHECK(!command("event_ack",",\"event_id\":1")&&!event_acks);
@@ -319,6 +332,6 @@ static void typed_range_diagnostics(void){
 }
 int main(int argc,char **argv){
     CHECK(argc==2);char fixture_error[128];CHECK(p4_test_machine_fixture(&initial,argv[1],fixture_error,sizeof(fixture_error)));
-    identity();ui_major();subscriptions();home_and_gates();jog_and_old_hold();quick_touch_and_release();touch_input();touch_zero_resume();ticket_and_scope_guards();aux_and_limits();workspace_actions();motion_lock();core_event_ack();typed_range_diagnostics();
+    identity();ui_major();subscriptions();home_and_gates();jog_and_old_hold();quick_touch_and_release();touch_input();touch_zero_resume();ticket_and_scope_guards();aux_and_limits();workspace_actions();motion_lock();operator_stop_keeps_grant();core_event_ack();typed_range_diagnostics();
     printf("UI commands: %u checks passed\n",checks);return 0;
 }

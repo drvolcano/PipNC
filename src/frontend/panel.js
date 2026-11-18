@@ -1004,20 +1004,23 @@ window.PipNcControlGate=(()=>{
   const claimAvailable=()=>online&&!readonly&&(nativePolicy()?window.PipNcPermissions.allowed(view,'take_control'):view?.control_available!==false);
   function paint(){
     const root=get('control-shell');if(!root||!slider)return;
-    const startsLocked=motionLocked()||pending==='release_control',locked=!owned()||startsLocked;root.classList.toggle('control-locked',locked);
-    root.classList.toggle('motion-locked',owned()&&startsLocked);
-    const recovering=!!view?.capabilities?.recover;
-    const acknowledge=!!coreAcknowledgement(view);
-    const showRecover=recovering||!!view?.controller?.core_ack_required_bits||acknowledge;
-    const kind=!owned()?'locked':startsLocked?'motion-locked':showRecover?'recover':'program';
-    const nextPresentation=JSON.stringify([kind,view?.controller?.epoch,coreAcknowledgement(view),nativePolicy()?Object.keys(view.controller.permissions??{}).sort().map(key=>[key,view.controller.permissions[key]?.allowed===true]):null]);
+    const hasControl=owned(),native=nativePolicy();
+    const startsLocked=motionLocked()||pending==='release_control',locked=!hasControl||startsLocked;root.classList.toggle('control-locked',locked);
+    root.classList.toggle('motion-locked',hasControl&&startsLocked);
+    const recovering=!!view?.capabilities?.recover,acknowledgeId=coreAcknowledgement(view);
+    const fault=recovering||(native&&view.controller.core_state==='STOP')||!!view?.controller?.core_ack_required_bits||!!acknowledgeId;
+    const kind=locked?'locked':fault?'fault':'ready';
+    const showAcknowledgement=kind==='fault'&&(native?!!acknowledgeId:recovering);
+    const nextPresentation=JSON.stringify([kind,hasControl,showAcknowledgement,view?.controller?.epoch,acknowledgeId,native?Object.keys(view.controller.permissions??{}).sort().map(key=>[key,view.controller.permissions[key]?.allowed===true]):null]);
     if(nextPresentation!==presentation){presentation=nextPresentation;presentationGeneration++;}
-    const programs=root.querySelector('.program-shell');if(programs){programs.style.visibility=!owned()||showRecover?'hidden':'';programs.inert=!owned()||showRecover;programs.setAttribute('aria-hidden',String(!owned()||showRecover));}
-    get('home').hidden=locked||showRecover;
-    const recover=get('recover');if(recover)recover.hidden=!owned()||!showRecover;
+    const hidePrograms=!hasControl||fault;
+    const programs=root.querySelector('.program-shell');if(programs){programs.style.visibility=hidePrograms?'hidden':'';programs.inert=hidePrograms;programs.setAttribute('aria-hidden',String(hidePrograms));}
+    get('home').hidden=kind!=='ready';
+    const recover=get('recover');if(recover)recover.hidden=!showAcknowledgement;
+    get('control-fault').hidden=kind!=='fault'||showAcknowledgement;
     slider.update({visible:locked,active:claimAvailable(),busy:!!pending,
       caption:!online?'Verbindung fehlt':readonly?'Nur Anzeige':pending?'Freigabe …':!claimAvailable()?'Nicht verfügbar':motionLocked()?'Entsperren':'Bedienen'});
-    get('control-lock').hidden=locked;get('control-lock').disabled=!online||!!pending||(nativePolicy()&&!window.PipNcPermissions.allowed(view,'release_control'));
+    get('control-lock').hidden=locked;get('control-lock').disabled=!online||!!pending||(native&&!window.PipNcPermissions.allowed(view,'release_control'));
   }
   function claim(){
     if(!claimAvailable()||pending||(owned()&&!motionLocked()))return;
@@ -1032,6 +1035,7 @@ window.PipNcControlGate=(()=>{
     controlGestureGuard(shell,()=>presentationGeneration);
     if(programs)shell.append(programs);
     const recover=get('recover');if(recover){recover.classList.add('control-recover');shell.append(recover);}
+    shell.append(get('control-fault'));
     const lock=document.createElement('button');lock.id='control-lock';lock.type='button';lock.className='control-lock';lock.setAttribute('aria-label','Neue Bewegungen sperren');lock.title='Neue Bewegungen sperren';lock.innerHTML='<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5ZM12 14v4"/></svg><small>Lock</small>';lock.hidden=true;
     lock.onclick=()=>{if(!owned()||pending||nativePolicy()&&!window.PipNcPermissions.allowed(view,'release_control'))return;api.endManual();pending='release_control';requestedAt=performance.now();if(!api.command('release_control'))pending=null;paint();api.changed();};
     const old=get('claim');slider=slideToConfirm('claim','Bedienen',claim);
@@ -1433,9 +1437,9 @@ function controls() {
     ?Number.isInteger(rawOutputs)&&rawOutputs>=0&&rawOutputs<=255&&(rawOutputs&0xfe)===0:rawOutputs===0;
   $("stop").disabled = !isConnected();
   const acknowledgeId=coreAcknowledgement(state);
-  $("recover").disabled = native?!permitted(acknowledgeId?'event_ack':'recover'):!control || !cap.recover || !!state?.busy;
-  $("recover").textContent = state?.operation==='recover'?'Quittieren …':'Quittieren';
-  $("recover").title = acknowledgeId?'CORE-Meldung quittieren':state?.controller?.id==='ethercat'
+  $("recover").disabled = native?!acknowledgeId||!permitted('event_ack'):!control || !cap.recover || !!state?.busy;
+  $("recover").textContent = !native&&state?.operation==='recover'?'Quittieren …':'Quittieren';
+  $("recover").title = native?'CORE-Meldung quittieren':state?.controller?.id==='ethercat'
     ? 'Antriebsfehler quittieren · Motorfreigaben bleiben aus; danach REF'
     : 'Controllerstörung quittieren';
   const resetting=state?.operation==='usb_reset';
@@ -1933,11 +1937,11 @@ $("stop").onclick = () => stopAll();
 
 $("probe-check").onclick = () => command("probe_check");
 $("recover").onclick = () => {
-  if($("recover").disabled)return;
+  if($("recover").disabled||$("recover").hidden)return;
   statusError=null;
   const event_id=coreAcknowledgement(state);
   if(event_id)command('event_ack',{event_id});
-  else command('recover');
+  else if(!PipNcPermissions.native(state))command('recover');
 };
 all("[data-action]").forEach(b => b.onclick = () => {
   if(b.disabled)return;

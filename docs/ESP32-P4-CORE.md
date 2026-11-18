@@ -113,7 +113,9 @@ in einer festen OK-Tabelle. `1` bedeutet erfüllt, `0` bedeutet offen und
 `—` bedeutet fehlende aktuelle Daten. Die zentrale Statuszeile nennt die
 aktuelle Ursache und verweist bei Bedarf auf CORE. Der gemeinsame Knopf
 „Quittieren“ beim Bedienen-Schieber übernimmt die aktuell vom Server
-freigegebene Ereignis-ID. CAT zeigt aktuelle Bus-/PDO-Daten.
+freigegebene Ereignis-ID und erhält die Bedienfreigabe. Der Knopf folgt der
+Sichtbarkeit der Bedienknöpfe und benötigt eine quittierbare Meldung.
+CAT zeigt aktuelle Bus-/PDO-Daten und bietet den Antriebsreset separat an.
 
 ## Bediensperre und STOP
 
@@ -141,6 +143,9 @@ den Handkontakt mit seiner Rampe.
 Programmstop und NC-STOP beenden den Auftrag hart und ohne Abbremsrampe.
 Der gesunde EtherCAT-Zyklus und seine native Überwachung laufen weiter. Der
 verdrahtete Not-Halt bleibt ein eigener Abschaltweg.
+Sendet die aktuell bedienende Sitzung NC-STOP, bleiben ihr Sitzungstoken
+und ihre lokale Bediensperre erhalten. Der Vorgang beendet den aktiven
+Handkontakt und verwirft vorgemerkte Bewegungen.
 
 Der CORE erfasst seinen Zustand beim Eintreffen von STOP.
 

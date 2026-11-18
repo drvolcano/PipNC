@@ -362,13 +362,23 @@ static bool lifecycle_command(const char *token,uint64_t epoch,bool owned,bool b
     else pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21136);
     return false;
 }
+void p4_runtime_stop(const char *token,uint64_t epoch){
+    portENTER_CRITICAL(&state_lock);
+    const bool owns_current_session=token&&owner_token[0]&&!strcmp(token,owner_token)&&
+        epoch==controller_epoch&&(uint64_t)esp_timer_get_time()<owner_until;
+    bus_service.automatic_cleanup=false;
+    request_stop_with_maintenance_locked(owns_current_session,true);
+    portEXIT_CRITICAL(&state_lock);
+}
 bool p4_runtime_command(P4Command command,PipNcDiagnostic *error) {
     pipnc_diagnostic_clear(error);
-    if(command==P4_STOP||command==P4_MASTER_STOP){
+    if(command==P4_STOP){p4_runtime_stop(NULL,0);return true;}
+    if(command==P4_MASTER_STOP){
         portENTER_CRITICAL(&state_lock);
-        if(command==P4_MASTER_STOP){bus_service.armed=false;if(bus_service.revision<UINT64_MAX)++bus_service.revision;atomic_fetch_or_explicit(&stop_requested,STOP_MASTER,memory_order_release);}
+        bus_service.armed=false;if(bus_service.revision<UINT64_MAX)++bus_service.revision;
+        atomic_fetch_or_explicit(&stop_requested,STOP_MASTER,memory_order_release);
         bus_service.automatic_cleanup=false;
-        request_stop_with_maintenance_locked(false,command==P4_STOP);portEXIT_CRITICAL(&state_lock);return true;
+        request_stop_with_maintenance_locked(false,false);portEXIT_CRITICAL(&state_lock);return true;
     }
     return lifecycle_command(NULL,0,false,false,0,command,error);
 }

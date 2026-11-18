@@ -16,7 +16,7 @@ function harness(){
  }
  const get=id=>{if(!nodes.has(id)){const n=new Node();n.id=id;}return nodes.get(id);};
  const programs=new Node();programs.className='program-shell';
- get('stop');get('claim');get('recover');get('home');
+ get('stop');get('claim');get('recover');get('control-fault');get('home');
  const context={window:{},document:{getElementById:id=>nodes.get(id)??null,querySelector:selector=>selector==='.program-shell'?programs:null,createElement:()=>new Node()},performance:{now:()=>now}};
  runInNewContext(source.slice(0,source.indexOf('const $ =')),context);
  runInNewContext(source.slice(source.indexOf('function controlGestureGuard('),source.indexOf('const signalNodes')),context);
@@ -51,6 +51,23 @@ test('a quick complete swipe remains valid without a timing hurdle',()=>{const h
 test('recovery uses the upper program slot while Stop and Lock stay available',()=>{const h=harness();h.update(true,true,false,true);assert.ok(h.get('control-shell').children.includes(h.get('recover')));assert.equal(h.get('recover').hidden,false);assert.equal(h.get('home').hidden,true);assert.equal(h.programs.style.visibility,'hidden');assert.equal(h.programs.inert,true);assert.equal(h.get('stop').hidden,false);assert.equal(h.get('control-lock').hidden,false);assert.equal(h.commands.length,0);});
 test('recovery still requires the deliberate control grant',()=>{const h=harness();h.update(false,true,false,true);assert.equal(h.get('recover').hidden,true);assert.equal(h.slider.hidden,false);assert.equal(h.get('stop').hidden,false);assert.equal(h.commands.length,0);});
 test('clearing recovery restores the original program controls',()=>{const h=harness();h.update(true,true,false,true);h.update(true,true,false,false);assert.equal(h.get('recover').hidden,true);assert.equal(h.programs.inert,false);assert.equal(h.programs.style.visibility,'');});
+test('locking hides the common acknowledgement and keeps STOP available',()=>{
+ const h=harness(),view={can_control:true,controller:{runtime:'esp32-p4',ui_version:12,epoch:'A',
+   core_ack_id:42,core_ack_required_bits:2,permissions:{release_control:{allowed:true},take_control:{allowed:true}}}};
+ const update=()=>h.gate.update(view,{fresh:true,observerOnly:false});
+ update();assert.equal(h.get('recover').hidden,false);assert.equal(h.get('control-fault').hidden,true);
+ h.get('control-lock').onclick();
+ assert.equal(h.slider.hidden,false);assert.equal(h.get('recover').hidden,true);assert.equal(h.get('control-fault').hidden,true);assert.equal(h.get('stop').hidden,false);
+ view.controller.motion_locked=true;update();assert.equal(h.get('recover').hidden,true);
+ view.controller.motion_locked=false;update();assert.equal(h.get('recover').hidden,false);
+ view.controller.core_ack_id=null;view.capabilities={recover:true};
+ update();assert.equal(h.get('recover').hidden,true);assert.equal(h.get('control-fault').hidden,false);
+ assert.equal(h.programs.style.visibility,'hidden');assert.equal(h.get('home').hidden,true);
+ h.get('control-lock').onclick();assert.equal(h.get('control-fault').hidden,true);
+ const css=readFileSync(new URL('../../src/frontend/pages.css',import.meta.url),'utf8');
+ assert.match(css,/\.control-recover,\.control-fault \{grid-column:1 \/ 3;/);
+ assert.match(css,/\.control-recover \{width:100%;/);
+});
 test('an ordinary touch rejection cannot release an already owned control gate',()=>{const h=harness();h.update(true);h.gate.commandSent(42,'touch_delta');h.gate.reply(42,false);h.update(true);assert.equal(h.gate.busy(),false);assert.equal(h.slider.hidden,true);assert.equal(h.get('control-lock').hidden,false);assert.equal(h.manualEnds(),0);assert.equal(h.commands.length,0);});
 test('explicit unavailable ownership disables claiming without denying maintenance on a deliberately stopped machine',()=>{
   const h=harness();h.update(false,true,false,false,false);assert.equal(h.slider.attributes['aria-disabled'],'true');assert.equal(h.get('claim-caption').textContent,'Nicht verfügbar');h.drag();assert.equal(h.commands.length,0);

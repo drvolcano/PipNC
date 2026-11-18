@@ -369,10 +369,12 @@ int p4_control_step(P4Control *c,const P4ControlInput *input,P4ControlOutput *ou
         if(!service_stop_injected){
             service_stop_injected=true;c->enable_mask=c->home.reference_mask=7;c->raw_count[0]=12345;c->previous_references=1;c->phase_debt[0]=3.;
             strcpy(owner_token,"current-service-owner");owner_until=(uint64_t)mock_now+2000000;
-            CHECK(p4_runtime_command(scene==MASTER_SERVICE_STOP?P4_MASTER_STOP:P4_STOP,&(PipNcDiagnostic){0}));
+            if(scene==NC_SERVICE_STOP)p4_runtime_stop(owner_token,controller_epoch);
+            else CHECK(p4_runtime_command(scene==MASTER_SERVICE_STOP?P4_MASTER_STOP:P4_STOP,&(PipNcDiagnostic){0}));
             if(scene==NC_SERVICE_OFFLINE_CONFIG)state.control_configured=false;
         }else{
-            CHECK(timer_running&&master_opened&&!master_stops&&permission_off==1&&!c->enable_mask&&!c->home.reference_mask&&!owner_token[0]);
+            CHECK(timer_running&&master_opened&&!master_stops&&permission_off==1&&!c->enable_mask&&!c->home.reference_mask);
+            CHECK(scene==NC_SERVICE_STOP?p4_runtime_owned("current-service-owner"):!owner_token[0]);
             CHECK(c->raw_count[0]==12345&&c->previous_references==1&&c->phase_debt[0]==3.&&master_cycles>=2&&!bus_service.episode);longjmp(worker_exit,1);
         }
     }
@@ -1389,6 +1391,7 @@ static void service_worker_case(int selected){
  CHECK(master_starts==(selected==BUS_RECONNECT?2U:1U)&&!attach_calls&&!task_calls);
  if(selected==MASTER_SERVICE_STOP||selected==FULL_DURING_NC)CHECK(!timer_running&&master_stops==1&&!owner_token[0]&&!controller.enable_mask);
  else if(selected==NC_SERVICE_RELEASE||selected==NC_SERVICE_IDLE_HOLD)CHECK(timer_running&&master_opened&&controller.enable_mask==7&&controller.home.reference_mask==7&&!owner_token[0]);
+ else if(selected==NC_SERVICE_STOP)CHECK(timer_running&&master_opened&&!controller.enable_mask&&!controller.home.reference_mask&&p4_runtime_owned("current-service-owner"));
  else CHECK(timer_running&&master_opened&&!controller.enable_mask&&!controller.home.reference_mask&&!owner_token[0]);
  if(selected!=BUS_RECONNECT)CHECK(!bus_service.episode&&!state.core_events[1].pending);
 }
@@ -1485,6 +1488,9 @@ static void maintenance_cleanup_claim_case(void){
  /* CPU1's already-required cleanup does not withdraw a new maintenance claim. */
  CHECK(atomic_exchange(&stop_requested,0)==(STOP_MASTER|STOP_SERVICE_CLEANUP));runtime_stopped(p4_message(P4_MSG_RUNTIME_OPERATOR_STOP));state.mode=P4_IDLE;
  p4_runtime_snapshot(&view);CHECK(view.owner_active&&view.maintenance_owner&&!strcmp(owner_token,token));
+ p4_runtime_stop(token,controller_epoch);
+ CHECK(!bus_service.automatic_cleanup&&atomic_load(&stop_requested)==STOP_MASTER&&p4_runtime_owned(token));
+ CHECK(!request_calls&&!controller.enable_mask&&!controller.home.reference_mask);
  CHECK(p4_runtime_command(P4_STOP,&error)&&!bus_service.automatic_cleanup&&!owner_token[0]);
  p4_runtime_snapshot(&view);CHECK(!view.maintenance_available);
  CHECK(!p4_runtime_acquire_checked("cannot-ignore-explicit-stop",controller_epoch,(char[33]){0},&error));
@@ -1529,6 +1535,7 @@ static void core_events_case(void){
  state.control.configured=false;CHECK(!p4_runtime_ack_event(owner_token,7,1,&error));prepare_basis();
  CHECK(p4_runtime_ack_event(owner_token,7,1,&error));p4_runtime_snapshot(&view);CHECK(view.core_state==P4_CORE_STOP&&view.core_status_bits==2&&view.core_ack_required_bits==2);
  CHECK(p4_runtime_ack_event(owner_token,7,2,&error));p4_runtime_snapshot(&view);CHECK(view.core_state==P4_CORE_RUN&&!view.core_status_bits&&!view.core_ack_required_bits);
+ CHECK(view.owner_active&&view.controller_epoch==7);
  CHECK(!p4_runtime_ack_event(owner_token,7,2,&error)&&!master_starts&&!master_stops&&!request_calls);
  P4MasterSnapshot loss=failed_bus(P4_MASTER_FAULT_LINK,p4_message(P4_MSG_MASTER_LINK_LOST));bus_service.next_event_id=3;CHECK(raise_bus_interruption(&loss));
  CHECK(state.core_events[1].id==3&&!p4_runtime_ack_event(owner_token,7,2,&error)&&state.core_events[1].pending);
@@ -1726,8 +1733,8 @@ class RuntimeLifecycle(unittest.TestCase):
         end = source.index("} ProgramPreparation;", begin) + len("} ProgramPreparation;")
         preparation_type = source[begin:end]
         names = (
-            "token_matches", "program_invalidate_locked", "brake_manual_locked", "detach_owner_locked", "mode_set", "runtime_fault", "runtime_timing_value", "runtime_timing_record", "runtime_timing_fault_total", "operator_stop_can_hold_locked", "request_stop_with_maintenance_locked", "request_stop_locked", "new_controller_epoch_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_command", "p4_runtime_owned_command", "boot_autostart", "boot_health_complete", "runtime_acquire", "p4_runtime_acquire_checked", "p4_runtime_release", "p4_runtime_begin_update", "p4_runtime_end_update",
-            "master_drive_error", "core_bus_healthy_locked", "core_event_bit", "core_status_bits_locked", "automatic_service_pending_locked", "service_owner_allowed_locked", "maintenance_available_locked", "p4_runtime_snapshot", "p4_runtime_ack_event", "runtime_control_input", "p4_runtime_control", "nc_request_quiet_locked", "nc_config_quiet_locked", "p4_runtime_save_nc_config_checked_result", "p4_runtime_save_nc_config_checked", "p4_runtime_save_machine_result", "p4_runtime_save_machine", "p4_runtime_recover_machine", "p4_runtime_save_workspace_checked_result", "p4_runtime_save_workspace_checked", "p4_runtime_save_workspace",
+            "token_matches", "program_invalidate_locked", "brake_manual_locked", "detach_owner_locked", "mode_set", "runtime_fault", "runtime_timing_value", "runtime_timing_record", "runtime_timing_fault_total", "operator_stop_can_hold_locked", "request_stop_with_maintenance_locked", "request_stop_locked", "new_controller_epoch_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_stop", "p4_runtime_command", "p4_runtime_owned_command", "boot_autostart", "boot_health_complete", "runtime_acquire", "p4_runtime_acquire_checked", "p4_runtime_release", "p4_runtime_begin_update", "p4_runtime_end_update",
+            "master_drive_error", "core_bus_healthy_locked", "core_event_bit", "core_status_bits_locked", "automatic_service_pending_locked", "service_owner_allowed_locked", "maintenance_available_locked", "p4_runtime_snapshot", "p4_runtime_ack_event", "p4_runtime_owned", "runtime_control_input", "p4_runtime_control", "nc_request_quiet_locked", "nc_config_quiet_locked", "p4_runtime_save_nc_config_checked_result", "p4_runtime_save_nc_config_checked", "p4_runtime_save_machine_result", "p4_runtime_save_machine", "p4_runtime_recover_machine", "p4_runtime_save_workspace_checked_result", "p4_runtime_save_workspace_checked", "p4_runtime_save_workspace",
             "files_quiet_locked", "files_begin", "p4_runtime_files_begin", "p4_runtime_files_try_read", "p4_runtime_files_begin_checked", "p4_runtime_files_end", "program_produce", "program_prepare_task", "p4_runtime_prepare_program_snapshot", "p4_runtime_override",
             "benchmark_plan", "benchmark_task", "publish_control", "publish_master", "configure_controller", "reconfigure_controller_pending",
             "shadow_cleanup", "shadow_retire", "shadow_prepare_task", "program_claim_current_locked", "take_request", "program_claim_current", "program_claim_finish", "controller_input",
@@ -1798,7 +1805,7 @@ class RuntimeLifecycle(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.run_case("core-policy")
 
-    def test_nc_stop_keeps_healthy_op_and_monitoring(self): self.run_case("service-nc-stop")
+    def test_owner_nc_stop_keeps_healthy_op_monitoring_and_session(self): self.run_case("service-nc-stop")
     def test_disconnected_owner_keeps_hold_and_bus_beyond_the_browser_deadline(self): self.run_case("service-release")
     def test_nc_stop_does_not_close_op_for_unconfigured_presentation(self): self.run_case("service-unconfigured")
     def test_explicit_master_stop_closes_service(self): self.run_case("service-master-stop")

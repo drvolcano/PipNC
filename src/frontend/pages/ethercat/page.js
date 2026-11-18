@@ -132,8 +132,12 @@ window.PipNcEthercat=(()=>{
     if(nextKey!==recoveryKey){recoveryKey=nextKey;recoveryGeneration++;}
     if(protect&&!recoveryGuarded){protect(recoveryActions,()=>recoveryGeneration);recoveryGuarded=true;}
     recoveryAction=onRecover;
-    recoveryButton.disabled=!active||!fresh||!canRecover||!recoveryAction||(!window.PipNcPermissions?.native(state)&&(!state?.capabilities?.recover_available||!!state?.busy));
-    recoveryButton.textContent=state?.operation==='recover'?'Quittieren …':'Antriebe quittieren';
+    const native=window.PipNcPermissions?.native(state);
+    recoveryButton.disabled=!active||!fresh||!canRecover||!recoveryAction||(!native&&(!state?.capabilities?.recover_available||!!state?.busy));
+    recoveryButton.textContent=native?(state?.operation==='recover'?'Reset läuft …':'Antriebe zurücksetzen'):
+      state?.operation==='recover'?'Quittieren …':'Antriebe quittieren';
+    recoveryButton.title=native?'Reset bei ausgeschalteten Motorfreigaben. REF und Bedienfreigabe gehen verloren.':
+      'Reset bei ausgeschalteten Motorfreigaben · danach REF erforderlich';
     const diag=document.getElementById('diagnostic-view');
     for(const selector of ['.signals-head','#signal-groups','.signal-note']){const el=diag.querySelector(selector);if(el)el.hidden=!destinationKnown||active;}
     if(!active)return;

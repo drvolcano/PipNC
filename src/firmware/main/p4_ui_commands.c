@@ -227,7 +227,8 @@ bool p4_ui_commands_handle_result(P4UiSession *s,const cJSON *j,uint64_t now,P4S
             if(release_manual(s,error))return true;
             p4_runtime_release(s->owner_token);memset(s->owner_token,0,sizeof(s->owner_token));clear_manual(s);return false;
         }
-        bool ok=p4_runtime_command(P4_STOP,error);memset(s->owner_token,0,sizeof(s->owner_token));s->input_locked=false;clear_manual(s);return ok;
+        p4_runtime_stop(s->owner_token,s->epoch);
+        clear_manual(s);return true;
     }
     if(!s->ready||!matching_epoch(j,s->epoch))return fail(error,PIPNC_DIAG_UI_READY_REQUIRED);
     if(same(action,"take_control")){

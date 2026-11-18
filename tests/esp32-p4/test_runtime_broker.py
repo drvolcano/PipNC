@@ -317,8 +317,11 @@ static void release_stop_case(void){
     CHECK(p4_runtime_control(token,client_sequence+1,NULL,false,true,&error));
     CHECK(active_request.velocity_mm_s==0.&&active_request.axis==1&&active_request.id==id&&active_request.acceleration==20.&&active_request.deceleration==10.);
     mock_now+=50000;CHECK(renew());CHECK(active_request.velocity_mm_s==0.&&pending_request.id==id);
-    event_ack_pending=true;CHECK(p4_runtime_command(P4_STOP,&error));CHECK(atomic_load(&stop_requested));
-    CHECK(!have_request&&!request_pending&&!event_ack_pending&&!owner_token[0]);CHECK(!renew());CHECK(!request_pending);
+    const uint64_t lease=owner_until;
+    event_ack_pending=true;p4_runtime_stop(token,controller_epoch);CHECK(atomic_load(&stop_requested));
+    CHECK(!have_request&&!request_pending&&!event_ack_pending&&p4_runtime_owned(token)&&owner_until==lease);
+    CHECK(!send(&r)&&!request_pending);CHECK(!renew());CHECK(!request_pending);
+    CHECK(p4_runtime_command(P4_STOP,&error)&&!owner_token[0]); /* STOP from another session remains available. */
     CHECK(queued==0); /* STOP has its separate immediate flag, not a full queue. */
 }
 static void program_ids_case(void){
@@ -419,7 +422,7 @@ class RuntimeBroker(unittest.TestCase):
         cls.directory = Path(cls.temporary.name)
         source = MAIN.read_text()
         bodies = []
-        for name in ("program_invalidate_locked", "brake_manual_locked", "detach_owner_locked", "operator_stop_can_hold_locked", "request_stop_with_maintenance_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_command", "p4_runtime_owned_command", "token_matches", "p4_runtime_owned", "runtime_acquire", "p4_runtime_acquire", "p4_runtime_acquire_checked", "master_drive_error", "core_bus_healthy_locked", "core_event_bit", "core_status_bits_locked", "automatic_service_pending_locked", "service_owner_allowed_locked", "maintenance_available_locked", "p4_runtime_snapshot", "p4_runtime_ack_event", "p4_runtime_release", "runtime_control_input", "p4_runtime_control", "p4_runtime_touch_control", "touch_input_brake"):
+        for name in ("program_invalidate_locked", "brake_manual_locked", "detach_owner_locked", "operator_stop_can_hold_locked", "request_stop_with_maintenance_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_stop", "p4_runtime_command", "p4_runtime_owned_command", "token_matches", "p4_runtime_owned", "runtime_acquire", "p4_runtime_acquire", "p4_runtime_acquire_checked", "master_drive_error", "core_bus_healthy_locked", "core_event_bit", "core_status_bits_locked", "automatic_service_pending_locked", "service_owner_allowed_locked", "maintenance_available_locked", "p4_runtime_snapshot", "p4_runtime_ack_event", "p4_runtime_release", "runtime_control_input", "p4_runtime_control", "p4_runtime_touch_control", "touch_input_brake"):
             body = function(source, name)
             # Source text is inserted unchanged, including its original signature.
             bodies.append(body)

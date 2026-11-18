@@ -7,7 +7,8 @@ import {installStatusText} from './helpers/status-text.mjs';
 
 const source=readFileSync(new URL('../../src/frontend/panel.js',import.meta.url),'utf8');
 new Script(source);
-const controlsSource=source.slice(source.indexOf('function controls() {'),source.indexOf('function command('));
+const controlsSource=source.slice(source.indexOf('function coreAcknowledgement('),source.indexOf('window.PipNcControlGate='))+
+  source.slice(source.indexOf('function controls() {'),source.indexOf('function command('));
 
 function harness(){
   let fresh=true,localTouch=false;
@@ -24,7 +25,7 @@ function harness(){
     activeJog:null,activePage:'touch',driveMode:'endless',observerOnly:false,
     usbResetSlider:{update(options){context.reset=options;}},
     isFresh:()=>fresh,isConnected:()=>fresh,stateDisplay:{syncing:()=>false},$:id=>{if(!nodes.has(id))nodes.set(id,button());return nodes.get(id);},
-    all:selector=>selector==='[data-drive]'?drives:[],controlGestureGuard(){},coreAcknowledgement:()=>null,diagnosticViewMatches:()=>false,
+    all:selector=>selector==='[data-drive]'?drives:[],controlGestureGuard(){},diagnosticViewMatches:()=>false,
     window:{PipNcSettings:{update(view){context.settings=view;}},PipNcTools:{update(view){context.tools=view;}},PipNcTouch:{active:()=>localTouch,update(_state,view){context.touchState=_state;context.touch=view;}},PipNcMemory:{update(_state,view){context.memory=view;}},PipNcEthercat:{update(_state,view){context.cat=view;}}}
   });
   installStatusText(context);
@@ -120,6 +121,14 @@ test('actual axis limits are displayed without replacing the requested manual sp
 test('missing or disconnected axis limits are not fabricated from a global maximum',()=>{const h=harness();h.state({max_speed:50});h.run();assert.equal(h.context.$('manual-axis-speed-limits').hidden,true);h.state({axis_max_speed:{X:50,Y:50,Z:30},hardware_connected:false});h.run();assert.equal(h.context.$('manual-axis-speed-limits').hidden,true);});
 test('EtherCAT reference is mandatory while REF and STOP remain available',()=>{const h=harness();h.state({controller:{id:'ethercat',switching:false},referenced:{X:false,Y:false,Z:false},capabilities:{axes:['X','Y','Z'],home:true,manual_unreferenced:false}});h.run();assert.equal(h.context.$('home').disabled,false);assert.equal(h.context.$('stop').disabled,false);assert.ok(h.drives.every(b=>b.disabled));h.state({busy:true,operation:'home',referenced:{X:false,Y:false,Z:true}});h.run();assert.equal(h.context.$('home').disabled,true);assert.equal(h.context.$('stop').disabled,false);assert.ok(h.drives.every(b=>b.disabled));h.state({busy:false,operation:null,referenced:{X:true,Y:true,Z:true}});h.run();assert.ok(h.drives.every(b=>!b.disabled));});
 test('EtherCAT recovery remains actionable in a fault and is single-shot while pending',()=>{const h=harness();h.state({controller:{id:'ethercat',diagnostics:{state:'fault'}},capabilities:{axes:[],home:true,recover:true}});h.run();assert.equal(h.context.$('recover').disabled,false);assert.equal(h.context.$('home').disabled,true);assert.match(h.context.$('recover').title,/Motorfreigaben bleiben aus/);h.state({busy:true,operation:'recover'});h.run();assert.equal(h.context.$('recover').disabled,true);assert.equal(h.context.$('recover').textContent,'Quittieren …');assert.equal(h.context.$('stop').disabled,false);h.state({busy:false,operation:null,can_control:false});h.run();assert.equal(h.context.$('recover').disabled,true);});
+test('native Quittieren waits for the event ID even if CAT recovery is permitted',()=>{
+  const h=harness(),controller={id:'ethercat',runtime:'esp32-p4',ui_version:12,core_ack_required_bits:2,
+    permissions:{recover:{allowed:true},event_ack:{allowed:false}}};
+  h.state({controller,capabilities:{recover:true}});h.run();
+  assert.equal(h.context.$('recover').disabled,true);
+  controller.core_ack_id=42;controller.permissions.event_ack.allowed=true;h.run();
+  assert.equal(h.context.$('recover').disabled,false);
+});
 test('outputs require fresh ownership; ordinary motion allows OFF while HOME and reset lock both',()=>{const h=harness();h.state({controller:{id:'ethercat'},referenced:{X:false,Y:false,Z:false}});h.run();assert.equal(h.context.$('spindle').disabled,false);assert.equal(h.context.$('coolant').disabled,false);h.state({busy:true,operation:'jog',spindle:true,coolant:false});h.run();assert.equal(h.context.$('spindle').disabled,false);assert.equal(h.context.$('coolant').disabled,true);for(const operation of ['home','recover','path','program']){h.state({operation});h.run();assert.equal(h.context.$('spindle').disabled,true);assert.equal(h.context.$('coolant').disabled,true);}h.state({busy:false,operation:null,can_control:false});h.run();assert.equal(h.context.$('spindle').disabled,true);h.state({can_control:true});h.fresh(false);h.run();assert.equal(h.context.$('spindle').disabled,true);});
 test('REF waits for actual zero DO instead of only desired output flags',()=>{const h=harness();h.state({controller:{id:'ethercat'},spindle:false,coolant:false,ethercat:{do:1}});h.run();assert.equal(h.context.$('home').disabled,true);h.state({ethercat:{do:0}});h.run();assert.equal(h.context.$('home').disabled,false);});
 test('ESP REF permits physical Alive only and still blocks actual actuator bits or unknown raw output data',()=>{
@@ -155,10 +164,10 @@ test('pending native limits block motion and output ON without blocking REF, STO
   assert.ok(h.drives.every(button=>!button.disabled));
 });
 test('UI12 action permissions override raw machine admission facts, while freshness and local bulk commits remain separate',()=>{
-  const h=harness(),keys=['home','park','probe','probe_check','jog','move','spindle_on','spindle_off','coolant_on','coolant_off','recover','edit_machine','workspace_save','settings_save','tools_save','file_save'];
+  const h=harness(),keys=['home','park','probe','probe_check','jog','move','spindle_on','spindle_off','coolant_on','coolant_off','event_ack','edit_machine','workspace_save','settings_save','tools_save','file_save'];
   const permissions=Object.fromEntries(keys.map(key=>[key,{allowed:true,reason:null}]));h.context.bulkChannelBusy=()=>false;
   h.context.diagnosticViewMatches=()=>true;h.context.socket={};h.context.activePage='memory';
-  h.state({hardware_connected:false,busy:true,referenced:{X:false,Y:false,Z:false},spindle:true,coolant:true,motion_limits_ready:false,controller:{runtime:'esp32-p4',ui_version:12,permissions,diagnostics:{state:'fault'}}});h.run();
+  h.state({hardware_connected:false,busy:true,referenced:{X:false,Y:false,Z:false},spindle:true,coolant:true,motion_limits_ready:false,controller:{runtime:'esp32-p4',ui_version:12,core_ack_id:42,permissions,diagnostics:{state:'fault'}}});h.run();
   for(const id of ['home','park','probe','probe-check','recover','spindle','coolant'])assert.equal(h.context.$(id).disabled,false,id);
   assert.ok(h.drives.every(button=>!button.disabled));assert.equal(h.context.settings.canEdit,true);assert.equal(h.context.settings.canSave,true);assert.equal(h.context.memory.idle,true);assert.equal(h.context.memory.fresh,true);
   h.context.bulkChannelBusy=()=>true;h.run();assert.equal(h.context.settings.canEdit,true);assert.equal(h.context.settings.canSave,false);assert.equal(h.context.tools.canSave,false);assert.equal(h.context.memory.idle,false);assert.equal(h.context.$('home').disabled,false);assert.equal(h.context.$('stop').disabled,false);

@@ -24,14 +24,17 @@ test('dragging from another button onto Stop does not create a click',()=>{const
 test('old mouse click events without pointerType remain protected',()=>{const h=harness(),b=h.node('recover');assert.equal(h.emit('click',b,{pointerType:undefined}),true);h.emit('pointerdown',b);h.emit('pointerup',b);assert.equal(h.emit('click',b,{pointerType:undefined}),false);});
 test('keyboard and assistive activation remain available',()=>{const h=harness(),b=h.node('recover');assert.equal(h.emit('click',b,{detail:0,pointerType:''}),false);});
 test('a different pointer cannot consume an earlier contact',()=>{const h=harness(),b=h.node('recover');h.emit('pointerdown',b,{pointerId:1});h.emit('pointerup',b,{pointerId:1});assert.equal(h.emit('click',b,{pointerId:2}),true);});
-test('the shared Quittieren button acknowledges the exact native CORE event or recovers the adapter',()=>{
+test('the shared Quittieren button only acknowledges an explicit native CORE event',()=>{
  const button={},commands=[];
- const context={state:{controller:{id:'ethercat'}},statusError:{text:'Old rejected HOME'},$:()=>button,command:(...args)=>commands.push(args)};
+ const context={state:{controller:{id:'ethercat'}},statusError:{text:'Old rejected HOME'},$:()=>button,command:(...args)=>commands.push(args),
+   PipNcPermissions:{native:view=>view.controller.ui_version===12}};
  const ack=source.slice(source.indexOf('function coreAcknowledgement('),source.indexOf('window.PipNcControlGate='));
  runInNewContext(ack+source.slice(source.indexOf('$("recover").onclick ='),source.indexOf('all("[data-action]")')),context);
  button.onclick();assert.deepEqual(commands,[['recover']]);assert.equal(context.statusError,null);
+ context.state.controller.ui_version=12;button.onclick();assert.equal(commands.length,1);
  context.state.controller.core_ack_id=42;button.onclick();
  assert.equal(commands[1][0],'event_ack');assert.equal(commands[1][1].event_id,42);
  button.disabled=true;button.onclick();assert.equal(commands.length,2);
+ button.disabled=false;button.hidden=true;button.onclick();assert.equal(commands.length,2);
 });
 console.log(`${count} control gesture fall-through tests passed.`);
