@@ -6,7 +6,16 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.3.41 ist per WLAN-OTA auf dem Rev3-ESP32 am Mac installiert.**
+**0.3.42 ist per WLAN-OTA auf dem Rev3-ESP32 am Mac installiert.**
+„Störung“ hat dieselbe Größe und Position wie „Quittieren“ und ist mittig
+rot auf dezent rotem Grund gesetzt. Die GUI erkennt eine abweichende
+Paketkennung und bietet in der Statuszeile das Neuladen an. Ein über das
+Update hinweg offener Tab mit 0.3.41 zeigte „Offline“ mit dem Tooltip
+„Seite neu laden.“ Nach dem Neuladen zeigte er 0.3.42 und „Online“.
+Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.42.json`.
+
+**0.3.41 war zuvor auf demselben Gerät installiert.**
 Start/Pause, „Quittieren“ und „Störung“ teilen sich einen Container. Dieser
 Bereich liegt mit Lock in derselben Fläche wie der Bedienen-Schieber.
 STOP bleibt rechts. Im Browser waren Container und Schieber im gesperrten
