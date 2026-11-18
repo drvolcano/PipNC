@@ -14,9 +14,12 @@
 
 #define P4_CONTROL_LEASE_US UINT64_C(250000)
 #define P4_CONTROL_FRAME_US UINT64_C(2000)
+#define P4_WHEEL_COAST_US UINT64_C(1500000)
+#define P4_WHEEL_P_MAX 10.
 enum { P4_CONTROL_STOP, P4_CONTROL_VELOCITY, P4_CONTROL_ABSOLUTE,
        P4_CONTROL_HOME, P4_CONTROL_HOLD, P4_CONTROL_RECOVER, P4_CONTROL_AUX,
        P4_CONTROL_PROGRAM, P4_CONTROL_EVENT_ACK };
+enum { P4_WHEEL_NONE, P4_WHEEL_TRACK, P4_WHEEL_COAST, P4_WHEEL_BRAKE };
 enum { P4_RECOVERY_IDLE, P4_RECOVERY_PREPARE, P4_RECOVERY_PULSE,
        P4_RECOVERY_SETTLE, P4_RECOVERY_COMPLETE, P4_RECOVERY_FAILED,
        P4_RECOVERY_ABORTED };
@@ -48,7 +51,18 @@ typedef struct {
     uint8_t aux_mask;
     bool pause;
     unsigned event_index; uint64_t event_nonce;
+    unsigned wheel_action;
+    uint64_t wheel_grip,wheel_update,wheel_input_until_us;
+    double wheel_displacement_mm,wheel_p,wheel_v;
 } P4ControlRequest;
+static inline bool p4_wheel_armed(const P4ControlRequest *r){
+    return r->wheel_action==P4_WHEEL_TRACK||r->wheel_action==P4_WHEEL_COAST;
+}
+typedef struct {
+    unsigned action;
+    uint64_t grip,update,input_until_us,coast_started_us;
+    double target_mm,displacement_mm,feedforward_mm_s,coast_initial_mm_s,velocity_gain;
+} P4Wheel;
 typedef struct {uint64_t revision;int64_t min_count[3],max_count[3];bool z_guard;} P4ControlLimits;
 typedef struct {
     uint64_t epoch,request_sequence,command_id,sample_us,deadline_us;
@@ -58,6 +72,8 @@ typedef struct {
     unsigned reference_mask,enable_mask,reference_inputs;
     int64_t raw_count[3],origin_count[3],position_count[3],target_count[3];
     double planned_velocity[3],output_velocity[3],following_error_mm[3];
+    bool wheel_coasting;
+    double wheel_target_mm,wheel_feedforward_mm_s,wheel_coast_initial_mm_s,wheel_coast_remaining_s;
     P4ControlOutput output;
     uint64_t program_id; bool program_active,program_paused,program_finished;
     unsigned program_boundary,event_index; uint64_t event_nonce;
@@ -77,6 +93,7 @@ typedef struct {
     MotionAxis motion[3]; HomingCycle home;
     P4Stream *stream; P4StreamSnapshot stream_state; ProgramEventsState *events;
     P4ControlRequest request; P4ControlInput input; P4ControlOutput output;
+    P4Wheel wheel;
     uint64_t epoch,sequence,command_id,deadline_us,sample_us,output_sequence;
     int mode,axis,fault_axis,recovery_phase;
     P4Message error,recovery_error,homing_error;

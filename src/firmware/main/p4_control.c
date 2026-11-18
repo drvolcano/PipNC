@@ -41,6 +41,7 @@ static void off(P4Control *c,P4Message reason){
     c->stream=NULL;memset(&c->stream_state,0,sizeof(c->stream_state));c->events=NULL;c->override_pending=false;
     if(c->recovery_active){c->recovery_phase=P4_RECOVERY_ABORTED;c->recovery_error=reason;}
     c->recovery_active=false;c->mode=P4_CONTROL_STOP;c->axis=-1;c->enable_mask=0;c->deadline_us=0;
+    c->wheel=(P4Wheel){0};
     c->finished=false;c->stop_confirmed=false;c->stop_seen=false;
     memset(c->output.control,0,sizeof(c->output.control));memset(c->output.velocity,0,sizeof(c->output.velocity));
     c->output.aux_mask=0;c->output.reset_authorized=false;
@@ -151,6 +152,79 @@ static bool rates(const P4Control *c,const P4ControlRequest *r){
 static bool same_operation(const P4Control *c,const P4ControlRequest *r){
     return r->id==c->command_id&&r->mode==c->mode&&r->axis==c->axis;
 }
+static bool wheel_advance(P4Wheel *wheel,const MotionAxis *motion,double distance){
+    double lo=motion->config.min_mm,hi=motion->config.max_mm;
+    if(motion->config.work_limits_enabled){
+        lo=fmin(wheel->target_mm,motion->config.work_min_mm);
+        hi=fmax(wheel->target_mm,motion->config.work_max_mm);
+    }
+    if(motion->config.block_negative)lo=fmax(lo,wheel->target_mm);
+    const double requested=wheel->target_mm+distance;
+    wheel->target_mm=motion_clamp(requested,lo,hi);
+    return distance!=0.&&(distance>0.?requested>=hi:requested<=lo);
+}
+static int wheel_request(P4Control *c,const P4ControlRequest *r,MotionAxis *motion,double actual){
+    P4Wheel *wheel=&c->wheel;
+    if(r->wheel_action==P4_WHEEL_BRAKE){
+        *wheel=(P4Wheel){0};
+        return motion_velocity(motion,r->id,0.,actual,r->acceleration,r->deceleration);
+    }
+    if(!r->wheel_update||!r->wheel_grip||r->wheel_action>P4_WHEEL_COAST||
+       !isfinite(r->wheel_displacement_mm)||fabs(r->wheel_displacement_mm)>1e9||
+       !isfinite(r->wheel_p)||r->wheel_p<0.||r->wheel_p>P4_WHEEL_P_MAX||
+       !isfinite(r->wheel_v)||r->wheel_v<0.||r->wheel_v>1.||
+       fabs(r->velocity_mm_s)>1e9)return -1;
+    if(r->id!=c->command_id){
+        if(r->wheel_action!=P4_WHEEL_TRACK||
+           motion_velocity(motion,r->id,0.,actual,r->acceleration,r->deceleration)<0)return -1;
+        *wheel=(P4Wheel){.target_mm=actual};
+        motion->mode=MOTION_HANDWHEEL;
+        motion->wheel_gain=r->wheel_p;wheel->velocity_gain=r->wheel_v;
+    }else if(motion->mode!=MOTION_HANDWHEEL||!wheel->action)return -1;
+    if(r->wheel_p!=motion->wheel_gain||r->wheel_v!=wheel->velocity_gain)return -1;
+    if(r->wheel_update==wheel->update)return 0;
+    if(r->wheel_update<wheel->update||r->wheel_grip<wheel->grip)return -1;
+    if(r->wheel_grip!=wheel->grip){
+        if(r->wheel_action!=P4_WHEEL_TRACK)return -1;
+        wheel->grip=r->wheel_grip;
+        wheel->displacement_mm=0.;
+    }else if(wheel->action==P4_WHEEL_COAST)return -1;
+    wheel->update=r->wheel_update;
+    if(r->wheel_action==P4_WHEEL_TRACK){
+        const double delta=r->wheel_displacement_mm-wheel->displacement_mm;
+        const bool at_limit=wheel_advance(wheel,motion,delta);
+        wheel->displacement_mm=r->wheel_displacement_mm;
+        wheel->feedforward_mm_s=at_limit?0.:r->velocity_mm_s;
+        wheel->input_until_us=r->wheel_input_until_us;
+        wheel->coast_initial_mm_s=0.;
+    }else{
+        const double delta=r->wheel_displacement_mm-wheel->displacement_mm;
+        const double input=!wheel_advance(wheel,motion,delta)&&c->sample_us<r->wheel_input_until_us?
+            r->velocity_mm_s:0.;
+        const double delivered=motion->output_velocity;
+        const double cap=r->deceleration*((double)P4_WHEEL_COAST_US/1e6);
+        wheel->coast_initial_mm_s=input*delivered>0.?copysign(fmin(cap,fmin(fabs(input),fabs(delivered))),input):0.;
+        wheel->coast_started_us=c->sample_us;
+    }
+    wheel->action=r->wheel_action;
+    return 0;
+}
+static void wheel_sample(P4Control *c,MotionAxis *motion,uint64_t previous_us){
+    P4Wheel *wheel=&c->wheel;
+    double speed=0.;
+    if(wheel->action==P4_WHEEL_TRACK&&c->sample_us<wheel->input_until_us)speed=wheel->feedforward_mm_s;
+    if(wheel->action==P4_WHEEL_COAST&&wheel->coast_initial_mm_s!=0.){
+        const uint64_t elapsed=c->sample_us-wheel->coast_started_us;
+        const uint64_t before=previous_us-wheel->coast_started_us;
+        const double first=fmin(1.,(double)before/P4_WHEEL_COAST_US);
+        const double last=fmin(1.,(double)elapsed/P4_WHEEL_COAST_US);
+        const double travel=wheel->coast_initial_mm_s*((double)P4_WHEEL_COAST_US/1e6)*(last-first)*(1.-.5*(first+last));
+        if(wheel_advance(wheel,motion,travel))wheel->coast_initial_mm_s=0.;
+        speed=wheel->coast_initial_mm_s*(1.-last);
+    }
+    motion->final_mm=wheel->target_mm;
+    motion->target_velocity=motion_clamp(speed*wheel->velocity_gain,-motion->config.max_speed,motion->config.max_speed);
+}
 static bool program_start_position(const P4Control *c,const P4Stream *p){
     if(!p)return true;
     double start[3];if(!p4_stream_start_position(p,start))return false;
@@ -212,14 +286,18 @@ int p4_control_request(P4Control *c,const P4ControlRequest *r){
         if(r->id==c->command_id&&!same_operation(c,r)){
             /* Terminal same-ID renewals are harmless but never re-arm. */
             const bool terminal_goal=r->mode==P4_CONTROL_ABSOLUTE?r->target_count==c->absolute_target:
-                r->velocity_mm_s==0.&&c->request.velocity_mm_s==0.;
+                r->wheel_action!=P4_WHEEL_NONE?r->wheel_action==P4_WHEEL_BRAKE||
+                    (r->wheel_action==P4_WHEEL_COAST&&r->wheel_update==c->request.wheel_update):
+                    r->velocity_mm_s==0.&&c->request.velocity_mm_s==0.;
             if(c->mode==P4_CONTROL_HOLD&&c->finished&&c->request.mode==r->mode&&c->request.axis==r->axis&&terminal_goal&&
                r->acceleration==c->request.acceleration&&r->deceleration==c->request.deceleration&&r->speed_mm_s==c->request.speed_mm_s){c->deadline_us=r->deadline_us;return 0;}
             return trip(c,p4_message(P4_MSG_CONTROL_MOTION_ID),r->axis);
         }
         bind_limits(c);MotionAxis *m=&c->motion[r->axis];const double actual=raw_mm(c,(unsigned)r->axis);
         if(r->mode==P4_CONTROL_VELOCITY){
-            if(motion_velocity(m,r->id,r->velocity_mm_s,actual,r->acceleration,r->deceleration)<0)return trip(c,p4_message(P4_MSG_CONTROL_MOTION_INVALID),r->axis);
+            const int result=r->wheel_action==P4_WHEEL_NONE?
+                motion_velocity(m,r->id,r->velocity_mm_s,actual,r->acceleration,r->deceleration):wheel_request(c,r,m,actual);
+            if(result<0)return trip(c,p4_message(P4_MSG_CONTROL_MOTION_INVALID),r->axis);
         }else{
             unsigned a=(unsigned)r->axis;
             if(!count_ok(r->target_count)||r->target_count<c->config.min_count[a]||r->target_count>c->config.max_count[a]||
@@ -380,13 +458,16 @@ int p4_control_step(P4Control *c,const P4ControlInput *in,P4ControlOutput *out){
         int axis=c->home.active?c->home.axis:c->axis;
         if(axis>=0&&(c->enable_mask&(1U<<axis))){
             MotionAxis *m=&c->motion[axis];const double previous_speed=fabs(m->ramp_velocity);
+            if(m->mode==MOTION_HANDWHEEL)wheel_sample(c,m,previous);
             motion_step(m,raw_mm(c,(unsigned)axis),dt,ready[axis]);
             if(m->fault){trip(c,m->fault_kind==MOTION_FAULT_FOLLOWING?p4_message(P4_MSG_CONTROL_FOLLOWING_ERROR):m->fault_kind==MOTION_FAULT_CYCLE?p4_message(P4_MSG_CONTROL_CYCLE_GAP):p4_message(P4_MSG_CONTROL_MOTION_INVALID),axis);goto output;}
             if(!c->home.active){
                 const bool limited=m->limited&&m->ramp_velocity==0.&&m->output_velocity==0.;
                 const bool braking=(m->mode==MOTION_VELOCITY&&m->target_velocity==0.)||fabs(m->ramp_velocity)<previous_speed;
                 c->manual_step=limited?P4_PHASE_MANUAL_LIMIT:braking?P4_PHASE_MANUAL_BRAKING:P4_PHASE_MANUAL_DRIVING;
-                if(m->finished){c->mode=P4_CONTROL_HOLD;c->axis=-1;c->finished=true;}
+                if(m->finished&&c->wheel.action!=P4_WHEEL_TRACK){
+                    c->wheel=(P4Wheel){0};c->mode=P4_CONTROL_HOLD;c->axis=-1;c->finished=true;
+                }
             }
         }
     }
@@ -513,6 +594,15 @@ void p4_control_snapshot(const P4Control *c,P4ControlSnapshot *s){
     else if(c->home.active)s->status_step=s->homing_phase;
     else if(c->mode==P4_CONTROL_VELOCITY||c->mode==P4_CONTROL_ABSOLUTE)s->status_step=c->manual_step;
     s->reference_mask=c->home.reference_mask;s->enable_mask=c->enable_mask;s->reference_inputs=c->reference_inputs;s->output=c->output;s->limits_revision=c->limits_revision;
+    if(c->wheel.action&&c->axis>=0&&c->axis<3){
+        s->wheel_target_mm=c->wheel.target_mm-(double)c->origin_count[c->axis]/c->config.counts_per_mm[c->axis];
+        s->wheel_feedforward_mm_s=c->motion[c->axis].target_velocity;
+        if(c->wheel.action==P4_WHEEL_COAST&&c->wheel.coast_initial_mm_s!=0.){
+            s->wheel_coast_remaining_s=fmax(0.,((double)P4_WHEEL_COAST_US-(c->sample_us-c->wheel.coast_started_us))/1e6);
+            s->wheel_coasting=s->wheel_coast_remaining_s>0.;
+            s->wheel_coast_initial_mm_s=c->wheel.coast_initial_mm_s;
+        }
+    }
     s->work_enabled=c->config.work_enabled;s->work_limits.revision=c->limits_revision;s->work_limits.z_guard=c->config.work.z_guard;
     for(unsigned a=0;a<3;a++){s->work_limits.min_count[a]=c->work_min_count[a];s->work_limits.max_count[a]=c->work_max_count[a];}
     for(unsigned a=0;a<3;a++){

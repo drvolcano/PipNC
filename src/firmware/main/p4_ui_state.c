@@ -422,9 +422,20 @@ cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSe
     }
     cJSON *touch=object(&j,out,"touch");bool touching=op&&same(op,"touch");boolean(&j,touch,"active",touching);boolean(&j,touch,"input_active",touching&&session&&!session->manual.released);
     if(touching&&session&&session->manual.axis>=0&&session->manual.axis<3)string(&j,touch,"axis",axes[session->manual.axis]);else null(&j,touch,"axis");
-    null(&j,touch,"target");string(&j,touch,"drive_mode","velocity");number(&j,touch,"filter_ms",0);boolean(&j,touch,"inertia_enabled",false);boolean(&j,touch,"coasting",false);number(&j,touch,"coast_seconds",0);number(&j,touch,"coast_progress",0);number(&j,touch,"coast_remaining_seconds",0);
+    const bool wheel=touching&&session&&session->manual.handwheel&&pose&&
+        session->manual.native_id==c->command_id&&c->mode==P4_CONTROL_VELOCITY;
+    number(&j,touch,"target",wheel?c->wheel_target_mm:NAN);
+    string(&j,touch,"drive_mode","handwheel");number(&j,touch,"filter_ms",0);
+    boolean(&j,touch,"inertia_enabled",true);boolean(&j,touch,"coasting",wheel&&c->wheel_coasting);
+    const double wheel_time=(double)P4_WHEEL_COAST_US/1e6;
+    number(&j,touch,"coast_seconds",wheel_time);
+    number(&j,touch,"coast_progress",wheel&&c->wheel_coasting?1.-c->wheel_coast_remaining_s/wheel_time:0.);
+    number(&j,touch,"coast_remaining_seconds",wheel?c->wheel_coast_remaining_s:0.);
+    number(&j,touch,"coast_initial_velocity_mm_s",wheel?c->wheel_coast_initial_mm_s:0.);
     boolean(&j,touch,"stationary",pose&&stationary(r));number(&j,touch,"velocity_mm_s",!pose?NAN:touching&&session->manual.axis>=0&&session->manual.axis<3?c->output_velocity[session->manual.axis]:0.);
-    number(&j,touch,"target_velocity_mm_s",touching&&session?session->manual.desired_velocity:0.);number(&j,touch,"filtered_velocity_mm_s",touching&&session?session->manual.desired_velocity:0.);integer(&j,touch,"last_sequence",session?session->manual.sequence:0);
+    const double touch_velocity=wheel?c->wheel_feedforward_mm_s:touching&&session?session->manual.desired_velocity:0.;
+    number(&j,touch,"target_velocity_mm_s",touch_velocity);number(&j,touch,"filtered_velocity_mm_s",touch_velocity);
+    integer(&j,touch,"last_sequence",session?session->manual.sequence:0);
     program(&j,out,r,m,motion&&r->control_configured,pose,owned,session&&session->input_locked,view==P4_UI_VIEW_CODE||view==P4_UI_VIEW_CORE);
     cJSON *bus=object(&j,out,"ethercat");boolean(&j,bus,"fresh",fresh);boolean(&j,bus,"process_data_valid",connected);number(&j,bus,"do",b->outputs[0]);
     if(view==P4_UI_VIEW_CAT)cat_details(&j,bus,r,m,machine,connected,warning);

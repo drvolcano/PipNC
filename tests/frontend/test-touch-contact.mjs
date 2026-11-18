@@ -7,11 +7,11 @@ const source=readFileSync(new URL('../../src/frontend/pages/touch/page.js',impor
 const panelSource=readFileSync(new URL('../../src/frontend/panel.js',import.meta.url),'utf8');
 new Script(source);
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
-function create({autoPublish=true,missingFields=false,reentrantChanges=false,native=false}={}){
+function create({autoPublish=true,missingFields=false,reentrantChanges=false,native=false,wheel=false}={}){
  let published=null,publishedContext=null;
  let now=0,nextPublish=50,nextTimer=0,seq=0,ticketId=0,random=0,commandId=0,buffered=false,connected=true,owner=true,epoch='a',page='touch',markup='',frameCallback,admission=true;
  const nodes=new Map(),multipliers=[],zeros=[],timers=new Map(),docEvents=new Map(),windowEvents=new Map(),commands=[],errors=[],notices=[];
- const server={active:false,input_active:false,axis:null,stationary:true,drive_mode:'velocity',inertia_enabled:false,coast_seconds:1.5,coasting:false,coast_progress:0,coast_remaining_seconds:0,coast_initial_velocity_mm_s:0,velocity_mm_s:0,filter_ms:10,acceleration:100,deceleration:100};
+ const server={active:false,input_active:false,axis:null,stationary:true,drive_mode:wheel?'handwheel':'velocity',inertia_enabled:wheel,coast_seconds:1.5,coasting:false,coast_progress:0,coast_remaining_seconds:0,coast_initial_velocity_mm_s:0,velocity_mm_s:0,filter_ms:10,acceleration:100,deceleration:100};
  class Element{
   constructor(){this.dataset={};this.attributes={};this.children=[];this.listeners=new Map();this.captured=new Set();const classes=new Set();this.classList={add:(...a)=>a.forEach(v=>classes.add(v)),remove:(...a)=>a.forEach(v=>classes.delete(v)),contains:v=>classes.has(v),toggle(v,force){const b=force===undefined?!classes.has(v):!!force;b?classes.add(v):classes.delete(v);return b;}};this.style={values:new Map(),setProperty(k,v){this.values.set(k,String(v));},getPropertyValue(k){return this.values.get(k)||'';},removeProperty(k){this.values.delete(k);}};}
   setAttribute(k,v){this.attributes[k]=String(v);}append(v){this.children.push(v);}after(v){if(v.id)nodes.set(v.id,v);}
@@ -47,6 +47,7 @@ function create({autoPublish=true,missingFields=false,reentrantChanges=false,nat
   cancel(type='pointercancel'){dispatch(pad,type,{clientX:x,clientY:y});},
   click(id){const n=get(id);dispatch(n,'pointerdown',{pointerId:2});dispatch(n,'click',{pointerId:2});publish();},
   input(id,value){const n=get(id);n.value=value;n.oninput();publish();},
+  change(id,value){const n=get(id);n.value=value;n.onchange();publish();},
   inertia(value=true){server.inertia_enabled=value;publish();},buffer(value){buffered=value;},
   owner(value){owner=value;publish();},epoch(value){epoch=value;publish();},connection(value){connected=value;publish();},page(value){page=value;publish();},
   finish(){Object.assign(server,{active:false,input_active:false,coasting:false,stationary:true,velocity_mm_s:0,axis:null});publish();},
@@ -168,6 +169,44 @@ test('the first native sample can follow touch_begin at the next timer tick',()=
  h.buffer(false);h.advance(24);
  assert.equal(h.count('touch_delta'),1);assert.equal(h.last('touch_delta').data.age_ms,24);
  close(h.last('touch_delta').data.delta_mm,.05);
+});
+test('handwheel uses the adjustable gains for a whole grip and sends cumulative position',()=>{
+ const h=create({autoPublish:false,native:true,wheel:true});
+ assert.equal(h.get('touch-regulator').hidden,false);
+ h.change('touch-regulator-p','2');h.change('touch-regulator-v','0,5');
+ h.down('z');h.at(20);h.move(500,199);
+ const begin=h.last('touch_begin').data;
+ assert.equal(begin.p,2);assert.equal(begin.v,.5);assert.equal(begin.drive_mode,'handwheel');
+ assert.equal(h.get('touch-regulator-p').disabled,true);
+ h.change('touch-regulator-p','8');
+ assert.equal(h.get('touch-regulator-p').value,'2');
+ h.at(50);h.move(500,190);close(h.last('touch_delta').data.displacement_mm,.1);
+ h.at(80);h.move(500,200);close(h.last('touch_delta').data.displacement_mm,0);
+ const before=h.count('touch_delta');h.advance(100);
+ assert.equal(h.count('touch_delta'),before,'holding still leaves the target fixed');
+ h.up();assert.equal(h.last('touch_release').data.token,begin.token);
+});
+test('handwheel clips at its reference boundary and reverses without lost motion',()=>{
+ const h=create({autoPublish:false,native:true,wheel:true});
+ h.publish({absolute:{X:100},limits:{X:[0,100.1]}});
+ h.down();h.at(20);h.move(220,200);close(h.last('touch_delta').data.displacement_mm,.1);
+ h.at(50);h.move(233,200);close(h.last('touch_delta').data.displacement_mm,.1);
+ h.at(80);h.move(228,200);close(h.last('touch_delta').data.displacement_mm,.05);
+});
+test('handwheel pointerup sends the last fresh target first and regrabbing uses the same native contact',()=>{
+ const h=create({autoPublish:false,native:true,wheel:true});
+ h.publish({absolute:{Z:50}});
+ h.down('z');h.at(20);h.move(500,190);const token=h.api.token();
+ h.at(27);h.move(500,189);
+ assert.equal(h.count('touch_delta'),1);
+ h.up();assert.deepEqual(h.commands.slice(-2).map(c=>c.action),['touch_delta','touch_release']);
+ const last=h.last('touch_delta').data;
+ close(last.displacement_mm,.11);assert.equal(h.last('touch_release').data.coast,true);
+ h.server.target=50.14;h.admission(false);h.at(45);h.down('z');
+ assert.equal(h.last('touch_grab').data.token,token);
+ h.at(70);h.move(500,196);
+ assert.ok(h.last('touch_delta').data.sequence>last.sequence);
+ close(h.last('touch_delta').data.displacement_mm,.04);
 });
 test('TOUCH shows current per-axis maxima and hides stale or absent values without sending motion',()=>{const h=create();h.publish({axis_max_speed:{X:50,Y:50,Z:30}});const label=h.get('touch-axis-speed-limits');assert.equal(label.textContent,'Max. X 50 · Y 50 · Z 30 mm/s');assert.equal(label.hidden,false);assert.equal(h.commands.length,0);h.connection(false);assert.equal(label.hidden,true);h.connection(true);assert.equal(label.hidden,true);h.publish({axis_max_speed:{Z:30,X:'50',Y:NaN}});assert.equal(label.textContent,'Max. Z 30 mm/s');assert.equal(h.commands.length,0);});
 test('unconfirmed native limits cannot start a touch move',()=>{const h=create();h.publish({motion_limits_ready:false});h.down();h.advance(20);h.move(220,200);h.advance(5);assert.equal(h.count('touch_begin'),0);assert.equal(h.count('touch_delta'),0);});

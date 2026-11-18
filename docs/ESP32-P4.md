@@ -6,6 +6,14 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.52 enthält den TOUCH-Teststand für das Handrad.** P (0–10 pro Sekunde)
+und V (0–1) stehen direkt auf der TOUCH-Seite. Ein Griff übernimmt die
+aktuellen Werte. P=0/V=1 ist die direkte Geschwindigkeitsvorgabe, V=0 lässt
+den Positionsanteil wirken. Beim Greifen gibt der kumulierte Fingerweg
+die Sollposition vor. Beim Loslassen läuft dieselbe Referenz linear bis zu
+1,5 Sekunden aus. Wiederaufsetzen hält die Referenz fest. STOP,
+gesperrte Bedienung und ausbleibende Kontakt-Heartbeats brechen den Auslauf ab.
+
 **0.3.51 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
 Die gültige Sollgeschwindigkeit gilt bis zur kürzeren Frist aus
 Eingabeticket und dem 100-ms-Budget abzüglich Ereignisalter. CPU1 prüft

@@ -11,7 +11,7 @@
 #include <string.h>
 #include "limits.h"
 
-enum { MOTION_IDLE=0, MOTION_VELOCITY=1, MOTION_RELATIVE=2 };
+enum { MOTION_IDLE=0, MOTION_VELOCITY=1, MOTION_RELATIVE=2, MOTION_HANDWHEEL=3 };
 enum { MOTION_FAULT_INVALID=1, MOTION_FAULT_FOLLOWING=2, MOTION_FAULT_CYCLE=3 };
 
 typedef struct {
@@ -29,7 +29,7 @@ typedef struct {
     uint64_t command_id;
     int mode;
     double target_mm, target_velocity, ramp_velocity, output_velocity, error_mm, final_mm;
-    double move_speed, move_distance, previous_actual_mm;
+    double move_speed, move_distance, previous_actual_mm, wheel_gain;
     unsigned settled_samples;
     bool previous_actual_valid;
     int fault_kind;
@@ -87,9 +87,10 @@ static inline int motion_velocity(MotionAxis *m,uint64_t id,double velocity,
     if(m->fault || !motion_config_valid(m->config) || !isfinite(actual) ||
        !isfinite(velocity) || fabs(velocity)>m->config.max_speed ||
        !motion_rates_valid(accel,decel) || id==0 || id<m->command_id ||
-       (id==m->command_id && (!m->enabled || m->mode!=MOTION_VELOCITY)))
+       (id==m->command_id && (!m->enabled ||
+        (m->mode!=MOTION_VELOCITY && !(m->mode==MOTION_HANDWHEEL && velocity==0.)))))
         return motion_fail(m,actual);
-    const bool stopping=velocity==0. && (id!=m->command_id || m->target_velocity!=0.);
+    const bool stopping=velocity==0. && (id!=m->command_id || m->mode==MOTION_HANDWHEEL || m->target_velocity!=0.);
     if(id!=m->command_id) {
         const double previous=m->enabled?m->ramp_velocity:0.;
         const double previous_output=m->enabled?m->output_velocity:0.;
@@ -97,6 +98,7 @@ static inline int motion_velocity(MotionAxis *m,uint64_t id,double velocity,
         m->command_id=id; m->enabled=true; m->mode=MOTION_VELOCITY;
         m->ramp_velocity=previous; m->output_velocity=previous_output;
     }
+    m->mode=MOTION_VELOCITY;
     m->config.acceleration=accel; m->config.deceleration=decel;
     if(stopping) {
         m->target_mm=m->final_mm=actual;m->ramp_velocity=m->output_velocity;
@@ -149,6 +151,10 @@ static inline int motion_relative(MotionAxis *m,uint64_t id,double distance,
 static inline double motion_clamp(double value,double low,double high) {
     return fmin(high,fmax(low,value));
 }
+static inline bool motion_position_goal(const MotionAxis *m) {
+    return m->mode==MOTION_RELATIVE ||
+           (m->mode==MOTION_HANDWHEEL && m->wheel_gain>0. && m->target_velocity==0.);
+}
 
 /* Distance includes one next sample of travel, then the full deceleration.
  * Both the reference and final P-corrected output use this envelope. */
@@ -192,8 +198,9 @@ static inline double motion_work_tolerance(const MotionAxis *m) {
     return m->config.tolerance;
 }
 static inline double motion_work_goal_velocity(const MotionAxis *m,double velocity,double position,double dt,bool reference) {
-    if(!m->config.work_limits_enabled || m->mode!=MOTION_RELATIVE || velocity*m->move_distance<=0.)return velocity;
-    const double direction=m->move_distance>0.?1.:-1.;
+    const double displacement=m->mode==MOTION_HANDWHEEL?m->final_mm-position:m->move_distance;
+    if(!m->config.work_limits_enabled || m->mode!=MOTION_RELATIVE || velocity*displacement<=0.)return velocity;
+    const double direction=copysign(1.,displacement);
     const double distance=direction*(m->final_mm-position)-(reference?m->config.work_epsilon*.5:0.);
     const double allowed=work_limits_boundary_speed(distance,m->config.deceleration*(reference?.5:1.),.010+dt);
     return copysign(fmin(fabs(velocity),allowed),velocity);
@@ -214,8 +221,14 @@ static inline void motion_step(MotionAxis *m,double actual,double dt,bool ready)
         return; /* Keep enable asserted for the drive's ready handshake. */
     }
 
+    const bool wheel=m->mode==MOTION_HANDWHEEL;
+    const bool position_goal=motion_position_goal(m);
     double desired=m->target_velocity;
-    if(m->mode==MOTION_RELATIVE) {
+    if(wheel){
+        const double remaining=m->final_mm-m->target_mm;
+        desired=motion_clamp(desired+m->wheel_gain*remaining,-m->config.max_speed,m->config.max_speed);
+        if(position_goal)desired=copysign(fmin(fabs(desired),sqrt(2.*m->config.deceleration*fabs(remaining))),desired);
+    }else if(position_goal) {
         const double remaining=m->final_mm-m->target_mm;
         desired=copysign(fmin(m->move_speed,sqrt(2.*m->config.deceleration*fabs(remaining))),remaining);
         if(fabs(remaining)<=1e-12) desired=0.;
@@ -233,10 +246,14 @@ static inline void motion_step(MotionAxis *m,double actual,double dt,bool ready)
     m->ramp_velocity=motion_work_reference(m,m->ramp_velocity,actual,dt);
     m->ramp_velocity=motion_work_goal_velocity(m,m->ramp_velocity,actual,dt,true);
     double travel=(previous+m->ramp_velocity)*.5*dt;
-    if(m->mode==MOTION_RELATIVE) {
+    if(position_goal) {
         const double remaining=m->final_mm-m->target_mm;
-        if((remaining>=0. && travel>=remaining) || (remaining<=0. && travel<=remaining)) {
+        const bool reached=(remaining>=0. && travel>=remaining) || (remaining<=0. && travel<=remaining);
+        if(reached&&(!wheel||fabs(m->ramp_velocity)<=m->config.deceleration*dt)) {
             travel=remaining; m->ramp_velocity=0.;
+        }
+        if(wheel&&fabs(remaining)<=.25*m->config.limit_epsilon&&fabs(m->ramp_velocity)<=m->config.deceleration*dt){
+            travel=remaining;m->ramp_velocity=0.;
         }
     }
     const double previous_target=m->target_mm;
@@ -245,10 +262,9 @@ static inline void motion_step(MotionAxis *m,double actual,double dt,bool ready)
     if(m->config.work_limits_enabled)m->target_mm=motion_clamp(m->target_mm,
         fmin(previous_target,m->config.work_min_mm),fmax(previous_target,m->config.work_max_mm));
     if(m->config.work_limits_enabled && fabs(m->ramp_velocity)<=1e-9) {
-        const double goal=m->mode==MOTION_RELATIVE?m->final_mm:
+        const double goal=position_goal?m->final_mm:
             m->target_velocity>0.?m->config.work_max_mm:m->config.work_min_mm;
-        if((m->mode==MOTION_RELATIVE || m->target_velocity!=0.) &&
-           (m->mode==MOTION_RELATIVE || goal==m->config.work_min_mm || goal==m->config.work_max_mm) &&
+        if((position_goal || m->target_velocity!=0.) &&
            fabs(actual-goal)<=m->config.work_epsilon)m->target_mm=goal;
     }
     m->error_mm=m->target_mm-actual;
@@ -256,7 +272,7 @@ static inline void motion_step(MotionAxis *m,double actual,double dt,bool ready)
     if(fabs(m->error_mm)>m->config.max_error) {motion_fail_kind(m,actual,MOTION_FAULT_FOLLOWING);return;}
 
     const double correction=fabs(m->error_mm)<=motion_work_tolerance(m)?0.:m->config.kv*m->error_mm;
-    const bool releasing=m->mode==MOTION_VELOCITY && m->target_velocity==0.;
+    const bool releasing=(m->mode==MOTION_VELOCITY || (wheel&&m->wheel_gain==0.))&&m->target_velocity==0.;
     /* A velocity release is a stop, not a return to the integrated plan anchor. */
     double raw_output=releasing?0.:m->ramp_velocity+correction;
     if(m->work_limited && m->mode==MOTION_VELOCITY && raw_output*m->target_velocity<0.)raw_output=0.;
@@ -282,8 +298,8 @@ static inline void motion_step(MotionAxis *m,double actual,double dt,bool ready)
         motion_fail(m,actual);return; /* Incompatible boundary/slew constraints: fail closed. */
     }
 
-    if(m->mode==MOTION_RELATIVE || (m->mode==MOTION_VELOCITY && m->target_velocity==0.)) {
-        const double goal=m->mode==MOTION_RELATIVE?m->final_mm:m->target_mm;
+    if(position_goal || releasing) {
+        const double goal=position_goal?m->final_mm:m->target_mm;
         const bool reference_stopped=fabs(goal-m->target_mm)<=1e-12 &&
                                      fabs(m->ramp_velocity)<=1e-9 && fabs(m->output_velocity)<=1e-9;
         const bool feedback_settled=m->previous_actual_valid &&

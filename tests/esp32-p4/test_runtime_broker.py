@@ -402,6 +402,28 @@ static void touch_deadline_case(void){
     CHECK(p4_runtime_touch_control(token,1,&r,until,&id,&error)&&active_request.velocity_mm_s==5.);
     mock_now+=20000;touch_input_brake();CHECK(active_request.velocity_mm_s==0.);
 }
+static void handwheel_lease_case(void){
+    reset();acquire();
+    P4ControlRequest r=choice(P4_CONTROL_VELOCITY);
+    r.wheel_action=P4_WHEEL_TRACK;r.wheel_grip=1;r.wheel_p=5.;r.wheel_displacement_mm=1.;r.velocity_mm_s=0.;
+    uint64_t id=0,until=(uint64_t)mock_now+100000;
+    CHECK(p4_runtime_touch_control(token,1,&r,until,&id,&error)&&p4_wheel_armed(&active_request));
+    CHECK(id==21&&!touch_input_limited&&active_request.wheel_input_until_us==until);
+    uint64_t update=active_request.wheel_update;
+    mock_now+=120000;touch_input_brake();CHECK(active_request.wheel_action==P4_WHEEL_TRACK);
+    CHECK(renew()&&active_request.wheel_update==update&&active_request.deadline_us==(uint64_t)mock_now+240000);
+    mock_now+=210000;touch_input_brake();
+    CHECK(active_request.wheel_action==P4_WHEEL_BRAKE&&active_request.id==id&&request_pending);
+    r.id=id;state.control.sample_us=(uint64_t)mock_now;
+    CHECK(!p4_runtime_touch_control(token,client_sequence+1,&r,(uint64_t)mock_now+100000,&id,&error));
+    CHECK(active_request.wheel_action==P4_WHEEL_BRAKE);
+
+    reset();acquire();
+    r.id=0;
+    CHECK(p4_runtime_touch_control(token,1,&r,(uint64_t)mock_now+100000,&id,&error));
+    p4_runtime_release(token);
+    CHECK(active_request.wheel_action==P4_WHEEL_BRAKE&&!p4_runtime_owned(token));
+}
 int main(int argc,char **argv){
     CHECK(argc==2);
     if(!strcmp(argv[1],"maintenance"))maintenance_claim_case();
@@ -410,6 +432,7 @@ int main(int argc,char **argv){
     else if(!strcmp(argv[1],"payload-deadline"))payload_deadline_case();else if(!strcmp(argv[1],"release-stop"))release_stop_case();
     else if(!strcmp(argv[1],"program-ids"))program_ids_case();else if(!strcmp(argv[1],"ack-channel"))ack_channel_case();
     else if(!strcmp(argv[1],"touch-deadline"))touch_deadline_case();else if(!strcmp(argv[1],"gates"))gates_case();else if(!strcmp(argv[1],"freshness"))freshness_case();else if(!strcmp(argv[1],"jog-updates"))jog_updates_case();
+    else if(!strcmp(argv[1],"handwheel-lease"))handwheel_lease_case();
     else if(!strcmp(argv[1],"owned-lifecycle"))owned_lifecycle_case();else if(!strcmp(argv[1],"lifecycle-race"))lifecycle_publication_race_case();else CHECK(false);
     CHECK(lock_depth==0);printf("Actual runtime broker %s: %u checks passed\n",argv[1],checks);return 0;
 }
@@ -449,6 +472,7 @@ class RuntimeBroker(unittest.TestCase):
     def test_maintenance_claim_does_not_cancel_automatic_service_or_admit_motion(self): self.run_case("maintenance")
 
     def test_touch_input_deadline_survives_heartbeat_and_cpu0_stall(self): self.run_case("touch-deadline")
+    def test_handwheel_position_uses_contact_lease_even_at_zero_feedforward(self): self.run_case("handwheel-lease")
     def test_owner_identity(self): self.run_case("owner")
     def test_acquisition_binds_epoch_and_snapshot_does_not_renew_expired_owner(self): self.run_case("acquire-epoch")
     def test_lifecycle_start_atomically_binds_owner_lease_epoch_and_mode(self): self.run_case("owned-lifecycle")

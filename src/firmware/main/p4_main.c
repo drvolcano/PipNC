@@ -226,8 +226,10 @@ static void program_invalidate_locked(void){
     if(published_stream)p4_stream_cancel(published_stream);
 }
 static void brake_manual_locked(uint64_t now){
-    if(!have_request||active_request.mode!=P4_CONTROL_VELOCITY||active_request.velocity_mm_s==0.)return;
+    if(!have_request||active_request.mode!=P4_CONTROL_VELOCITY||
+       (!p4_wheel_armed(&active_request)&&active_request.velocity_mm_s==0.))return;
     P4ControlRequest next=active_request;
+    if(p4_wheel_armed(&next))next.wheel_action=P4_WHEEL_BRAKE;
     next.velocity_mm_s=0.;next.sequence=++request_sequence;
     next.deadline_us=now+P4_CONTROL_LEASE_US-UINT64_C(10000);
     active_request=pending_request=next;request_pending=true;
@@ -442,6 +444,8 @@ static bool runtime_control_input(const char *token,uint64_t sequence,const P4Co
         pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21132);
     }else if(touch&&(!choice||choice->mode!=P4_CONTROL_VELOCITY||renew||release||input_until<=now||input_until-now>100000U)){
         pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21131);
+    }else if(choice&&choice->wheel_action!=P4_WHEEL_NONE&&(!touch||!p4_wheel_armed(choice))){
+        pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21131);
     }else if(renew&&!choice&&!release&&!have_request&&
              (state.mode==P4_IDLE||state.mode==P4_FAULT||state.mode==P4_STARTING||state.mode==P4_SHADOW||state.mode==P4_UPDATING)){
         client_sequence=sequence;owner_until=now+UINT64_C(2000000);accepted=true;
@@ -449,7 +453,7 @@ static bool runtime_control_input(const char *token,uint64_t sequence,const P4Co
         pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21130);
     }else if(!renew&&!release&&choice&&(core_status_bits_locked(now)&P4_CORE_MOTION_INHIBIT_MASK)&&
         (choice->mode==P4_CONTROL_HOME||choice->mode==P4_CONTROL_ABSOLUTE||
-         (choice->mode==P4_CONTROL_VELOCITY&&choice->velocity_mm_s!=0.)||
+         (choice->mode==P4_CONTROL_VELOCITY&&(choice->velocity_mm_s!=0.||p4_wheel_armed(choice)))||
          (choice->mode==P4_CONTROL_PROGRAM&&!choice->pause)||choice->mode==P4_CONTROL_EVENT_ACK||choice->aux_mask)){
         pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21129);
     }else if(choice&&choice->epoch!=controller_epoch){
@@ -458,7 +462,10 @@ static bool runtime_control_input(const char *token,uint64_t sequence,const P4Co
         pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21127);
     }else{
         client_sequence=sequence;owner_until=now+UINT64_C(2000000);
-        if(renew&&(!have_request||active_request.mode!=P4_CONTROL_VELOCITY||active_request.velocity_mm_s==0.)){accepted=true;}
+        if(renew&&(!have_request||active_request.mode!=P4_CONTROL_VELOCITY||
+           (!p4_wheel_armed(&active_request)&&active_request.velocity_mm_s==0.)||
+           (p4_wheel_armed(&active_request)&&!request_pending&&state.control.mode==P4_CONTROL_HOLD&&
+            state.control.command_id==active_request.id))){accepted=true;}
         else if(!renew&&(!state.control_configured||state.program_preparing)){
             pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21126);
         }else if(!renew&&(!state.control.sample_us||now<state.control.sample_us||now-state.control.sample_us>10000||!state.control.limits_revision)){
@@ -469,7 +476,10 @@ static bool runtime_control_input(const char *token,uint64_t sequence,const P4Co
             (!have_request||active_request.mode!=P4_CONTROL_VELOCITY||choice->id!=active_request.id||choice->axis!=active_request.axis||
              choice->acceleration!=active_request.acceleration||choice->deceleration!=active_request.deceleration||
              choice->speed_mm_s!=active_request.speed_mm_s||choice->aux_mask!=active_request.aux_mask||
-             (active_request.velocity_mm_s==0.&&choice->velocity_mm_s!=0.))){
+             (p4_wheel_armed(choice)?!p4_wheel_armed(&active_request)||choice->wheel_p!=active_request.wheel_p||
+                choice->wheel_v!=active_request.wheel_v||
+                (state.control.mode==P4_CONTROL_HOLD&&state.control.command_id==choice->id):
+                active_request.wheel_action!=P4_WHEEL_NONE||(active_request.velocity_mm_s==0.&&choice->velocity_mm_s!=0.)))){
             pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21123);
         }else if(!renew&&!release&&choice&&choice->mode!=P4_CONTROL_VELOCITY&&choice->mode!=P4_CONTROL_PROGRAM&&choice->mode!=P4_CONTROL_EVENT_ACK&&choice->id){
             pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21122);
@@ -481,8 +491,16 @@ static bool runtime_control_input(const char *token,uint64_t sequence,const P4Co
                 next.id=next.mode==P4_CONTROL_HOLD||next.mode==P4_CONTROL_AUX?0:
                     next.mode==P4_CONTROL_VELOCITY&&next.id?next.id:++command_id;
             }
-            if(release)next.velocity_mm_s=0.;
-            if(touch||(renew&&touch_input_limited)){
+            if(release){
+                next.velocity_mm_s=0.;
+                if(p4_wheel_armed(&next))next.wheel_action=P4_WHEEL_BRAKE;
+            }
+            if(touch&&p4_wheel_armed(&next)){
+                next.wheel_update=request_sequence+1;
+                if(next.wheel_action==P4_WHEEL_TRACK)next.wheel_input_until_us=input_until;
+                else if(next.wheel_input_until_us<=now)next.wheel_input_until_us=0;
+                touch_input_limited=false;touch_input_until_us=0;
+            }else if(touch||(renew&&touch_input_limited)){
                 const uint64_t until=touch?input_until:touch_input_until_us;
                 if(until<=now||next.velocity_mm_s==0.){next.velocity_mm_s=0.;touch_input_limited=false;touch_input_until_us=0;}
                 else{touch_input_limited=true;touch_input_until_us=until;}
@@ -496,7 +514,7 @@ static bool runtime_control_input(const char *token,uint64_t sequence,const P4Co
             }
             if(assigned_id)*assigned_id=next.id;
             if(!renew&&!release&&choice&&(choice->mode==P4_CONTROL_HOME||choice->mode==P4_CONTROL_ABSOLUTE||
-                (choice->mode==P4_CONTROL_VELOCITY&&choice->velocity_mm_s!=0.)||
+                (choice->mode==P4_CONTROL_VELOCITY&&(choice->velocity_mm_s!=0.||p4_wheel_armed(choice)))||
                 (choice->mode==P4_CONTROL_PROGRAM&&!choice->pause)||choice->mode==P4_CONTROL_EVENT_ACK||choice->aux_mask))state.maintenance_owner=false;
             accepted=true;
         }else pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21120);
@@ -1428,7 +1446,8 @@ static void renew_core_deadline(const P4ControlInput *input){
     const uint64_t now=input->sample_us;
     if(input->fresh&&input->operational&&controller.sample_us&&now>controller.sample_us&&
        now-controller.sample_us<=10000U&&controller.deadline_us>now&&now<=UINT64_MAX-P4_CONTROL_LEASE_US&&
-       (controller.mode!=P4_CONTROL_VELOCITY||controller.request.velocity_mm_s==0.))
+       (controller.mode!=P4_CONTROL_VELOCITY||
+        (controller.request.velocity_mm_s==0.&&!p4_wheel_armed(&controller.request))))
         controller.deadline_us=now+P4_CONTROL_LEASE_US;
 }
 /* CPU1 consumes only actual fresh EL1018 data. A high level clears the input

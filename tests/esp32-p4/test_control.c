@@ -82,6 +82,96 @@ static void finish(Fixture *f){
     CHECK(n<50000&&f->c.finished&&f->c.mode==P4_CONTROL_HOLD);
     for(unsigned i=0;i<10;i++)CHECK(tick(f)==0);
 }
+static void wheel_update(Fixture *f,unsigned action,unsigned grip,double displacement,double v){
+    f->r.wheel_action=action;f->r.wheel_grip=grip;f->r.wheel_update=f->c.sequence+1;
+    f->r.wheel_input_until_us=f->c.sample_us+100000;
+    f->r.wheel_displacement_mm=displacement;f->r.velocity_mm_s=v;
+    renew(f);
+}
+static void wheel_ticks(Fixture *f,unsigned cycles){
+    for(unsigned i=0;i<cycles;i++){
+        if(i%50==0)renew(f);
+        CHECK(tick(f)==0);
+    }
+}
+static void wheel_setup(Fixture *f,double p,double v){
+    initialize(f);home(f);f->use_switches=false;
+    absolute_start(f,2,0,20*1280,10.);finish(f);
+    f->r=(P4ControlRequest){.epoch=42,.id=3,.mode=P4_CONTROL_VELOCITY,.axis=0,
+        .acceleration=20.,.deceleration=20.,.wheel_p=p,.wheel_v=v};
+}
+static void handwheel(void){
+    Fixture f;
+    for(unsigned i=0;i<2;i++){
+        const double v=i?.5:1.;
+        wheel_setup(&f,0.,v);
+        wheel_update(&f,P4_WHEEL_TRACK,1,1.,4.);
+        CHECK(tick(&f)==0&&f.c.motion[0].target_velocity==4.*v);
+        wheel_ticks(&f,350);
+        CHECK(f.c.mode==P4_CONTROL_VELOCITY&&f.c.motion[0].output_velocity==0.);
+        CHECK((double)(f.c.raw_count[0]-f.c.origin_count[0])/1280.<20.4); /* P=0 never corrects the requested mm. */
+        wheel_update(&f,P4_WHEEL_BRAKE,1,0.,0.);finish(&f);
+    }
+    wheel_setup(&f,5.,0.);
+    wheel_update(&f,P4_WHEEL_TRACK,1,1.,4.);wheel_ticks(&f,1800);
+    P4ControlSnapshot s;p4_control_snapshot(&f.c,&s);
+    CHECK(s.mode==P4_CONTROL_VELOCITY&&s.wheel_feedforward_mm_s==0.&&fabs(s.wheel_target_mm-21.)<.01);
+    CHECK(llabs(s.position_count[0]-21*1280)<16);
+    wheel_update(&f,P4_WHEEL_TRACK,1,0.,-4.);wheel_ticks(&f,1800);
+    p4_control_snapshot(&f.c,&s);CHECK(llabs(s.position_count[0]-20*1280)<16);
+    wheel_update(&f,P4_WHEEL_COAST,1,0.,0.);finish(&f);
+    CHECK(f.c.mode==P4_CONTROL_HOLD&&f.c.home.reference_mask==7);
+
+    wheel_setup(&f,3.,1.);
+    for(unsigned i=1;i<=8;i++){wheel_update(&f,P4_WHEEL_TRACK,1,.15*i,3.);wheel_ticks(&f,50);}
+    wheel_update(&f,P4_WHEEL_COAST,1,1.2,3.);
+    const double seed=f.c.wheel.coast_initial_mm_s,origin=f.c.wheel.target_mm;
+    const uint64_t started=f.c.wheel.coast_started_us;
+    CHECK(seed>0.);
+    wheel_ticks(&f,250);
+    p4_control_snapshot(&f.c,&s);
+    CHECK(s.wheel_coasting&&s.wheel_coast_remaining_s<1.5&&f.c.wheel.coast_started_us==started);
+    CHECK(f.c.wheel.target_mm>origin);
+    const double grab=f.c.wheel.target_mm;
+    wheel_update(&f,P4_WHEEL_TRACK,2,0.,0.);wheel_ticks(&f,300);
+    CHECK(f.c.wheel.target_mm==grab&&f.c.wheel.coast_initial_mm_s==0.);
+    wheel_update(&f,P4_WHEEL_TRACK,2,.5,2.);wheel_ticks(&f,70);
+    const double released=f.c.wheel.target_mm;
+    wheel_update(&f,P4_WHEEL_COAST,2,.5,2.);
+    const double release_speed=f.c.wheel.coast_initial_mm_s;
+    CHECK(release_speed>0.);
+    wheel_ticks(&f,1499);
+    CHECK(f.c.wheel.target_mm>released&&f.c.wheel.target_mm<=released+.75*release_speed+1e-9);
+    finish(&f);
+    CHECK(!f.c.wheel.action&&f.c.mode==P4_CONTROL_HOLD);
+
+    wheel_setup(&f,5.,0.);
+    wheel_update(&f,P4_WHEEL_TRACK,1,50.,20.);
+    const double edge=f.c.motion[0].config.max_mm;
+    CHECK(f.c.wheel.target_mm==edge);
+    wheel_update(&f,P4_WHEEL_TRACK,1,49.75,-10.);
+    CHECK(f.c.wheel.target_mm==edge-.25);
+    CHECK(request(&f,P4_CONTROL_STOP,0,-1,0.)==0);
+    CHECK(tick(&f)==0&&!f.c.wheel.action&&!f.c.enable_mask&&!f.out.velocity[0]);
+
+    wheel_setup(&f,5.,1.);
+    P4ControlLimits box={.revision=1,.min_count={0,0,0},
+        .max_count={20*1280+640,65*1280,16000},.z_guard=true};
+    CHECK(p4_control_set_limits(&f.c,42,&box)==0);
+    wheel_update(&f,P4_WHEEL_TRACK,1,5.,12.);wheel_ticks(&f,2500);
+    p4_control_snapshot(&f.c,&s);
+    CHECK(s.wheel_target_mm==20.5&&llabs(s.position_count[0]-box.max_count[0])<16);
+    wheel_update(&f,P4_WHEEL_TRACK,1,4.8,-2.);wheel_ticks(&f,1500);
+    p4_control_snapshot(&f.c,&s);CHECK(fabs(s.wheel_target_mm-20.3)<1e-9);
+    CHECK(llabs(s.position_count[0]-20*1280-384)<16);
+
+    wheel_setup(&f,5.,1.);
+    box.max_count[0]=19*1280;CHECK(p4_control_set_limits(&f.c,42,&box)==0);
+    f.r.axis=2;
+    wheel_update(&f,P4_WHEEL_TRACK,1,-1.,-5.);wheel_ticks(&f,300);
+    p4_control_snapshot(&f.c,&s);
+    CHECK(s.wheel_target_mm==12.5&&s.position_count[2]==16000&&s.output_velocity[2]==0.);
+}
 static void basic_and_homing(void){
     Fixture f;initialize(&f);CHECK(tick(&f)==0);CHECK(request(&f,P4_CONTROL_VELOCITY,1,0,1.)<0);CHECK(f.c.fault&&!f.c.home.reference_mask);for(unsigned a=0;a<3;a++)CHECK(!f.out.velocity[a]);
     initialize(&f);home(&f);P4ControlSnapshot s;p4_control_snapshot(&f.c,&s);CHECK(s.reference_mask==7&&s.position_count[0]==51200&&s.position_count[2]==16000);
@@ -398,4 +488,4 @@ static void numeric_home_cause(void){
     p4_control_abort(&f.c,p4_message(P4_MSG_RUNTIME_OPERATOR_STOP));p4_control_snapshot(&f.c,&view);
     CHECK(view.homing_error.id==P4_MSG_CONTROL_FOREIGN_REFERENCE&&view.homing_error.axis==2);
 }
-int main(void){numeric_home_cause();basic_and_homing();repeat_home_and_manual_limit();faults_and_recovery();limits_and_identity();counters_and_rejections();zero_output_paths();programs();nc_reconfiguration();printf("P4 control: %u checks passed; no SDK, network or hardware\n",checks);return 0;}
+int main(void){numeric_home_cause();basic_and_homing();handwheel();repeat_home_and_manual_limit();faults_and_recovery();limits_and_identity();counters_and_rejections();zero_output_paths();programs();nc_reconfiguration();printf("P4 control: %u checks passed; no SDK, network or hardware\n",checks);return 0;}

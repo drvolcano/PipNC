@@ -29,4 +29,8 @@
 .touch-surface.gain-adjusting .gain-progress {stroke:var(--amber);fill:none}
 .touch-surface.gain-adjusting #touch-gain-value {fill:var(--amber);stroke:none}
 
-#touch-axis-speed-limits {margin:0 14px;text-align:center;align-self:start}
+.touch-toolbar {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 16px;margin:0 14px}
+#touch-regulator {display:flex;gap:10px}
+#touch-regulator label {flex-direction:row;align-items:center;white-space:nowrap}
+#touch-regulator input {width:4.3em;min-height:44px;padding:6px;text-align:right;font-size:inherit}
+#touch-axis-speed-limits {text-align:center}

@@ -104,6 +104,7 @@ window.PipNcTouch=(()=>{
   const G=window.PipNcTouchGeometry,NS='http://www.w3.org/2000/svg';
   const el=id=>document.getElementById(id),surfaces=()=>[el('touch-xy'),el('touch-z')].filter(Boolean);
   let api=null,state=null,fresh=false,page=null,contact=null,released=null,multiplier=10,ticketAt=0,lastTicket=null,timer=null,blockedClick=false,lastScale=null;
+  const gains={p:0,v:1};
   const visual={orientations:{X:[1,0,0,0],Y:[1,0,0,0]},painted:{},phase:0,lastFrame:null,paths:{X:[],Y:[]}};
   const SEND_INTERVAL_MS=25;
   const xyPointers=new Map();let twist=null,gestureWait=false;
@@ -141,15 +142,22 @@ window.PipNcTouch=(()=>{
     if(!xyPointers.size)rotationReset();render();api.changed();
   }
   const programActive=()=>['running','paused','waiting_tool'].includes(state?.program?.status);
-  const supported=()=>state?.controller?.touch_distance===true&&state?.touch?.drive_mode==='velocity'&&typeof state?.touch?.stationary==='boolean'&&typeof state?.touch?.inertia_enabled==='boolean';
   const nativePolicy=()=>window.PipNcPermissions?.native(state)===true;
+  const wheelMode=()=>nativePolicy()&&state?.touch?.drive_mode==='handwheel';
+  const supported=()=>state?.controller?.touch_distance===true&&(state?.touch?.drive_mode==='velocity'||wheelMode())&&typeof state?.touch?.stationary==='boolean'&&typeof state?.touch?.inertia_enabled==='boolean';
   function allowed(axis){
     if(nativePolicy())return page==='touch'&&fresh&&state?.can_control===true&&supported()&&(contact?.token&&contact.axis===axis||window.PipNcPermissions.allowed(state,'touch'));
     return page==='touch'&&fresh&&state?.can_control&&state?.motion_limits_ready!==false&&supported()&&!state?.controller?.switching&&!state?.capabilities?.recover&&(!state?.busy||state?.operation==='touch')&&state?.hardware_connected!==false&&state?.controller?.diagnostics?.state!=='fault'&&!programActive()&&(state?.capabilities?.manual_unreferenced===true||['X','Y','Z'].every(a=>state?.referenced?.[a]))&&(state?.capabilities?.axes??['X','Y','Z']).includes(axis);
   }
   const usable=kind=>nativePolicy()&&contact?.token&&contact.kind===kind?allowed(contact.axis):kind==='z'?allowed('Z'):allowed('X')&&allowed('Y');
   const idle=()=>state?.touch?.stationary===true&&!state?.touch?.active&&!state?.busy;
-  function regrabAxis(kind){const axis=released?.coastRequested&&!released.brakeRequested?released.axis:null;return axis&&allowed(axis)&&(kind==='z'?axis==='Z':axis==='X'||axis==='Y')?axis:null;}
+  function regrabAxis(kind){
+    const axis=released?.coastRequested&&!released.brakeRequested?released.axis:null;
+    if(!axis||(kind==='z')!==(axis==='Z'))return null;
+    const permitted=wheelMode()?page==='touch'&&fresh&&state?.can_control===true&&
+      state.controller.motion_locked!==true&&state.touch.active&&state.touch.axis===axis:allowed(axis);
+    return permitted?axis:null;
+  }
   function ticket(){return performance.now()-ticketAt<100?state?.manual_input?.ticket:null;}
   function ensureTimer(){if(!timer)timer=setInterval(flush,SEND_INTERVAL_MS);}
   function pruneTimer(){if(!contact&&!released){clearInterval(timer);timer=null;}}
@@ -168,8 +176,17 @@ window.PipNcTouch=(()=>{
       old.stroke?.end();
       if(old.token){
         const age=event?performance.now()-event.timeStamp:Infinity;
-        const coast=!!(send&&event?.type==='pointerup'&&event.pointerId===old.pointer&&!old.brakeOnly&&old.hadMotion&&state?.touch?.inertia_enabled&&age>=0&&age<=80&&performance.now()-old.lastMotionRaw<75&&old.lastIntentVelocity&&old.lastSentVelocity&&Math.sign(old.lastIntentVelocity)===Math.sign(old.lastSentVelocity)&&ticket()&&api.connectionFresh());
-        if(send){remember(old,coast);api.command('touch_release',{token:old.token,...(coast?{coast:true,ticket:ticket(),age_ms:age}:{})});}
+        const validRelease=send&&event?.type==='pointerup'&&event.pointerId===old.pointer&&!old.brakeOnly&&state?.touch?.inertia_enabled&&age>=0&&age<=80&&ticket()&&api.connectionFresh();
+        const coast=!!(validRelease&&(old.wheel||old.hadMotion&&performance.now()-old.lastMotionRaw<75&&old.lastIntentVelocity&&old.lastSentVelocity&&Math.sign(old.lastIntentVelocity)===Math.sign(old.lastSentVelocity)));
+        if(send){
+          remember(old,coast);
+          if(old.wheel){
+            const target=old.wheelOrigin+old.accepted*old.wheelScale;
+            Object.assign(released,{wheel:true,sequence:old.sequence,wheelScale:old.wheelScale,
+              wheelTarget:target,wheelDrawn:target,wheelRatio:old.wheelRatio});
+          }
+          api.command('touch_release',{token:old.token,...(coast?{coast:true,ticket:ticket(),age_ms:age}:{})});
+        }
       }
       releaseCapture(old);
     }
@@ -182,25 +199,38 @@ window.PipNcTouch=(()=>{
     old.waiting=true;old.axis=null;old.hadMotion=false;old.at=now;render();
   }
   function startAxis(axis,now,age,resuming=false){
-    if(!contact||(!idle()&&!resuming)||!ticket()||!allowed(axis))return false;
+    if(!contact||!ticket()||(resuming?regrabAxis(contact.kind)!==axis:!idle()||!allowed(axis)))return false;
     const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const token=[...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');
-    contact.axis=axis;contact.token=token;contact.sequence=0;contact.confirmed=false;contact.started=now;contact.accepted=0;
+    const wheel=wheelMode(),regrab=wheel&&resuming;
+    contact.axis=axis;contact.token=regrab?released.token:token;contact.sequence=regrab?released.sequence:0;
+    contact.confirmed=regrab;contact.started=now;contact.accepted=0;contact.wheel=wheel;
+    contact.wheelScale=.001*multiplier;
+    const origin=regrab?state?.touch?.target:state?.absolute?.[axis];
+    contact.wheelOrigin=Number.isFinite(origin)?origin:state?.absolute?.[axis]??0;
+    contact.wheelRatio=axis==='Z'?1:1/G.geometry(rect()).radius;
     contact.lastSentAt=-Infinity;contact.brakePending=false;
-    contact.stroke=new window.PipNcTouchModel.VelocityStroke(.001*multiplier,0,contact.anchorAt,ticket(),Math.max(0,contact.anchorAt-contact.anchorRaw));
-    if(!api.command('touch_begin',{axis,token,ticket:ticket(),drive_mode:'velocity'})){contact.axis=null;contact.token=null;contact.stroke=null;return false;}
+    contact.stroke=new window.PipNcTouchModel.VelocityStroke(contact.wheelScale,0,contact.anchorAt,ticket(),Math.max(0,contact.anchorAt-contact.anchorRaw));
+    const data=regrab?{token:contact.token,ticket:ticket(),age_ms:age}:
+      {axis,token,ticket:ticket(),drive_mode:wheel?'handwheel':'velocity',...(wheel?gains:{})};
+    if(!api.command(regrab?'touch_grab':'touch_begin',data)){contact.axis=null;contact.token=null;contact.stroke=null;return false;}
     return true;
   }
-  function flush(){
+  function flush(force=false){
     if(!contact&&!released){pruneTimer();return;}
     if(!fresh||!api.connectionFresh()){end();return;}
     if(!contact?.token)return;
     if(!allowed(contact.axis)){end();return;}
     const now=performance.now(),native=nativePolicy();
-    if(native&&now-contact.lastSentAt<SEND_INTERVAL_MS)return;
+    if(native&&!force&&now-contact.lastSentAt<SEND_INTERVAL_MS)return;
     const transportReady=api.transportReady();
     // touch_begin can still be leaving the browser in this same event.
     if(native&&!transportReady&&now-contact.started<SEND_INTERVAL_MS)return;
     const newSample=contact.stroke.dirty,currentTicket=ticket();
+    if(contact.wheel&&(!newSample||now-contact.stroke.first>80)){
+      if(newSample)contact.stroke.packet(now,currentTicket);
+      if(now-contact.lastMotionRaw>=100)contact.lastIntentVelocity=0;
+      return;
+    }
     let data=contact.stroke.packet(now,currentTicket);
     // The ESP32 brakes on the raw input deadline. Send new observations or
     // an explicit local stop, rather than converting pointer silence to V0.
@@ -210,12 +240,22 @@ window.PipNcTouch=(()=>{
       return;
     }
     if(data.velocity_mm_s===0)contact.lastIntentVelocity=0;
-    if(!transportReady)return;
-    if(api.command('touch_delta',{...data,token:contact.token,sequence:++contact.sequence})){
+    if(!transportReady&&!(force&&contact.wheel))return;
+    const position=contact.wheel?{displacement_mm:contact.accepted*contact.wheelScale}:{};
+    if(api.command('touch_delta',{...data,...position,token:contact.token,sequence:++contact.sequence})){
       contact.lastSentAt=now;contact.lastSentVelocity=data.velocity_mm_s;contact.brakePending=false;
     }else end();
   }
   function rect(){return el('touch-xy').getBoundingClientRect();}
+  function wheelPixels(old,pixels){
+    const bounds=state?.limits?.[old.axis];
+    if(old.axis==='Z'&&state?.slot_z_blocked&&pixels<0)return 0;
+    if(!Array.isArray(bounds)||!bounds.every(Number.isFinite))return pixels;
+    const position=old.wheelOrigin+old.accepted*old.wheelScale;
+    const distance=pixels*old.wheelScale;
+    const low=Math.min(position,bounds[0])-position,high=Math.max(position,bounds[1])-position;
+    return Math.max(low,Math.min(high,distance))/old.wheelScale;
+  }
   function rebase(old){
     old.at=performance.now();old.rawAt=old.at;old.anchorX=old.x;old.anchorY=old.y;old.anchorAt=old.at;old.anchorRaw=old.rawAt;old.switchAnchor=null;old.waiting=false;old.hadMotion=false;
     if(old.kind==='xy'){
@@ -228,8 +268,8 @@ window.PipNcTouch=(()=>{
     if(gestureWait||event.button!==0||event.isPrimary===false)return;
     const pad=event.currentTarget,kind=pad===el('touch-z')?'z':'xy';
     if(contact){if(event.pointerId!==contact.pointer)end();return;}
-    if(!usable(kind)||!api.connectionFresh())return;
     const resume=regrabAxis(kind);
+    if((!resume&&!usable(kind))||!api.connectionFresh())return;
     if(!resume&&(released||state?.touch?.coasting||state?.touch?.active||!idle())){
       if(released||state?.touch?.active){requestBrake();event.preventDefault();blockedClick=true;}
       return;
@@ -258,16 +298,24 @@ window.PipNcTouch=(()=>{
     }
     if(old.waiting||old.brakeOnly){old.x=event.clientX;old.y=event.clientY;old.at=now;old.rawAt=now-age;return;}
     const first=!old.axis,totalX=event.clientX-old.anchorX,totalY=event.clientY-old.anchorY;
-    if(first&&Math.max(Math.abs(old.kind==='z'?0:totalX),Math.abs(totalY))<3){old.x=event.clientX;old.y=event.clientY;return;}
+    const beforeSelection=old.kind==='z'&&wheelMode()?totalY===0:
+      Math.max(Math.abs(old.kind==='z'?0:totalX),Math.abs(totalY))<3;
+    if(first&&beforeSelection){
+      old.x=event.clientX;old.y=event.clientY;return;
+    }
     const candidate=old.kind==='z'?'Z':G.dominant(totalX,totalY);if(first&&!candidate)return;
     if(!first&&old.kind==='xy'&&old.switchAnchor&&state?.touch?.stationary===true){const sx=event.clientX-old.switchAnchor.x,sy=event.clientY-old.switchAnchor.y;if(Math.max(Math.abs(sx),Math.abs(sy))>=3&&G.dominant(sx,sy)!==old.axis){changeAxis(old,now);old.x=event.clientX;old.y=event.clientY;old.rawAt=now-age;return;}}
     if(first&&!startAxis(candidate,now,age)){old.x=event.clientX;old.y=event.clientY;rebase(old);return;}
     let pixels=old.axis==='X'?(first?totalX:dx):-(first?totalY:dy),amount=pixels;
     if(nativePolicy()&&pixels===0){old.x=event.clientX;old.y=event.clientY;return;}
-    const blocked=window.PipNcTouchModel.limitFeedback(state,old.axis,pixels);
+    if(old.wheel)pixels=amount=wheelPixels(old,pixels);
+    const blocked=!old.wheel&&window.PipNcTouchModel.limitFeedback(state,old.axis,pixels);
     if(blocked){pixels=0;amount=0;api.motionLimit?.(blocked);}
     else if(old.kind==='xy'){const accepted=G.motion(old.grab,old.axis,pixels);pixels=accepted.pixels;amount=accepted.radians;}
-    if(pixels)api.motionIntent?.({axis:old.axis,direction:Math.sign(pixels)});
+    if(pixels){
+      api.motionIntent?.({axis:old.axis,direction:Math.sign(pixels)});
+      if(old.wheel)old.wheelRatio=amount/pixels;
+    }
     const rawNow=now-age,dt=Math.max(1,Math.min(100,rawNow-(first?old.anchorRaw:old.rawAt)))/1000;
     old.accepted+=pixels;
     if(!old.stroke.move(-old.accepted,now,nextTicket,age)){end();return;}
@@ -316,18 +364,31 @@ window.PipNcTouch=(()=>{
     const axis=activeAxis(),touchLock=!!(contact||released||gestureWait||state?.touch?.active)&&!state?.capabilities?.recover;
     el('touch-xy').classList.toggle('x-chosen',axis==='X');el('touch-xy').classList.toggle('y-chosen',axis==='Y');el('touch-z').classList.toggle('z-chosen',axis==='Z');
     for(const pad of surfaces()){
-      const kind=pad===el('touch-z')?'z':'xy',same=contact?.pad===pad,canUse=usable(kind)&&(same||idle()||!!released||!!state?.touch?.coasting);
+      const kind=pad===el('touch-z')?'z':'xy',same=contact?.pad===pad;
+      const canUse=!!regrabAxis(kind)||usable(kind)&&(same||idle()||!!released||!!state?.touch?.coasting);
       pad.setAttribute('aria-disabled',String(!canUse));pad.classList.toggle('unavailable',!canUse);pad.classList.toggle('touch-locked',!canUse&&touchLock&&usable(kind));
     }
     document.querySelectorAll('[data-readout-axis]').forEach(label=>{const chosen=page==='touch'&&axis===label.dataset.readoutAxis;label.classList.toggle('touch-current',chosen);label.closest?.('.coord')?.classList.toggle('touch-current',chosen);});
     const limits=el('touch-axis-speed-limits'),limitText=window.PipNcTouchModel.speedLimitText(state,fresh);
     limits.textContent=limitText;limits.hidden=!limitText;
+    el('touch-regulator').hidden=!wheelMode();
+    for(const name of ['p','v'])el('touch-regulator-'+name).disabled=!!(contact||released||state?.touch?.active);
     renderGain();el('touch-xy').classList.toggle('gain-adjusting',gestureWait);
     let note=null;if(!nativePolicy()&&fresh&&!supported())note={text:'Touchsteuerung veraltet · Server und Seite neu laden.',level:'error'};else if(!nativePolicy()&&fresh&&state?.motion_limits_ready===false)note={text:'Fahrgrenzen sind noch nicht bestätigt · Touchfahrt gesperrt.',level:'warning'};else if(state?.touch?.coasting)note={text:state.touch.axis+' Auslauf · '+Number(state.touch.coast_remaining_seconds??0).toFixed(1)+' s',level:'info'};else if(state?.touch?.limited)note={text:'Tempo begrenzt.',level:'warning'};api?.status(note);
   }
   function frame(now){
     const dt=visual.lastFrame===null?0:Math.min(.05,Math.max(0,(now-visual.lastFrame)/1000));visual.lastFrame=now;
-    if(released?.confirmed&&released.seed!==null&&state?.touch?.active){
+    if(released?.wheel&&Number.isFinite(released.wheelFrom)){
+      const fraction=Math.max(0,Math.min(1,(now-released.wheelAt)/50));
+      const position=released.wheelFrom+(released.wheelTarget-released.wheelFrom)*fraction;
+      const amount=(position-released.wheelDrawn)/released.wheelScale*released.wheelRatio;
+      released.wheelDrawn=position;
+      if(amount){
+        if(released.axis==='Z')visual.phase+=amount;
+        else visual.orientations[released.axis]=G.spin(visual.orientations[released.axis],released.axis,amount);
+        render();
+      }
+    }else if(released?.confirmed&&released.seed!==null&&state?.touch?.active){
       let rate=0;
       if(state.touch.coasting&&!released.brakeRequested&&released.progress<1&&state.touch.coast_remaining_seconds>0){const progress=Math.min(1,released.progress+(now-released.serverAt)/(released.duration*1000));rate=released.seed*(1-progress);}
       else{const initial=Math.abs(state.touch.coast_initial_velocity_mm_s??0),velocity=Math.abs(state.touch.velocity_mm_s??0);rate=released.seed*(initial?Math.min(1,velocity/initial):0);}
@@ -337,12 +398,32 @@ window.PipNcTouch=(()=>{
   }
   function mount(){
     const section=document.createElement('section');section.id='touch-view';section.className='content-page touch-page';section.setAttribute('aria-label','Touchachsen');section.hidden=true;
-    section.innerHTML=`<div class="touch-layout"><div class="touch-surfaces"><div class="touch-surface touch-sphere" id="touch-xy" tabindex="0" role="group" aria-label="X und Y Touchfläche. Faktor mit Mausrad oder durch Drehen mit zwei Fingern ändern." aria-disabled="true"><svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><circle class="outline" cx="200" cy="200" r="156"/><g id="touch-globe-X"></g><g id="touch-globe-Y"></g><g class="touch-gain" aria-hidden="true"><path class="gain-track" d="M200 28A172 172 0 0 1 372 200"/><path id="touch-gain-progress" class="gain-progress" d="M200 28A172 172 0 0 1 372 200"/><text id="touch-gain-value" x="365" y="32">×10</text></g><path class="axis-stub stub-X" d="M25 200H39 M361 200H375"/><path class="axis-stub stub-Y" d="M200 25V39 M200 361V375"/><text class="label-X" x="12" y="200">X−</text><text class="label-X" x="388" y="200">X+</text><text class="label-Y" x="200" y="12">Y+</text><text class="label-Y" x="200" y="388">Y−</text></svg></div><div class="touch-surface touch-z" id="touch-z" tabindex="0" role="group" aria-label="Z Touchfläche" aria-disabled="true"><svg viewBox="0 0 160 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><defs><clipPath id="touch-z-rib-clip" clipPathUnits="userSpaceOnUse"><rect x="0" y="44" width="160" height="312"/></clipPath></defs><path class="z-rail" d="M80 44V356 M73 51L80 44L87 51 M73 349L80 356L87 349"/><g clip-path="url(#touch-z-rib-clip)"><g class="z-ribs" id="touch-ticks-Z"></g></g><text class="label-Z" x="80" y="12">Z+</text><text class="label-Z" x="80" y="388">Z−</text></svg></div></div><small id="touch-axis-speed-limits" class="axis-speed-limits" aria-label="Achsgrenzen" hidden></small></div>`;
+    section.innerHTML=`<div class="touch-layout"><div class="touch-surfaces"><div class="touch-surface touch-sphere" id="touch-xy" tabindex="0" role="group" aria-label="X und Y Touchfläche. Faktor mit Mausrad oder durch Drehen mit zwei Fingern ändern." aria-disabled="true"><svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><circle class="outline" cx="200" cy="200" r="156"/><g id="touch-globe-X"></g><g id="touch-globe-Y"></g><g class="touch-gain" aria-hidden="true"><path class="gain-track" d="M200 28A172 172 0 0 1 372 200"/><path id="touch-gain-progress" class="gain-progress" d="M200 28A172 172 0 0 1 372 200"/><text id="touch-gain-value" x="365" y="32">×10</text></g><path class="axis-stub stub-X" d="M25 200H39 M361 200H375"/><path class="axis-stub stub-Y" d="M200 25V39 M200 361V375"/><text class="label-X" x="12" y="200">X−</text><text class="label-X" x="388" y="200">X+</text><text class="label-Y" x="200" y="12">Y+</text><text class="label-Y" x="200" y="388">Y−</text></svg></div><div class="touch-surface touch-z" id="touch-z" tabindex="0" role="group" aria-label="Z Touchfläche" aria-disabled="true"><svg viewBox="0 0 160 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><defs><clipPath id="touch-z-rib-clip" clipPathUnits="userSpaceOnUse"><rect x="0" y="44" width="160" height="312"/></clipPath></defs><path class="z-rail" d="M80 44V356 M73 51L80 44L87 51 M73 349L80 356L87 349"/><g clip-path="url(#touch-z-rib-clip)"><g class="z-ribs" id="touch-ticks-Z"></g></g><text class="label-Z" x="80" y="12">Z+</text><text class="label-Z" x="80" y="388">Z−</text></svg></div></div><div class="touch-toolbar"><div id="touch-regulator" hidden><label>P · 1/s<input id="touch-regulator-p" inputmode="decimal" value="0" aria-label="P Positionskorrektur pro Sekunde"></label><label>V · ×<input id="touch-regulator-v" inputmode="decimal" value="1" aria-label="V Faktor der Geschwindigkeitsvorsteuerung"></label></div><small id="touch-axis-speed-limits" class="axis-speed-limits" aria-label="Achsgrenzen" hidden></small></div></div>`;
     el('manual-view').after(section);
     for(const axis of ['X','Y'])for(const points of G.gridCurves[axis]){const path=document.createElementNS(NS,'path');path.setAttribute('class','ring');el('touch-globe-'+axis).append(path);visual.paths[axis].push(path);}
     for(let i=-12;i<=12;i++){const line=document.createElementNS(NS,'line');line.setAttribute('x1',64);line.setAttribute('x2',96);line.setAttribute('y1',200+i*16);line.setAttribute('y2',200+i*16);el('touch-ticks-Z').append(line);}
     const tab=document.createElement('button');tab.type='button';tab.className='nav-button';tab.dataset.page='touch';tab.setAttribute('aria-controls','touch-view');tab.textContent='Touch';document.querySelector('[data-page="manual"]').after(tab);
-    for(const pad of surfaces()){pad.addEventListener('pointerdown',down);pad.addEventListener('pointermove',move);pad.addEventListener('contextmenu',event=>event.preventDefault());pad.addEventListener('pointerup',event=>{if(contact?.pointer===event.pointerId)end(true,event);});for(const kind of ['pointercancel','lostpointercapture','pointerleave'])pad.addEventListener(kind,event=>{if(contact?.pointer===event.pointerId)end();});}
+    for(const pad of surfaces()){
+      pad.addEventListener('pointerdown',down);pad.addEventListener('pointermove',move);
+      pad.addEventListener('contextmenu',event=>event.preventDefault());
+      pad.addEventListener('pointerup',event=>{
+        if(contact?.pointer!==event.pointerId)return;
+        if(contact.wheel){
+          if(event.clientX!==contact.x||event.clientY!==contact.y)move(event);
+          flush(true);
+        }
+        end(true,event);
+      });
+      for(const kind of ['pointercancel','lostpointercapture','pointerleave'])pad.addEventListener(kind,event=>{if(contact?.pointer===event.pointerId)end();});
+    }
+    for(const [name,max] of [['p',10],['v',1]]){
+      const field=el('touch-regulator-'+name);
+      field.onchange=()=>{
+        const input=field.value.trim().replace(',','.'),value=Number(input);
+        if(!field.disabled&&input&&Number.isFinite(value)&&value>=0&&value<=max)gains[name]=value;
+        field.value=String(gains[name]);
+      };
+    }
     el('touch-xy').addEventListener('wheel',scrollGain,{passive:false});
     document.addEventListener('pointermove',rotationMove,true);document.addEventListener('pointerup',rotationUp,true);document.addEventListener('pointercancel',rotationUp,true);document.addEventListener('lostpointercapture',event=>{if(gestureWait&&xyPointers.has(event.pointerId))end();},true);
     document.addEventListener('pointerdown',coastTap,true);document.addEventListener('click',event=>{if(!inStop(event)&&blockedClick){blockedClick=false;event.preventDefault();event.stopImmediatePropagation?.();}},true);
@@ -370,7 +451,12 @@ window.PipNcTouch=(()=>{
       if(contact?.token&&next?.touch?.active===false&&(contact.confirmed||performance.now()-contact.started>400))end(false);
       if(released){
         if(next?.touch?.active&&next.touch.axis===released.axis)released.seenActive=true;
-        if(next?.touch?.coasting&&next.touch.axis===released.axis){released.confirmed=true;const ratio=released.desired&&Math.sign(next.touch.coast_initial_velocity_mm_s)===Math.sign(released.desired)?Math.min(1,Math.abs(next.touch.coast_initial_velocity_mm_s/released.desired)):0;released.seed=released.visualRate*ratio;released.progress=next.touch.coast_progress??0;if(released.progress<1&&next.touch.coast_remaining_seconds>0)released.duration=next.touch.coast_remaining_seconds/(1-released.progress);released.serverAt=performance.now();}
+        if(released.wheel){
+          const target=next?.touch?.axis===released.axis?next.touch.target:null;
+          if(Number.isFinite(target)&&target!==released.wheelTarget){
+            released.wheelFrom=released.wheelDrawn;released.wheelTarget=target;released.wheelAt=performance.now();
+          }
+        }else if(next?.touch?.coasting&&next.touch.axis===released.axis){released.confirmed=true;const ratio=released.desired&&Math.sign(next.touch.coast_initial_velocity_mm_s)===Math.sign(released.desired)?Math.min(1,Math.abs(next.touch.coast_initial_velocity_mm_s/released.desired)):0;released.seed=released.visualRate*ratio;released.progress=next.touch.coast_progress??0;if(released.progress<1&&next.touch.coast_remaining_seconds>0)released.duration=next.touch.coast_remaining_seconds/(1-released.progress);released.serverAt=performance.now();}
         const newer=released.afterSeq===null?performance.now()>released.started:(next?.seq??0)>released.afterSeq;
         const acknowledgedNewState=released.releaseAcknowledged&&((next?.seq??0)>(released.ackAfterSeq??Infinity));
         if(newer&&idle()&&(released.seenActive||acknowledgedNewState||performance.now()-released.started>1200)){released=null;if(contact?.waiting)rebase(contact);}

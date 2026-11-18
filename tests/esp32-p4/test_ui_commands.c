@@ -233,6 +233,31 @@ static void touch_continuous_velocity(void){
         CHECK(!releases&&!session.manual.stopping&&received_until==now+100000);
     }
 }
+static void handwheel_commands(void){
+    reset();acquire();grant();
+    char args[512];
+    snprintf(args,sizeof(args),",\"axis\":\"X\",\"token\":\"wheel\",\"ticket\":\"%s\",\"drive_mode\":\"handwheel\",\"p\":11,\"v\":0",ticket);
+    CHECK(!command("touch_begin",args)&&!controls);
+    snprintf(args,sizeof(args),",\"axis\":\"X\",\"token\":\"wheel\",\"ticket\":\"%s\",\"drive_mode\":\"handwheel\",\"p\":3,\"v\":0.5",ticket);
+    CHECK(command("touch_begin",args)&&!controls);
+    snprintf(args,sizeof(args),",\"token\":\"wheel\",\"sequence\":1,\"delta_mm\":0.1,\"displacement_mm\":0.3,\"velocity_mm_s\":4,\"dt_ms\":25,\"age_ms\":2,\"ticket\":\"%s\"",ticket);
+    CHECK(command("touch_delta",args));
+    CHECK(received.wheel_action==P4_WHEEL_TRACK&&received.wheel_displacement_mm==.3&&received.wheel_p==3.&&received.wheel_v==.5);
+    CHECK(received.id==101&&received_until==now+98000);
+    adoption();
+    snprintf(args,sizeof(args),",\"token\":\"wheel\",\"coast\":true,\"age_ms\":4,\"ticket\":\"%s\"",ticket);
+    CHECK(command("touch_release",args)&&session.manual.coasting&&received.wheel_action==P4_WHEEL_COAST);
+    CHECK(received.wheel_input_until_us==now+98000&&received_until==now+96000);
+    CHECK(command("touch_release",args)&&controls==2);
+    snprintf(args,sizeof(args),",\"token\":\"wheel\",\"age_ms\":1,\"ticket\":\"%s\"",ticket);
+    CHECK(command("touch_grab",args)&&!session.manual.released&&received.wheel_grip==2);
+    CHECK(received.id==101&&received.wheel_displacement_mm==0.&&received.velocity_mm_s==0.);
+    snprintf(args,sizeof(args),",\"token\":\"wheel\",\"coast\":true,\"age_ms\":1,\"ticket\":\"%s\"",ticket);
+    CHECK(command("touch_release",args)&&session.manual.coasting);
+    CHECK(handle("{\"type\":\"heartbeat\",\"jog_token\":null,\"touch_token\":null,\"controller_epoch\":\"p4-0000000000000007\"}"));
+    CHECK(releases==1&&!session.manual.coasting&&session.manual.released);
+    CHECK(!command("touch_grab",",\"token\":\"wheel\",\"age_ms\":0"));
+}
 static void touch_zero_resume(void){
     reset();acquire();touch_begin("t1");CHECK(delta("t1",1,5,0));adoption();CHECK(delta("t1",2,0,0)&&session.manual.stopping);
     CHECK(delta("t1",3,10,0));CHECK(received.velocity_mm_s==0.&&controls==2); /* no queued positive rearm */
@@ -374,6 +399,6 @@ static void typed_range_diagnostics(void){
 }
 int main(int argc,char **argv){
     CHECK(argc==2);char fixture_error[128];CHECK(p4_test_machine_fixture(&initial,argv[1],fixture_error,sizeof(fixture_error)));
-    identity();ui_major();subscriptions();home_and_gates();jog_and_old_hold();quick_touch_and_release();touch_input();touch_wait_for_input();touch_continuous_velocity();touch_zero_resume();ticket_and_scope_guards();aux_and_limits();workspace_actions();motion_lock();operator_stop_keeps_grant();core_event_ack();typed_range_diagnostics();
+    identity();ui_major();subscriptions();home_and_gates();jog_and_old_hold();quick_touch_and_release();touch_input();touch_wait_for_input();touch_continuous_velocity();handwheel_commands();touch_zero_resume();ticket_and_scope_guards();aux_and_limits();workspace_actions();motion_lock();operator_stop_keeps_grant();core_event_ack();typed_range_diagnostics();
     printf("UI commands: %u checks passed\n",checks);return 0;
 }

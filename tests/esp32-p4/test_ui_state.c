@@ -86,7 +86,8 @@ static void basic(const P4MachineSettings *m){
     for(unsigned a=0;a<3;a++){char id[32];snprintf(id,sizeof(id),"ethercat-ref-%c",'X'+a);const cJSON *signal=cJSON_GetArrayItem(signals,(int)a);CHECK(cJSON_GetArraySize(signal)==2);equals(signal,"id",id);truth(signal,"value",a!=1);}
     numeric(o,"ethercat.state",P4_MASTER_OPERATIONAL);numeric(o,"ethercat.di",0xa5);truth(o,"ethercat.di_valid",true);numeric(o,"ethercat.working_counter",12);numeric(o,"ethercat.expected_working_counter",12);numeric(o,"ethercat.reference_inputs",5);CHECK(!cJSON_GetObjectItemCaseSensitive(get(o,"ethercat"),"reference_mask"));
     for(unsigned a=0;a<3;a++){const cJSON *drive=cJSON_GetArrayItem(slaves,(int)a+3);numeric(drive,"counter",1000+a);numeric(drive,"latch",2000+a);numeric(drive,"control",5);numeric(drive,"velocity",0);numeric(drive,"run_current_ma",m->run_current_ma);CHECK(!cJSON_GetObjectItemCaseSensitive(drive,"kv"));}
-    truth(o,"touch.inertia_enabled",false);truth(o,"touch.coasting",false);truth(o,"touch.stationary",true);
+    equals(o,"touch.drive_mode","handwheel");truth(o,"touch.inertia_enabled",true);
+    truth(o,"touch.coasting",false);truth(o,"touch.stationary",true);
     cJSON_Delete(o);s.view=P4_UI_VIEW_CODE;o=state(&r,m,&s);
     cJSON *program=p4_ui_state_program(&r,m,&s,1000000);CHECK(program);CHECK(cJSON_Compare(program,get(o,"program"),true));cJSON_Delete(program);
     char *raw=cJSON_PrintUnformatted(o);CHECK(raw);CHECK(!strstr(raw,"DO-NOT-SERIALIZE"));CHECK(!strstr(raw,"password"));CHECK(!strstr(raw,"admin_key"));cJSON_free(raw);cJSON_Delete(o);

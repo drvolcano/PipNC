@@ -1549,7 +1549,7 @@ function command(action, data = {}) {
     showError("Ein anderes Fenster bedient die Maschine."); return false;
   }
   if(action==='take_control'&&state?.control_available===false&&!state?.can_control){showError('Bedienfreigabe derzeit nicht verfügbar.','warning');return false;}
-  if(state?.controller?.motion_locked===true&&(['home','jog_start','move','touch_begin','touch_delta','park','probe','probe_check','path_move'].includes(action)||(action==='output'&&data.value!==false)||(action==='touch_release'&&data.coast===true))){showError('Bewegungsstarts gesperrt.','warning');return false;}
+  if(state?.controller?.motion_locked===true&&(['home','jog_start','move','touch_begin','touch_grab','touch_delta','park','probe','probe_check','path_move'].includes(action)||(action==='output'&&data.value!==false)||(action==='touch_release'&&data.coast===true))){showError('Bewegungsstarts gesperrt.','warning');return false;}
   if(window.PipNcControlGate?.busy()&&!['stop','take_control','release_control','jog_stop','touch_release','touch_brake','touch_end','event_ack'].includes(action)){showError('Bedienfreigabe wird aktualisiert.','warning');return false;}
   const bulk=state?.controller?.runtime==='esp32-p4'&&Array.isArray(state.controller.bulk_commands)&&['clear_offsets','clear_offset','slot_zero_all','slot_store','slot_zero','slot_limit','slot_z_guard'].includes(action)&&state.controller.bulk_commands.includes(action);
   const transport=bulk?httpRequestTransport():null;

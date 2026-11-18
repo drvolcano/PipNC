@@ -71,8 +71,9 @@ static bool next_sequence(P4UiSession *s,uint64_t *seq,PipNcDiagnostic *error){
 }
 static bool send(P4UiSession *s,const P4ControlRequest *r,bool release,PipNcDiagnostic *error){uint64_t seq;if(!next_sequence(s,&seq,error))return false;return p4_runtime_control(s->owner_token,seq,r,false,release,error);}
 static bool release_manual(P4UiSession *s,PipNcDiagnostic *error){
-    if(s->manual.kind==P4_UI_MANUAL_NONE||s->manual.released)return true;
-    s->manual.released=true;s->manual.desired_velocity=0.;s->manual.input_until_us=0;remember(s,s->manual.token);
+    if(s->manual.kind==P4_UI_MANUAL_NONE||(s->manual.released&&!s->manual.coasting))return true;
+    s->manual.released=true;s->manual.coasting=false;
+    s->manual.desired_velocity=0.;s->manual.input_until_us=0;remember(s,s->manual.token);
     if(!s->manual.started){clear_manual(s);return true;}
     return send(s,NULL,true,error);
 }
@@ -94,7 +95,7 @@ void p4_ui_commands_tick(P4UiSession *s,const P4RuntimeSnapshot *r,uint64_t now)
     if(s->owner_token[0]&&!p4_runtime_owned(s->owner_token)){memset(s->owner_token,0,sizeof(s->owner_token));s->input_locked=false;clear_manual(s);return;}
     if(s->manual.kind==P4_UI_MANUAL_NONE)return;
     if(r->control.fault||r->control.reference_mask!=7||r->mode!=P4_RUNNING){clear_manual(s);return;}
-    if(s->manual.kind==P4_UI_MANUAL_TOUCH&&s->manual.started&&!s->manual.released&&!s->manual.stopping&&
+    if(s->manual.kind==P4_UI_MANUAL_TOUCH&&!s->manual.handwheel&&s->manual.started&&!s->manual.released&&!s->manual.stopping&&
        s->manual.input_until_us&&s->manual.input_until_us<=now){
         /* Brake the current move. Only contact loss or an explicit release ends the finger's token. */
         s->manual.stopping=true;
@@ -106,7 +107,7 @@ void p4_ui_commands_tick(P4UiSession *s,const P4RuntimeSnapshot *r,uint64_t now)
     if(s->manual.started&&!s->manual.native_id&&r->control.command_id>s->manual.after_command_id&&
        (r->control.mode==P4_CONTROL_VELOCITY||r->control.mode==P4_CONTROL_HOLD))s->manual.native_id=r->control.command_id;
     if(s->manual.started&&s->manual.native_id&&r->control.command_id==s->manual.native_id&&held(r)){
-        if(s->manual.released||s->manual.kind==P4_UI_MANUAL_JOG)clear_manual(s);
+        if(s->manual.released||s->manual.handwheel||s->manual.kind==P4_UI_MANUAL_JOG)clear_manual(s);
         else{s->manual.started=false;s->manual.native_id=0;s->manual.stopping=false;s->manual.sent_velocity=0.;s->manual.desired_velocity=0.;}
     }
 }
@@ -162,9 +163,32 @@ static bool direction_allowed(const P4MachineSettings *m,const P4RuntimeSnapshot
     }
     return true;
 }
+static bool wheel_send(P4UiSession *s,const P4RuntimeSnapshot *r,unsigned action,uint64_t grip,
+                       double displacement,double velocity,uint64_t raw_until,uint64_t until,PipNcDiagnostic *error){
+    P4UiManual *m=&s->manual;
+    P4MachineSettings machine;
+    if(!p4_runtime_machine(&machine)||!machine.motion_config_valid)return fail(error,PIPNC_DIAG_UI_CONFIG_MISSING);
+    const P4AxisSettings *a=&machine.axis[m->axis];
+    P4ControlRequest request={.epoch=s->epoch,.mode=P4_CONTROL_VELOCITY,.axis=m->axis,.id=m->native_id,
+        .velocity_mm_s=velocity,.acceleration=a->acceleration,.deceleration=a->deceleration,.aux_mask=r->control.output.aux_mask,
+        .wheel_action=action,.wheel_grip=grip,.wheel_displacement_mm=displacement,.wheel_input_until_us=raw_until,
+        .wheel_p=m->wheel_p,.wheel_v=m->wheel_v};
+    uint64_t broker,native_id;
+    if(!next_sequence(s,&broker,error)||!p4_runtime_touch_control(s->owner_token,broker,&request,until,&native_id,error))return false;
+    m->started=true;m->native_id=native_id;
+    m->wheel_grip=grip;m->wheel_displacement_mm=displacement;
+    m->desired_velocity=velocity;m->input_until_us=raw_until;
+    m->released=m->coasting=action==P4_WHEEL_COAST;
+    return true;
+}
+static uint64_t touch_deadline(uint64_t now,uint64_t grant,double age){
+    const uint64_t until=now+INPUT_WINDOW_US-(uint64_t)ceil(age*1000.);
+    return grant<until?grant:until;
+}
 static bool touch_delta(P4UiSession *s,const cJSON *j,const P4RuntimeSnapshot *r,uint64_t now,PipNcDiagnostic *error){
-    if(!fields(j,"type,id,action,controller_epoch,token,sequence,delta_mm,dt_ms,age_ms,ticket,velocity_mm_s"))return fail(error,PIPNC_DIAG_UI_TOUCH_SCHEMA);
     P4UiManual *m=&s->manual;const char *token=text(j,"token");uint64_t seq;double age,v,delta,dt;
+    if(!fields(j,m->handwheel?"type,id,action,controller_epoch,token,sequence,delta_mm,dt_ms,age_ms,ticket,velocity_mm_s,displacement_mm":
+        "type,id,action,controller_epoch,token,sequence,delta_mm,dt_ms,age_ms,ticket,velocity_mm_s"))return fail(error,PIPNC_DIAG_UI_TOUCH_SCHEMA);
     if(m->kind!=P4_UI_MANUAL_TOUCH||m->released||!same(token,m->token))return fail(error,PIPNC_DIAG_UI_TOUCH_CONTACT_INVALID);
     if(!integer(j,"sequence",SAFE_INTEGER,&seq)||!seq||seq<=m->sequence||(!m->sequence&&seq!=1))
         return fail(error,PIPNC_DIAG_UI_TOUCH_INPUT_STALE);
@@ -175,7 +199,13 @@ static bool touch_delta(P4UiSession *s,const cJSON *j,const P4RuntimeSnapshot *r
         return fail(error,PIPNC_DIAG_UI_TOUCH_INPUT_STALE);
     (void)delta;(void)dt;
     if(m->stopping)return true; /* Wait for tick to observe HOLD for this motion ID. */
-    uint64_t budget=INPUT_WINDOW_US-(uint64_t)ceil(age*1000.);uint64_t until=now+budget;if(grant<until)until=grant;
+    const uint64_t until=touch_deadline(now,grant,age);
+    if(m->handwheel){
+        double displacement;
+        if(!number(j,"displacement_mm",-1e9,1e9,&displacement))return fail(error,PIPNC_DIAG_UI_TOUCH_SCHEMA);
+        if(!m->started&&!held(r))return fail(error,PIPNC_DIAG_UI_NEW_CONTACT_REQUIRED);
+        return wheel_send(s,r,P4_WHEEL_TRACK,m->wheel_grip,displacement,v,until,until,error);
+    }
     P4MachineSettings machine;if(!p4_runtime_machine(&machine)||!machine.motion_config_valid)return fail(error,PIPNC_DIAG_UI_CONFIG_MISSING);
     const P4AxisSettings *a=&machine.axis[m->axis];v=fmax(-a->max_speed,fmin(a->max_speed,v));
     if(v&&!direction_allowed(&machine,r,m->axis,v>0?1:-1))v=0.;
@@ -221,7 +251,7 @@ bool p4_ui_commands_handle_result(P4UiSession *s,const cJSON *j,uint64_t now,P4S
     if(same(type,"heartbeat")){
         if(!fields(j,"type,jog_token,touch_token,controller_epoch")||!matching_epoch(j,s->epoch))return fail(error,PIPNC_DIAG_UI_HEARTBEAT_EPOCH);
         s->last_heartbeat_us=now;if(!p4_ui_commands_owned(s))return true;
-        if(s->manual.kind!=P4_UI_MANUAL_NONE&&!s->manual.released){const char *name=s->manual.kind==P4_UI_MANUAL_TOUCH?"touch_token":"jog_token";const cJSON *v=get(j,name);if(!cJSON_IsNull(v)&&!cJSON_IsString(v))return fail(error,PIPNC_DIAG_UI_CONTACT_TOKEN_REQUIRED);if(!same(text(j,name),s->manual.token)&&!release_manual(s,error))return false;}
+        if(s->manual.kind!=P4_UI_MANUAL_NONE&&(!s->manual.released||s->manual.coasting)){const char *name=s->manual.kind==P4_UI_MANUAL_TOUCH?"touch_token":"jog_token";const cJSON *v=get(j,name);if(!cJSON_IsNull(v)&&!cJSON_IsString(v))return fail(error,PIPNC_DIAG_UI_CONTACT_TOKEN_REQUIRED);if(!same(text(j,name),s->manual.token)&&!release_manual(s,error))return false;}
         uint64_t seq;if(!next_sequence(s,&seq,error))return false;return p4_runtime_control(s->owner_token,seq,NULL,true,false,error);
     }
     if(!same(type,"command")||!s->authenticated||s->observer)return fail(error,PIPNC_DIAG_UI_OBSERVER);
@@ -272,7 +302,21 @@ bool p4_ui_commands_handle_result(P4UiSession *s,const cJSON *j,uint64_t now,P4S
     if(same(action,"touch_release")||same(action,"touch_brake")||same(action,"touch_end")||same(action,"jog_stop")){
         if(!fields(j,"type,id,action,controller_epoch,token,coast,ticket,age_ms"))return fail(error,PIPNC_DIAG_UI_CONTACT_RELEASE_SCHEMA);
         if(!same(text(j,"token"),s->manual.token))return true;
-        bool coast=false;if(get(j,"coast")&&(!boolean(j,"coast",&coast)||coast))return fail(error,PIPNC_DIAG_UI_COAST_UNSUPPORTED);
+        bool coast=false;if(get(j,"coast")&&!boolean(j,"coast",&coast))return fail(error,PIPNC_DIAG_UI_COAST_UNSUPPORTED);
+        if(coast){
+            P4UiManual *m=&s->manual;
+            if(!same(action,"touch_release")||!m->handwheel)return fail(error,PIPNC_DIAG_UI_COAST_UNSUPPORTED);
+            if(m->released)return true;
+            const uint64_t grant=grant_until(s,j,now);
+            double age;
+            if(m->started&&!s->input_locked&&r.core_state==P4_CORE_RUN&&
+               r.control.command_id==m->native_id&&r.control.mode==P4_CONTROL_VELOCITY&&
+               grant&&number(j,"age_ms",0,80,&age)&&motion_ready(s,&r,now,false,error)){
+                const uint64_t until=touch_deadline(now,grant,age);
+                return wheel_send(s,&r,P4_WHEEL_COAST,m->wheel_grip,m->wheel_displacement_mm,
+                                  m->desired_velocity,m->input_until_us,until,error);
+            }
+        }
         return release_manual(s,error);
     }
     if(same(action,"touch_delta")){if(s->input_locked||r.core_state!=P4_CORE_RUN)return fail(error,PIPNC_DIAG_UI_MOTION_LOCKED);if(!motion_ready(s,&r,now,false,error))return false;return touch_delta(s,j,&r,now,error);}
@@ -289,11 +333,30 @@ bool p4_ui_commands_handle_result(P4UiSession *s,const cJSON *j,uint64_t now,P4S
     }
     if(s->input_locked||r.core_state!=P4_CORE_RUN)return fail(error,PIPNC_DIAG_UI_MOTION_LOCKED);
     if(!motion_ready(s,&r,now,same(action,"home"),error))return false;
+    if(same(action,"touch_grab")){
+        P4UiManual *m=&s->manual;
+        const uint64_t grant=grant_until(s,j,now);
+        double age;
+        if(!fields(j,"type,id,action,controller_epoch,token,ticket,age_ms")||!m->handwheel||!m->coasting||
+           !same(text(j,"token"),m->token)||r.control.command_id!=m->native_id||r.control.mode!=P4_CONTROL_VELOCITY||
+           !grant||!number(j,"age_ms",0,80,&age)||m->wheel_grip>=SAFE_INTEGER)return fail(error,PIPNC_DIAG_UI_NEW_CONTACT_REQUIRED);
+        const uint64_t until=touch_deadline(now,grant,age);
+        return wheel_send(s,&r,P4_WHEEL_TRACK,m->wheel_grip+1,0.,0.,until,until,error);
+    }
     if(same(action,"home")){if(!fields(j,"type,id,action,controller_epoch")||s->manual.kind!=P4_UI_MANUAL_NONE)return fail(error,PIPNC_DIAG_UI_HOME_CONTACT_ACTIVE);P4ControlRequest request={.epoch=s->epoch,.mode=P4_CONTROL_HOME,.axis=-1};return send(s,&request,false,error);}
     if(same(action,"touch_begin")||same(action,"jog_start")){
         int a=axis(j);const char *token=text(j,"token");bool touch=same(action,"touch_begin");
-        if(!fields(j,touch?"type,id,action,controller_epoch,axis,token,ticket,drive_mode":"type,id,action,controller_epoch,axis,token,direction,speed")||a<0||!token_valid(token)||used(s,token)||s->manual.kind!=P4_UI_MANUAL_NONE||!held(&r))return fail(error,PIPNC_DIAG_UI_NEW_CONTACT_REQUIRED);
-        if(touch){if(!same(text(j,"drive_mode"),"velocity")||!grant_until(s,j,now))return fail(error,PIPNC_DIAG_UI_TOUCH_GRANT_EXPIRED);s->manual=(P4UiManual){.kind=P4_UI_MANUAL_TOUCH,.axis=a};snprintf(s->manual.token,sizeof(s->manual.token),"%s",token);return true;}
+        if(!fields(j,touch?"type,id,action,controller_epoch,axis,token,ticket,drive_mode,p,v":"type,id,action,controller_epoch,axis,token,direction,speed")||a<0||!token_valid(token)||used(s,token)||s->manual.kind!=P4_UI_MANUAL_NONE||!held(&r))return fail(error,PIPNC_DIAG_UI_NEW_CONTACT_REQUIRED);
+        if(touch){
+            const char *mode=text(j,"drive_mode");
+            const bool wheel=same(mode,"handwheel");
+            double p=0.,v=1.;
+            if(!grant_until(s,j,now))return fail(error,PIPNC_DIAG_UI_TOUCH_GRANT_EXPIRED);
+            if(wheel?(!number(j,"p",0.,P4_WHEEL_P_MAX,&p)||!number(j,"v",0.,1.,&v)):
+                (!same(mode,"velocity")||get(j,"p")||get(j,"v")))return fail(error,PIPNC_DIAG_UI_TOUCH_SCHEMA);
+            s->manual=(P4UiManual){.kind=P4_UI_MANUAL_TOUCH,.axis=a,.handwheel=wheel,.wheel_grip=1,.wheel_p=p,.wheel_v=v};
+            snprintf(s->manual.token,sizeof(s->manual.token),"%s",token);return true;
+        }
         double direction,speed;P4MachineSettings machine;p4_runtime_machine(&machine);
         if(!number(j,"direction",-1,1,&direction)||(direction!=1.&&direction!=-1.)||!number(j,"speed",.1,machine.axis[a].max_speed,&speed))return fail(error,PIPNC_DIAG_UI_JOG_PARAMETERS);
         if(!direction_allowed(&machine,&r,a,direction>0?1:-1))return fail_axis(error,PIPNC_DIAG_UI_DIRECTION_LIMIT,a);
