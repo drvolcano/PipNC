@@ -19,7 +19,7 @@ function harness(controller=metadata){
   const c=createContext({state:{controller:structuredClone(controller),can_control:true},socket,controllerEpoch:'A',commandId:0,
     lastStateAt:1000,pending:new Map(),queries:new Map(),httpCommands:new Map(),activeJog:null,
     WebSocket:{OPEN:1},AbortController,TextDecoder,performance:{now:()=>time},stateDisplay:{syncing:()=>sync},
-    connectionNotice:{set(){}},diagnosticViews:{accept(){},reset(){}},syncDiagnosticView(){},diagnosticViewMatches:()=>false,
+    connectionNotice:{set(){}},diagnosticViews:{reset(){}},syncDiagnosticView(){},diagnosticViewMatches:()=>false,
     $:id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);},
     setTimeout:(fn,ms)=>{timers.set(++timerId,{fn,ms});return timerId;},clearTimeout:id=>timers.delete(id),
     window:{PipNcTouch:{commandSent:(...args)=>ack.push(['sent',...args]),acknowledged:(...args)=>ack.push(['ack',...args]),end:()=>ack.push(['end'])},
@@ -161,12 +161,12 @@ test('HTTP timeout aborts only that request and never retries or starts motion',
   [...h.timers.values()][0].fn();await rejected;await settle();assert.equal(h.http[0].options.signal.aborted,true);
   assert.equal(h.http.length,1);assert.equal(h.ws.length,0);assert.equal(h.c.queries.size,0);
 });
-test('read payload wait is bound to its actual exchange; HTTP409 ends it without closing or retrying the socket',async()=>{
-  const h=harness(),events=[];h.c.diagnosticViews.payload=(...args)=>events.push(args);
+test('HTTP409 releases the pending read without closing or retrying the socket',async()=>{
+  const h=harness();
   const result=h.c.request('settings_read'),rejected=assert.rejects(result,/409/);await settle();
-  assert.deepEqual(events.map(args=>[args[0],args[4]]),[['settings_read',true]]);
+  assert.equal(h.c.queries.get('request-1').action,'settings_read');
   await h.answer(0,{},409);await rejected;
-  assert.deepEqual(events.map(args=>[args[0],args[4]]),[['settings_read',true],['settings_read',false]]);assert.equal(h.c.socket.closeCount,0);assert.equal(h.http.length,1);assert.equal(h.ws.length,0);
+  assert.equal(h.c.queries.size,0);assert.equal(h.c.socket.closeCount,0);assert.equal(h.http.length,1);assert.equal(h.ws.length,0);
 });
 test('uncertain start/resume transport outcomes stop and withdraw only the bound connection once',async()=>{
   for(const action of ['program_start','program_resume'])for(const failure of ['timeout','network','http','json','mismatch']){

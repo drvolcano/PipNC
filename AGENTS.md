@@ -28,7 +28,8 @@ Verdrahtung und Schrittmotortreiber nur bei einem ausdrücklichen Bezug laden.
   erzeugt GEN/CODE-Vorschauen. Der native Kern plant und fährt die tatsächliche
   Bahn. Basisdaten, Seitenzusätze und große Dateien haben getrennte Datenpfade.
 - CAT zeigt Bus- und Klemmenwerte, CORE die Steuerung. Die zentrale Statuszeile
-  trägt Maschinen-, Ablauf-, Verbindungs- und Ladehinweise in Bedienersprache.
+  zeigt Maschinenzustand, Abläufe und die Verbindung zur Maschine in
+  Bedienersprache. Ein Seitenwechsel erzeugt dort keine Meldung.
   Dafür gibt es ausschließlich das vorhandene Meldungsfeld neben Online/Offline.
   „Kein Ablauf aktiv“ ist der neutrale Leerlauftext für das sonst leere Feld.
   Layout und Brackets bleiben auch bei wechselndem Status stabil. HLP ist eine Befehlsreferenz.

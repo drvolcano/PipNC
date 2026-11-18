@@ -895,37 +895,35 @@ const httpCommands=new Map();
 const observerOnly=new URLSearchParams(location.search).get('observe')==='1';
 const pending = new Map();
 function createConnectionNotice({timer,clearTimer,visible,paint,recovered=()=>{}}){
-  const reasons=new Set();let pending=null,phase=null,generation=0,shown=false;
+  let waiting=false,pending=null,phase=null,generation=0,shown=false;
   let transportStable=true,transportRecovery=null,transportGeneration=0;
   function cancel(){generation++;if(pending!==null)clearTimer(pending);pending=null;phase=null;}
   function refresh(){
     if(!visible()){cancel();shown=false;paint(false);return;}
-    const next=reasons.size?'show':'hide';
+    const next=waiting?'show':'hide';
     if((next==='show'&&shown)||(next==='hide'&&!shown)){cancel();return;}
     if(phase===next)return;
     cancel();phase=next;const token=generation;
     pending=timer(()=>{if(token!==generation)return;pending=null;phase=null;
-      if(visible()&&!!reasons.size===(next==='show')){shown=next==='show';paint(shown);}
+      if(visible()&&waiting===(next==='show')){shown=next==='show';paint(shown);}
     },next==='show'?100:500);
   }
-  return {set(reason,waiting){
-    if(reason==='transport'){
-      if(waiting){transportStable=false;transportGeneration++;if(transportRecovery!==null)clearTimer(transportRecovery);transportRecovery=null;}
-      else if(!transportStable&&transportRecovery===null){
-        const token=transportGeneration;
-        transportRecovery=timer(()=>{if(token!==transportGeneration)return;transportRecovery=null;transportStable=true;recovered();},500);
-      }
+  return {set(next){
+    if(next){transportStable=false;transportGeneration++;if(transportRecovery!==null)clearTimer(transportRecovery);transportRecovery=null;}
+    else if(!transportStable&&transportRecovery===null){
+      const token=transportGeneration;
+      transportRecovery=timer(()=>{if(token!==transportGeneration)return;transportRecovery=null;transportStable=true;recovered();},500);
     }
-    const changed=waiting?!reasons.has(reason):reasons.has(reason);if(!changed)return;
-    if(waiting)reasons.add(reason);else reasons.delete(reason);refresh();
+    if(waiting===next)return;
+    waiting=next;refresh();
   },refresh,transportFresh:()=>transportStable,
-  text:()=>shown?(!transportStable?'Verbinde …':'Ansicht wird geladen …'):'',
+  text:()=>shown&&!transportStable?'Verbinde …':'',
   reset(){
-    reasons.clear();cancel();transportGeneration++;if(transportRecovery!==null)clearTimer(transportRecovery);transportRecovery=null;
+    waiting=false;cancel();transportGeneration++;if(transportRecovery!==null)clearTimer(transportRecovery);transportRecovery=null;
     shown=false;paint(false);
   }};
 }
-function createDiagnosticViews({send,notice}){
+function createDiagnosticViews({send}){
   let current=null,serial=0;
   function matches(page,next,attempt){
     return !!current&&current.page===page&&current.attempt===attempt&&current.epoch===next?.controller?.epoch&&
@@ -933,22 +931,15 @@ function createDiagnosticViews({send,notice}){
       (page==='cat'?Array.isArray(next.ethercat?.slaves):page==='core'?!!next.core&&typeof next.core==='object':true);
   }
   return {select(page,attempt,epoch,enabled){
-    if(!enabled){current=null;notice.set('view',false);notice.set('payload',false);return;}
+    if(!enabled){current=null;return;}
     if(current?.page===page&&current.attempt===attempt&&current.epoch===epoch)return;
-    notice.set('view',false);notice.set('payload',false);current={page,attempt,epoch,id:++serial,payloads:new Set()};
+    current={page,attempt,epoch,id:++serial};
     send(attempt,{type:'view',page,view_id:current.id,controller_epoch:epoch});
-    notice.set('view',page!=='none');
-  },matches,accept(next,attempt){if(current&&matches(current.page,next,attempt))notice.set('view',false);},
-  payload(action,id,attempt,epoch,waiting){
-    const page={settings_read:'par',network_read:'par',tools_read:'tools'}[action];
-    if(!page||!current||current.page!==page||current.attempt!==attempt||current.epoch!==epoch)return;
-    if(waiting)current.payloads.add(id);else current.payloads.delete(id);
-    notice.set('payload',current.payloads.size>0);
-  },reset(){current=null;notice.set('view',false);notice.set('payload',false);}};
+  },matches,reset(){current=null;}};
 }
 const connectionNotice=createConnectionNotice({timer:(fn,ms)=>setTimeout(fn,ms),clearTimer:id=>clearTimeout(id),
   visible:()=>!document.hidden,paint:()=>renderStatus(),recovered:()=>{paintConnectionLabels();renderStatus();}});
-const diagnosticViews=createDiagnosticViews({notice:connectionNotice,send:(attempt,message)=>attempt.send(JSON.stringify(message))});
+const diagnosticViews=createDiagnosticViews({send:(attempt,message)=>attempt.send(JSON.stringify(message))});
 function syncDiagnosticView(){
   const views={memory:'pos',gcode:'code',tools:'tools',settings:'par',diagnostic:'cat',core:'core'};
   const page=document.hidden?'none':views[activePage]??'none';
@@ -1253,7 +1244,7 @@ function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='m
     if(motion?.text)add(motion.text,'warning','global','limit','stop');
     if(state.message)add(nativeMessage(state.message),'info','global','machine');
   }
-  if(state&&fresh&&connection)add(connection,'info','global','loading');
+  if(state&&fresh&&connection)add(connection,'info','global','connecting');
   if(receipt?.text)add(receipt.text,receipt.level??'warning','global',receipt.code??'storage-cleanup',null,{priority:1});
   for(const item of local)if(item?.text)add(item.text,item.level??(item.warning?'warning':'info'),'local',item.code??'local');
   candidates.sort((a,b)=>b.rank-a.rank||(b.priority??0)-(a.priority??0)||(a.scope==='global'?0:1)-(b.scope==='global'?0:1));
@@ -1459,7 +1450,7 @@ function isConnected() { return socket?.readyState === WebSocket.OPEN; }
 function isFresh() { return !(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)&&isConnected() && performance.now() - lastStateAt < freshnessWindow(state); }
 function controls() {
   const connected = isFresh(), control = connected && !stateDisplay.syncing() && state?.can_control && !window.PipNcControlGate?.busy();
-  connectionNotice.set('transport',!(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)&&(!connected||stateDisplay.syncing()));
+  connectionNotice.set(!(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)&&(!connected||stateDisplay.syncing()));
   paintConnectionLabels(connected);
   const limitsReady=state?.motion_limits_ready!==false;
   const displayFresh=connected&&!stateDisplay.syncing();
@@ -1607,7 +1598,6 @@ function requestNow(action,data={}) {
   if(http&&!transport)return Promise.reject(new Error('Dateikanal noch nicht verfügbar. Bitte aktuellen Zustand abwarten.'));
   const id='request-'+(++commandId);
   const epoch=controllerEpoch,attempt=socket,abort=http?new AbortController():null;
-  diagnosticViews.payload?.(action,id,attempt,epoch,true);
   return new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>failRequestTransport(id,attempt,epoch,new Error('Anfrage nicht bestätigt. Bitte erneut laden.')),http?transport.timeout:15000);
     const receiptResource=action==='settings_save'?'machine':action==='network_save'?'network':action==='tools_save'?'tools':['program_save','program_delete'].includes(action)?'program:'+data.name:null;
@@ -1615,7 +1605,7 @@ function requestNow(action,data={}) {
     const message={type:'request',id,action,data,controller_epoch:epoch};
     if(http)sendHttpMessage(message,transport,attempt,epoch,abort.signal);
     else attempt.send(JSON.stringify(message));
-  }).finally(()=>diagnosticViews.payload?.(action,id,attempt,epoch,false));
+  });
 }
 function httpRequestTransport(){
   const c=state?.controller;
@@ -1787,7 +1777,7 @@ function render(next) {
     socket.send(JSON.stringify({type:'ready', ui_version:uiVersion, mode:state.mode,controller_epoch:controllerEpoch}));
     readyMode = readyKey;
   }
-  syncDiagnosticView();diagnosticViews.accept(next,socket);
+  syncDiagnosticView();
   window.PipNcPrograms?.updateState(next,{details:isFresh()&&!stateDisplay.syncing()&&diagnosticViewMatches('code')});
   if (activeJog && !state.busy && pending.size === 0) {
     activeJog.button.classList.remove("held"); activeJog = null;
@@ -1959,7 +1949,7 @@ function connect() {
     if(attempt!==socket)return;
     clearTimeout(connectTimeout);
     readyMode = null;
-    diagnosticViews.reset();if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)connectionNotice.reset();else connectionNotice.set('transport',true);
+    diagnosticViews.reset();if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)connectionNotice.reset();else connectionNotice.set(true);
     for(const query of queries.values()){clearTimeout(query.timer);query.abort?.();query.reject(new Error('Verbindung getrennt. Bitte erneut versuchen.'));}queries.clear();
     abortHttpCommands();
     window.PipNcTouch?.end(false);
