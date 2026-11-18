@@ -97,7 +97,8 @@ test('a stale GUI is shown as a fault in the status field and can reload on dema
   context.isFresh=()=>false;context.uiReloadRequired=true;context.location={reload(){reloads++;}};
   context.renderStatus();
   const message=nodes.get('message');
-  assert.equal(nodes.get('mode').textContent,'Offline');
+  assert.equal(nodes.get('mode').textContent,'Veraltet');
+  assert.equal(nodes.get('mode').dataset.connection,'stale');
   assert.equal(message.textContent,'GUI veraltet · Seite neu laden');
   assert.equal(message.dataset.level,'error');assert.ok(message.classes.has('error'));
   assert.equal(message.role,'button');assert.equal(message.tabIndex,0);assert.equal(reloads,0);

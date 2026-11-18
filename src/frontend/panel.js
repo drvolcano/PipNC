@@ -1782,11 +1782,12 @@ function render(next) {
 }
 function paintConnectionLabels(online) {
   const indicator=$('mode');
-  const text=online?'Online':'Offline';
+  const stale=typeof uiReloadRequired!=='undefined'&&uiReloadRequired;
+  const text=stale?'Veraltet':online?'Online':'Offline';
   if(indicator.textContent!==text)indicator.textContent=text;
-  indicator.dataset.connection=online?'online':'offline';
-  if(online)indicator.title='';
-  else if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)indicator.title='Seite neu laden.';
+  indicator.dataset.connection=stale?'stale':online?'online':'offline';
+  if(stale)indicator.title='Seite neu laden.';
+  else if(online)indicator.title='';
 }
 function paintState() {
   if(!state)return;
