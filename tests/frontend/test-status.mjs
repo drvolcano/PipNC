@@ -38,7 +38,7 @@ test('identical errors are displayed once',()=>{const text='Anfrage fehlgeschlag
 test('no notices leak an HTML interpretation',()=>{assert.equal(resolve({},[{text:'<img src=x>',level:'critical'}])[0].text,'<img src=x>');});
 let statusNow=0;
 const nodes=new Map();const node=()=>{const classes=new Set();return {textContent:'',title:'',dataset:{},classes,setAttribute(name,value){this[name]=value;},classList:{toggle(name,on){on?classes.add(name):classes.delete(name);}}};};
-Object.assign(context,{state,motionNotice:null,limitSuppression:null,performance:{now:()=>statusNow},statusError:null,activePage:'manual',touchStatus:null,programStatus:null,isFresh:()=>true,renderDiagnostics(){},$:id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}});
+Object.assign(context,{state,motionNotice:null,limitSuppression:null,lastReportedLimit:null,performance:{now:()=>statusNow},statusError:null,activePage:'manual',touchStatus:null,programStatus:null,isFresh:()=>true,renderDiagnostics(){},$:id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}});
 runInContext(source.slice(source.indexOf('function showError('),source.indexOf('function mountDiagnostics(')),context);
 runInContext(source.slice(source.indexOf('function paintConnectionLabels('),source.indexOf('function paintState(')),context);
 test('native homing names the current phase in amber without masking a fault',()=>{
@@ -58,6 +58,21 @@ test('the activity color is cleared when a program pauses and returns when it re
   for(const [status,level] of [['running','active'],['pausing','active'],['paused','info'],['running','active']]){
     context.state.program.status=status;context.renderStatus();assert.equal(message.dataset.level,level);
   }
+  context.state=state;
+});
+test('one native step selects the status text and a fault replaces stale activity',()=>{
+  const primary={message:{id:9004},severity:'info',source:'runtime'};
+  const controller={runtime:'esp32-p4',ui_version:12,diagnostics:{state:'busy',primary}};
+  context.state={...state,operation:'home',busy:true,controller,program:{run_id:'fixture',status:'running',progress_percent:42}};
+  const message=nodes.get('message');
+  for(const [step,axis,text] of [[25,'Z','Referenziere Z · Schalter suchen'],[22,'Y','Referenziere Y · Freifahren'],
+    [26,'X','Referenziere X · Schalter abbremsen'],[29,'X','Tippe X'],[30,'Y','Bremse Y'],[31,'Z','Fahrgrenze Z erreicht']]){
+    Object.assign(primary,{step,axis});context.renderStatus();assert.equal(message.textContent,text);assert.equal(message.dataset.level,'active');
+  }
+  delete primary.axis;context.state.operation='program';primary.step=14;
+  context.renderStatus();assert.equal(message.textContent,'G-Code pausiert · 42 %');assert.equal(message.dataset.level,'info');
+  Object.assign(primary,{step:8,severity:'critical',message:{id:1014}});
+  context.renderStatus();assert.equal(message.textContent,'EtherCAT-Kabelverbindung fehlt.');assert.equal(message.dataset.level,'critical');
   context.state=state;
 });
 test('an OTA reports firmware activity instead of a machine job',()=>{
@@ -110,6 +125,26 @@ test('request errors do not vanish on subsequent state renders',()=>{context.sho
 test('reference prerequisites are scoped to motion pages and do not appear in CAT or other editors',()=>{context.statusError=null;for(const page of ['manual','touch','gcode','memory','programs','settings','diagnostic','core','tools','help']){context.activePage=page;context.renderStatus();assert.equal(nodes.get('message').textContent.includes('Referenz fehlt'),['manual','touch','gcode','memory'].includes(page));}});
 test('limit toast is red, identifies exact bound, and expires after four seconds',()=>{context.state={...state,referenced:{X:true,Y:true,Z:true}};statusNow=0;context.recordMotionLimit({axis:'X',direction:1,boundary:400,kind:'native'},true);assert.match(nodes.get('message').textContent,/X.*400 mm erreicht/);assert.ok(nodes.get('message').classes.has('motion-limit'));statusNow=4001;context.renderStatus();assert.ok(!nodes.get('message').classes.has('motion-limit'));});
 test('reverse immediately clears a limit toast and ignores an in-flight old report',()=>{statusNow=5000;context.recordMotionLimit({axis:'Z',direction:-1,boundary:23.5,kind:'test'},true);context.motionIntent({axis:'Z',direction:1});assert.equal(context.motionNotice,null);context.recordMotionLimit({axis:'Z',direction:-1,boundary:23.5,kind:'test'});assert.equal(context.motionNotice,null);assert.ok(!nodes.get('message').classes.has('motion-limit'));});
+test('repeating the same limit frame does not reset the display timeout',()=>{
+  const limit={axis:'Y',direction:1,boundary:23.5,kind:'native'};
+  statusNow=6000;context.recordMotionLimit(limit);assert.equal(context.motionNotice.expires,10000);
+  statusNow=10001;context.recordMotionLimit(limit);context.renderStatus();assert.ok(!nodes.get('message').classes.has('motion-limit'));
+  context.recordMotionLimit(null);context.recordMotionLimit(limit);assert.equal(context.motionNotice.expires,14001);
+  context.motionNotice=null;context.lastReportedLimit=null;
+});
+test('a rejected jog or finite move at a software limit times out without hiding genuine faults',()=>{
+  Object.assign(context,{socket:{},queries:new Map(),pending:new Map(),activeJog:null});
+  runInContext(source.slice(source.indexOf('function acceptedWriteReceipt('),source.indexOf('function failRequestTransport(')),context);
+  context.state={...state,referenced:{X:true,Y:true,Z:true}};
+  for(const id of [20043,20047]){
+    context.receiveReply({type:'error',message:{id,params:{axis:0}}},context.socket);
+    const message=nodes.get('message');assert.match(message.textContent,/Fahrgrenzen/);assert.equal(message.dataset.level,'warning');
+    statusNow+=4001;context.renderStatus();assert.equal(message.textContent,'Kein Ablauf aktiv');
+  }
+  context.receiveReply({type:'error',message:{id:2059}},context.socket);
+  statusNow+=4001;context.renderStatus();assert.match(nodes.get('message').textContent,/Fahrgrenze wird nicht eingehalten/);
+  context.statusError=null;
+});
 test('critical system storage error is visible even with Simulator selected',()=>{const list=resolve({mode:'simulation',system:{storage:{level:'critical',message:'Systemspeicher voll'}}});assert.equal(list[0].code,'storage');assert.equal(list[0].level,'critical');});
 test('an unused errored drive does not label the whole EtherCAT adapter locked',()=>{const list=resolve({capabilities:{manual_unreferenced:true},controller:{id:'ethercat',label:'EtherCAT',diagnostics:{connected:true,state:'ready'}},ethercat:{fresh:true,slaves:[{status:1},{status:32781}]}});assert.ok(!list.some(x=>['fault','usb'].includes(x.code)));assert.match(list[0].text,/ohne Referenz/);});
 test('pending EtherCAT acknowledgement shows progress instead of the previous fault',()=>{const result=resolve({operation:'recover',busy:true,message:'Antriebsfehler werden quittiert.',capabilities:{recover:true},controller:{id:'ethercat',diagnostics:{connected:true,state:'fault',fault_event:{kind:'motion',message:'Z · 0x000D'}}}});assert.equal(result[0].code,'recover');assert.match(result[0].text,/werden quittiert/);});

@@ -190,12 +190,13 @@ int p4_control_request(P4Control *c,const P4ControlRequest *r){
         if(!r->id||r->axis!=-1||r->aux_mask)return trip(c,p4_message(P4_MSG_CONTROL_HOME_INVALID),-1);
         if(r->id==c->home.id){
             if(r->id!=c->command_id||(!c->home.active&&(c->home.phase!=HOME_COMPLETE||!stationary(c))))return trip(c,p4_message(P4_MSG_CONTROL_HOME_ID),-1);
+            if(!c->home.active){c->deadline_us=r->deadline_us;return 0;}
         }
         else{
             if(r->id<=c->command_id||!stationary(c)||c->input.actual_aux_mask||c->output.aux_mask)return trip(c,p4_message(P4_MSG_CONTROL_HOME_BUSY),-1);
             double actual[3];for(unsigned a=0;a<3;a++){actual[a]=raw_mm(c,a);c->motion[a].config.work_limits_enabled=false;c->motion[a].config.block_negative=false;}
             if(homing_start(&c->home,c->motion,r->id,actual,(uint8_t)c->reference_inputs)<0)return trip(c,p4_message(P4_MSG_CONTROL_HOME_INVALID),-1);
-            c->homing_error=p4_message(P4_MSG_NONE);c->command_id=r->id;c->enable_mask=1U<<c->home.axis;
+            c->homing_error=p4_message(P4_MSG_NONE);c->command_id=r->id;c->enable_mask=1U<<c->home.axis;c->finished=false;
         }
         c->mode=P4_CONTROL_HOME;c->axis=-1;
     }else if(r->mode==P4_CONTROL_HOLD){
@@ -229,6 +230,7 @@ int p4_control_request(P4Control *c,const P4ControlRequest *r){
             c->absolute_target=r->target_count;
         }
         c->command_id=r->id;c->mode=r->mode;c->axis=r->axis;c->finished=false;
+        c->manual_step=r->mode==P4_CONTROL_VELOCITY&&r->velocity_mm_s==0.?P4_PHASE_MANUAL_BRAKING:P4_PHASE_MANUAL_DRIVING;
     }else if(r->mode==P4_CONTROL_PROGRAM||r->mode==P4_CONTROL_EVENT_ACK){
         if(!c->events||!r->id||r->id!=c->events->id||r->aux_mask||r->axis!=-1||c->home.reference_mask!=7||c->enable_mask!=7)return trip(c,p4_message(P4_MSG_CONTROL_PROGRAM_ID),-1);
         if(r->mode==P4_CONTROL_EVENT_ACK){
@@ -377,9 +379,15 @@ int p4_control_step(P4Control *c,const P4ControlInput *in,P4ControlOutput *out){
     else{
         int axis=c->home.active?c->home.axis:c->axis;
         if(axis>=0&&(c->enable_mask&(1U<<axis))){
-            MotionAxis *m=&c->motion[axis];motion_step(m,raw_mm(c,(unsigned)axis),dt,ready[axis]);
+            MotionAxis *m=&c->motion[axis];const double previous_speed=fabs(m->ramp_velocity);
+            motion_step(m,raw_mm(c,(unsigned)axis),dt,ready[axis]);
             if(m->fault){trip(c,m->fault_kind==MOTION_FAULT_FOLLOWING?p4_message(P4_MSG_CONTROL_FOLLOWING_ERROR):m->fault_kind==MOTION_FAULT_CYCLE?p4_message(P4_MSG_CONTROL_CYCLE_GAP):p4_message(P4_MSG_CONTROL_MOTION_INVALID),axis);goto output;}
-            if(!c->home.active&&m->finished){c->mode=P4_CONTROL_HOLD;c->axis=-1;c->finished=true;}
+            if(!c->home.active){
+                const bool limited=m->limited&&m->ramp_velocity==0.&&m->output_velocity==0.;
+                const bool braking=(m->mode==MOTION_VELOCITY&&m->target_velocity==0.)||fabs(m->ramp_velocity)<previous_speed;
+                c->manual_step=limited?P4_PHASE_MANUAL_LIMIT:braking?P4_PHASE_MANUAL_BRAKING:P4_PHASE_MANUAL_DRIVING;
+                if(m->finished){c->mode=P4_CONTROL_HOLD;c->axis=-1;c->finished=true;}
+            }
         }
     }
 output:
@@ -498,9 +506,12 @@ void p4_control_snapshot(const P4Control *c,P4ControlSnapshot *s){
     if(!s)return;
     memset(s,0,sizeof(*s));if(!c)return;
     s->epoch=c->epoch;s->request_sequence=c->sequence;s->command_id=c->command_id;s->sample_us=c->sample_us;s->deadline_us=c->deadline_us;
-    s->mode=c->mode;s->axis=c->axis;s->fault_axis=c->fault_axis;s->recovery_phase=c->recovery_phase;s->configured=c->configured;s->fault=c->fault;s->finished=c->finished;
+    s->mode=c->mode;s->axis=c->home.active?c->home.axis:c->axis;s->fault_axis=c->fault_axis;s->recovery_phase=c->recovery_phase;s->configured=c->configured;s->fault=c->fault;s->finished=c->finished;
     s->stop_confirmed=c->stop_confirmed;s->recovery_active=c->recovery_active;s->program_attached=c->events!=NULL;s->error=c->error;
     s->homing_phase=homing_phase(c->home.phase);s->homing_error=c->homing_error;s->recovery_error=c->recovery_error;
+    if(c->fault)s->status_step=P4_PHASE_FAULT;
+    else if(c->home.active)s->status_step=s->homing_phase;
+    else if(c->mode==P4_CONTROL_VELOCITY||c->mode==P4_CONTROL_ABSOLUTE)s->status_step=c->manual_step;
     s->reference_mask=c->home.reference_mask;s->enable_mask=c->enable_mask;s->reference_inputs=c->reference_inputs;s->output=c->output;s->limits_revision=c->limits_revision;
     s->work_enabled=c->config.work_enabled;s->work_limits.revision=c->limits_revision;s->work_limits.z_guard=c->config.work.z_guard;
     for(unsigned a=0;a<3;a++){s->work_limits.min_count[a]=c->work_min_count[a];s->work_limits.max_count[a]=c->work_max_count[a];}
@@ -526,4 +537,6 @@ void p4_control_snapshot(const P4Control *c,P4ControlSnapshot *s){
         s->program_total_seconds=p->total_known?p->total+(c->events?c->events->total_dwell_seconds:0.):NAN;
         s->program_progress_mm=p->progress;s->program_piece_progress_mm=p->piece_s;
         if(p->fault)s->program_error=p->error;}
+    if(!s->status_step&&s->program_active)
+        s->status_step=s->program_paused&&s->program_phase!=P4_PHASE_M0?P4_PHASE_PAUSED:s->program_phase;
 }

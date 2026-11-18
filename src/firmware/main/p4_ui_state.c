@@ -145,6 +145,11 @@ static void program(Json *j,cJSON *out,const P4RuntimeSnapshot *r,
     null(j,p,"elapsed_active_seconds");} /* No active-time clock in this snapshot. */
     const double total=matched?c->program_total_seconds:r->program_estimated_seconds;
     bool total_known=!loading&&r->program_id&&isfinite(total)&&total>=0.;
+    double progress=NAN;
+    if(complete)progress=100.;
+    else if(matched&&!failed&&c->program_active&&c->program_total_known&&isfinite(total)&&total>0.&&isfinite(c->program_elapsed_seconds))
+        progress=fmin(99.,fmax(0.,floor(c->program_elapsed_seconds/total*100.)));
+    number(j,p,"progress_percent",progress);
     if(details){boolean(j,p,"rolling",matched&&c->program_streaming);
     boolean(j,p,"total_plan_known",total_known);
     if(matched&&c->program_streaming)number(j,p,"buffered_seconds",c->program_buffered_seconds);else null(j,p,"buffered_seconds");
@@ -336,7 +341,12 @@ cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSe
     boolean(&j,out,"hardware_connected",connected);point(&j,out,"absolute",absolute,pose);point(&j,out,"relative",relative,pose);point(&j,out,"work_offset",offset,motion);
     cJSON *refs=object(&j,out,"referenced");for(unsigned a=0;a<3;a++)boolean(&j,refs,axes[a],pose&&(c->reference_mask&(1U<<a))!=0);
     boolean(&j,out,"busy",busy);if(op)string(&j,out,"operation",op);else null(&j,out,"operation");
-    if(op&&same(op,"home")){cJSON *h=object(&j,out,"homing_phase");null(&j,h,"axis");number(&j,h,"phase",c->homing_phase);}else null(&j,out,"homing_phase");
+    const char *active_axis=c->axis>=0&&c->axis<3?axes[c->axis]:NULL;
+    if(op&&same(op,"home")){
+        cJSON *h=object(&j,out,"homing_phase");
+        if(active_axis)string(&j,h,"axis",active_axis);else null(&j,h,"axis");
+        number(&j,h,"phase",c->homing_phase);
+    }else null(&j,out,"homing_phase");
     boolean(&j,out,"spindle",(b->outputs[0]&(1U<<P4_MASTER_AUX_SHIFT))!=0);boolean(&j,out,"coolant",(b->outputs[0]&(2U<<P4_MASTER_AUX_SHIFT))!=0);
     double norm=0.;for(unsigned a=0;a<3;a++)norm=hypot(norm,c->output_velocity[a]);number(&j,out,"speed",pose?norm:NAN);message(&j,out,"message",detail);
     cJSON *controller=object(&j,out,"controller"),*diagnostics=object(&j,controller,"diagnostics");
@@ -350,6 +360,12 @@ cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSe
     }
     cJSON *primary_json=object(&j,diagnostics,"primary");
     message(&j,primary_json,"message",primary.message);string(&j,primary_json,"severity",primary.severity);string(&j,primary_json,"source",primary.source);
+    P4Phase status_step=P4_PHASE_UNKNOWN;
+    if(same(primary.state,"fault"))status_step=P4_PHASE_FAULT;
+    else if(same(primary.state,"ready"))status_step=P4_PHASE_IDLE;
+    else if(same(primary.state,"busy"))status_step=c->status_step?c->status_step:r->program_preparing||r->program_ready?P4_PHASE_PREPARING:P4_PHASE_UNKNOWN;
+    number(&j,primary_json,"step",status_step);
+    if(status_step&&status_step!=P4_PHASE_FAULT&&same(primary.state,"busy")&&active_axis)string(&j,primary_json,"axis",active_axis);
     string(&j,controller,"view",p4_ui_view_name(view));integer(&j,controller,"view_id",view_id);
     if(r->firmware_version[0])string(&j,out,"firmware_version",r->firmware_version);
     number(&j,controller,"ui_version",P4_UI_VERSION);boolean(&j,controller,"ui_version_mismatch",ui_mismatch);

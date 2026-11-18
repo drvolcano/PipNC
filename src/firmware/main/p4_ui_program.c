@@ -126,7 +126,7 @@ bool p4_ui_program_project(cJSON *program,const P4UiSession *session){
     if(!replace(program,"run_id",cJSON_CreateString(label))||!replace(program,"document_key",cJSON_CreateString(p.key))||
        !replace(program,"source_key",cJSON_CreateString(p.key)))return false;
     if(pending||p.aborted){
-        const char *const unknown[]={"native_id","source_line","instruction_index","native_motion_index","native_motion_source_line","position","target","motion_fraction","loaded_blocks"};
+        const char *const unknown[]={"native_id","source_line","instruction_index","native_motion_index","native_motion_source_line","position","target","motion_fraction","progress_percent","loaded_blocks"};
         for(unsigned i=0;i<sizeof(unknown)/sizeof(*unknown);i++)if(get(program,unknown[i])&&!replace(program,unknown[i],cJSON_CreateNull()))return false;
         if(!replace(program,"status",cJSON_CreateString(p.aborted?"aborted":"running"))||
            !replace(program,"native_phase",cJSON_CreateNumber(p.aborted?P4_PHASE_ABORTED:P4_PHASE_PREPARING)))return false;

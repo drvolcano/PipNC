@@ -762,7 +762,7 @@ const PipNcStatusText=(()=>{
     30307:"Vereinfachte Zeichnung; analytische Bahn unverändert.",
   };
   Object.assign(messages,cpuMessages);
-  const phases=['—','Abgebrochen','Ausgänge','Ereignisgrenze','Abgeschlossen','Verweilzeit','Abschluss','Fehlgeschlagen','Störung','Halten','Referenzfahrt','Inaktiv','Laden','M0','Pausiert','Vorbereiten','Prüfung X','Prüfung Y','Prüfung Z','Programm','Resetimpuls','Bereit','Freifahren','Freifahren abbremsen','Lauf','Schalter suchen','Schalter abbremsen','Stillstand bestätigen','Vorbereiten'];
+  const phases=['—','Abgebrochen','Ausgänge','Ereignisgrenze','Abgeschlossen','Verweilzeit','Abschluss','Fehlgeschlagen','Störung','Halten','Referenzfahrt','Inaktiv','Laden','M0','Pausiert','Vorbereiten','Prüfung X','Prüfung Y','Prüfung Z','Programm','Resetimpuls','Bereit','Freifahren','Freifahren abbremsen','Lauf','Schalter suchen','Schalter abbremsen','Stillstand bestätigen','Vorbereiten','Tippen','Bremsen','Fahrgrenze'];
   const modes=['Aus','Geschwindigkeit','Zielposition','Referenzfahrt','Halten','Antriebsreset','Ausgänge','Programm','Ereignisbestätigung'];
   const integer=value=>typeof value==='number'&&Number.isSafeInteger(value);
   const validId=value=>integer(value)&&value>=0;
@@ -884,7 +884,7 @@ const appearance=(()=>{
 window.PipNcTouch?.mount();
 const pageNames=['manual',...($('touch-view')?['touch']:[]),'memory','programs','gcode','tools','diagnostic','core','settings','help'];
 let socket, state = null, commandId = 0, activeJog = null, lastStateAt = 0;
-let statusError=null,diagnosticsKey=null,motionNotice=null,limitSuppression=null;
+let statusError=null,diagnosticsKey=null,motionNotice=null,limitSuppression=null,lastReportedLimit=null;
 let touchStatus=null,programStatus=null;
 let readyMode = null;
 let driveMode = 'endless';
@@ -1175,7 +1175,7 @@ document.addEventListener('fullscreenchange',syncFullscreen);
 standalone.addEventListener?.('change',syncFullscreen);fullMode.addEventListener?.('change',syncFullscreen);syncFullscreen();
 // One severity scale for every source. At equal severity, global conditions win.
 // Reference is a downstream prerequisite: do not report it before connection/control.
-function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='manual',receipt=null}) {
+function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='manual',receipt=null,programRun=''}) {
   if(!fresh)return [{text:'Verbinde …',level:'info',scope:'global',code:'connecting',rank:1}];
   const ranks={critical:4,error:3,warning:2,active:1,info:1,ready:0};
   const candidates=[];
@@ -1186,10 +1186,12 @@ function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='m
   if(native){
     const diagnostics=state.controller.diagnostics;
     const primary=diagnostics?.primary;
+    const step=motionStepStatus(primary);
     if(!primary||!Object.hasOwn(ranks,primary.severity))add('Maschinenstatus nicht verfügbar.','warning','global','status');
     else if(state.controller.runtime_mode===5&&primary.severity==='info')add('Firmware wird aktualisiert …','active','global','update');
+    else if(step&&['info','ready'].includes(primary.severity))add(step,'active','global','motion');
     else if(state.operation==='home'&&['info','ready'].includes(primary.severity))add(referenceStatus(state),'active','global','home');
-    else {
+    else if(!(programRun&&state.operation==='program'&&primary.message?.id===9004)){
       const paused=state.operation==='program'&&['paused','waiting_tool'].includes(state.program?.status);
       const active=primary.severity==='info'&&diagnostics.state==='busy'&&!paused;
       add(PipNcStatusText.message(primary.message),active?'active':primary.severity,'global','machine-primary',null,
@@ -1253,6 +1255,16 @@ function referenceStatus(state){
   const text=['X','Y','Z'].includes(axis)?'Referenziere '+axis:'Referenziere';
   return text+(detail?' · '+detail:' …');
 }
+function motionStepStatus(status){
+  if(!['X','Y','Z'].includes(status?.axis))return '';
+  switch(status.step){
+    case 15:case 22:case 23:case 25:case 26:return referenceStatus({homing_phase:{axis:status.axis,phase:status.step}});
+    case 29:return 'Tippe '+status.axis;
+    case 30:return 'Bremse '+status.axis;
+    case 31:return 'Fahrgrenze '+status.axis+' erreicht';
+    default:return '';
+  }
+}
 // A short operational diagnosis; raw transport details remain separately available.
 function diagnosticSummary(state,fresh=true){
   const controller=state?.controller??{},info=controller.diagnostics??{};
@@ -1303,8 +1315,16 @@ function diagnosticSummary(state,fresh=true){
   return result;
 }
 function recordMotionLimit(info,fromPointer=false){
-  if(!info||!['X','Y','Z'].includes(info.axis)||!Number.isFinite(info.boundary))return;
+  if(!info||!['X','Y','Z'].includes(info.axis)||!Number.isFinite(info.boundary)){
+    if(!fromPointer)lastReportedLimit=null;
+    return;
+  }
   const now=performance.now();
+  if(!fromPointer){
+    const key=JSON.stringify([info.axis,info.direction,info.boundary,info.kind,info.slot]);
+    if(key===lastReportedLimit)return;
+    lastReportedLimit=key;
+  }
   if(!fromPointer&&limitSuppression&&now<limitSuppression.until&&info.axis===limitSuppression.axis&&info.direction===limitSuppression.direction)return;
   if(fromPointer)limitSuppression=null;
   motionNotice={...info,text:info.kind==='slot_xy'?'Z− gesperrt · außerhalb des XY-Safespace.':info.axis+(info.direction>0?'+':'−')+' · '+(info.kind==='slot'?'Slotgrenze '+info.slot+' · ':info.kind==='test'?'Testgrenze ':'Maschinengrenze ')+Number(info.boundary).toLocaleString('de-AT',{maximumFractionDigits:3})+' mm erreicht.',expires:now+4000};
@@ -1315,22 +1335,26 @@ function motionIntent(info){
     limitSuppression={axis:motionNotice.axis,direction:motionNotice.direction,until:performance.now()+150};motionNotice=null;renderStatus();
   }
 }
-function showError(message,level='error') {
-  statusError={text:message,level,code:'request'};
+function showError(message,level='error',duration=0) {
+  statusError={text:message,level,code:'request',expires:duration?performance.now()+duration:null};
   renderStatus();renderDiagnostics();
 }
 function programRunStatus(state,submittedTempo=null){
   const program=state?.program;
   if(!program?.run_id)return '';
+  const step=state.controller?.diagnostics?.primary?.step;
+  const status=step===14?'paused':program.status;
   const labels={running:'läuft',pausing:'wird pausiert',paused:'pausiert',waiting_tool:'wartet auf Werkzeugwechsel',completed:'fertig',aborted:'abgebrochen',error:'mit Fehler beendet'};
-  const label=program.wait_reason==='m0'?'wartet bei M0':program.wait_reason==='dwell'?(program.status==='paused'?'Verweilzeit pausiert':'Verweilzeit G4'):labels[program.status];if(!label)return '';
-  const preparing=program.status==='running'&&[12,28,'loading','preparing'].includes(program.native_phase);
+  const label=step===13||program.wait_reason==='m0'?'wartet bei M0':program.wait_reason==='dwell'?(status==='paused'?'Verweilzeit pausiert':'Verweilzeit G4'):labels[status];if(!label)return '';
+  const preparing=status==='running'&&[12,28,'loading','preparing'].includes(program.native_phase);
   const pendingPercent=submittedTempo?.run===program.run_id?submittedTempo.percent:null;
   const override=Number.isFinite(pendingPercent)||program.override_preparing;
   const loadingTempo=preparing&&Number.isFinite(program.override_requested_percent)&&program.override_requested_percent!==program.override_percent;
-  let text=override?`G-Code · Tempo ${pendingPercent??program.override_requested_percent} % wird bestätigt`:preparing?'G-Code wird vorbereitet':`G-Code ${label}`;
+  const programLabel=`G-Code ${label}`;
+  let text=override?`${step===14?programLabel:'G-Code'} · Tempo ${pendingPercent??program.override_requested_percent} % wird bestätigt`:preparing?'G-Code wird vorbereitet':programLabel;
   if(preparing&&Number.isFinite(program.loaded_blocks)&&Number.isFinite(program.total_blocks))text+=` · ${program.loaded_blocks} / ${program.total_blocks} Blöcke`;
   if(loadingTempo&&!override)text+=` · Tempo ${program.override_requested_percent} % angefordert`;
+  if(Number.isInteger(program.progress_percent)&&program.progress_percent>=0&&program.progress_percent<=100)text+=` · ${program.progress_percent} %`;
   if(Number.isInteger(program.source_line)&&program.source_line>0)text+=` · Zeile ${program.source_line}`;
   if(Number.isFinite(program.elapsed_active_seconds)&&program.elapsed_active_seconds>=0)text+=` · Aktiv ${Math.round(program.elapsed_active_seconds)} s`;
   if(override||loadingTempo)text+=' · Rest wird neu berechnet';
@@ -1346,16 +1370,19 @@ function programRunStatus(state,submittedTempo=null){
 }
 function renderStatus() {
   const fresh=isFresh();
+  const now=performance.now();
   paintConnectionLabels(fresh);
   const reload=typeof uiReloadRequired!=='undefined'&&uiReloadRequired;
-  const list=reload?[{text:'GUI veraltet · Seite neu laden',level:'error',rank:3}]:chooseStatus({state,fresh,page:activePage,
-    motion:motionNotice&&performance.now()<motionNotice.expires?motionNotice:null,
+  const primaryStatus=state?.controller?.diagnostics?.primary;
+  const step=primaryStatus?.step;
+  const run=fresh&&step!==8&&!primaryStatus?.axis?programRunStatus(state,programStatus?.submittedTempo):'';
+  const list=reload?[{text:'GUI veraltet · Seite neu laden',level:'error',rank:3}]:chooseStatus({state,fresh,page:activePage,programRun:run,
+    motion:motionNotice&&now<motionNotice.expires?motionNotice:null,
     receipt:typeof window!=='undefined'?window.PipNcCommitReceipt?.notice():null,
     toolsDirty:typeof window!=='undefined'&&!!window.PipNcTools?.hasChanges(),
-    local:[statusError,activePage==='touch'?touchStatus:activePage==='gcode'?programStatus:null]});
+    local:[statusError?.expires&&now>=statusError.expires?null:statusError,activePage==='touch'?touchStatus:activePage==='gcode'?programStatus:null]});
   if(fresh){
-    const run=programRunStatus(state,programStatus?.submittedTempo);
-    if(run)list.push({text:run,code:'program',level:['running','pausing'].includes(state.program.status)?'active':'info',navigate:activePage==='gcode'?null:'gcode'});
+    if(run)list.push({text:run,code:'program',level:step!==13&&step!==14&&['running','pausing'].includes(state.program.status)?'active':'info',navigate:activePage==='gcode'?null:'gcode'});
     else if(!list.length)list.push({text:'Kein Ablauf aktiv',code:'program-idle'});
   }
   const text=list.map(item=>item.text).join(' | ');
@@ -1646,8 +1673,14 @@ function receiveReply(message,attempt,channel='WebSocket',boundEpoch=null){
       if(message.type==='ack'&&message.commit)window.PipNcCommitReceipt?.record(message.commit,'pos');
       window.PipNcTouch?.acknowledged?.(message.id,message.type==='ack');window.PipNcControlGate?.reply(message.id,message.type==='ack');
     }
-    if(message.type==='error'){window.PipNcTouch?.end();showError(message.message&&typeof message.message==='object'?PipNcStatusText.message(message.message):message.error||
-      ((state?.controller?.runtime!=='esp32-p4'||state.controller.ui_version!==12)&&typeof message.message==='string'?message.message:'')||'Befehl abgelehnt.');if(activeJog)endJog();}
+    if(message.type==='error'){
+      window.PipNcTouch?.end();
+      const text=message.message&&typeof message.message==='object'?PipNcStatusText.message(message.message):message.error||
+        ((state?.controller?.runtime!=='esp32-p4'||state.controller.ui_version!==12)&&typeof message.message==='string'?message.message:'')||'Befehl abgelehnt.';
+      const atLimit=[20043,20047].includes(message.message?.id);
+      if(atLimit)showError(text,'warning',4000);else showError(text);
+      if(activeJog)endJog();
+    }
   }
 }
 function failRequestTransport(id,attempt,epoch,error){
@@ -1748,14 +1781,14 @@ function render(next) {
     cancelQueuedBulkReads('Steuerung neu verbunden · Anfrage verworfen.');
     window.PipNcTouch?.end(false);
     if(activeJog){activeJog.button.classList.remove('held');activeJog=null;}
-    pending.clear();readyMode=null;programStatus=null;statusError=null;motionNotice=null;limitSuppression=null;graphicKey='';
+    pending.clear();readyMode=null;programStatus=null;statusError=null;motionNotice=null;limitSuppression=null;lastReportedLimit=null;graphicKey='';
     for(const [id,query] of queries){if(acceptedWriteReceipt(query,socket))continue;clearTimeout(query.timer);queries.delete(id);query.abort?.();query.reject(new Error('Steuerung neu verbunden · Anfrage verworfen.'));}
     abortHttpCommands();
     window.PipNcSettings?.invalidateController();window.PipNcTools?.invalidateController();
   }
   controllerEpoch=epoch;
   state = next; lastStateAt = performance.now();
-  if(state.hardware_connected===false||state.capabilities?.recover||!['X','Y','Z'].every(a=>state.referenced?.[a]))motionNotice=null;
+  if(state.hardware_connected===false||state.capabilities?.recover||!['X','Y','Z'].every(a=>state.referenced?.[a])){motionNotice=null;lastReportedLimit=null;}
   else {
     if(state.touch?.target_velocity_mm_s)motionIntent({axis:state.touch.axis,direction:Math.sign(state.touch.target_velocity_mm_s)});
     recordMotionLimit(state.touch?.limit);

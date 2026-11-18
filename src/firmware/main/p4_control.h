@@ -54,7 +54,7 @@ typedef struct {
     uint64_t epoch,request_sequence,command_id,sample_us,deadline_us;
     int mode,axis,fault_axis,recovery_phase;
     bool configured,fault,finished,stop_confirmed,recovery_active,program_attached;
-    P4Message error,homing_error,recovery_error; P4Phase homing_phase;
+    P4Message error,homing_error,recovery_error; P4Phase homing_phase,status_step;
     unsigned reference_mask,enable_mask,reference_inputs;
     int64_t raw_count[3],origin_count[3],position_count[3],target_count[3];
     double planned_velocity[3],output_velocity[3],following_error_mm[3];
@@ -82,6 +82,7 @@ typedef struct {
     P4Message error,recovery_error,homing_error;
     bool configured,fault,finished,have_sample,stop_seen,stop_confirmed;
     bool recovery_active,program_pause;
+    P4Phase manual_step;
     unsigned enable_mask,reference_inputs,previous_references;
     uint64_t ready_since[3],recovery_since,recovery_id;
     bool ready_active[3],was_ready[3],counter_valid[3],hold_valid[3];

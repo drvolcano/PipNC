@@ -208,6 +208,12 @@ AL-Zustand und Zeitgrenzen, bevor er Eingangsdaten als frisch freigibt.
 
 ### Befehlsformat
 
+- Der laufende CORE-Schritt steht in `controller.diagnostics.primary.step`.
+  Bei einer einachsigen Fahrt liefert derselbe Status die `axis`. Störungen
+  verwenden den Schritt `P4_PHASE_FAULT` mit dem konkreten Ursachencode in
+  `message`. Der G-Code-Fortschritt steht separat in `program.progress_percent`.
+  Er verwendet den Anteil der ausgeführten Planzeit, sobald der Gesamtplan
+  bekannt ist. 100 Prozent entsprechen dem bestätigten Programmabschluss.
 - Beim Verbindungsaufbau veröffentlicht der ESP32 `controller.gui_revision`
   im Maschinenstatus. Die GUI vergleicht sie mit der Prüfsumme ihres
   eingebetteten Pakets und sendet im `ready` ihre `gui_revision` zusammen mit

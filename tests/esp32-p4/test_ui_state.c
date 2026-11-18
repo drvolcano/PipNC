@@ -289,12 +289,18 @@ static void optional_shadow(const P4MachineSettings *m){
 static void program_states(const P4MachineSettings *m){
     P4RuntimeSnapshot r=runtime(m);P4UiSession s=session();s.view=P4_UI_VIEW_CODE;P4ControlSnapshot *c=&r.control;r.program_id=c->program_id=123;r.program_motion_count=9;r.program_event_count=4;strcpy(r.program_name,"example.nc");strcpy(r.program_key,"synthetic-source-bound-key");c->program_active=true;c->program_phase=P4_PHASE_RUNNING;c->program_source_line=17;c->program_source_index=8;c->program_elapsed_seconds=3.;c->program_total_seconds=10.;c->override_percent=50.;c->override_requested_percent=75.;c->override_revision=2;c->override_applied_revision=1;c->mode=P4_CONTROL_PROGRAM;c->program_attached=true;
     cJSON *o=state(&r,m,&s);equals(o,"program.run_id","p4-123");equals(o,"program.status","running");equals(o,"program.document_key","synthetic-source-bound-key");numeric(o,"program.native_id",123);numeric(o,"program.source_line",17);nil(o,"program.instruction_index");numeric(o,"program.native_motion_index",8);nil(o,"program.motion_fraction");numeric(o,"program.elapsed_plan_seconds",3);nil(o,"program.elapsed_active_seconds");numeric(o,"program.remaining_seconds",7);numeric(o,"program.override_percent",50);numeric(o,"program.override_requested_percent",75);truth(o,"program.can_pause",true);numeric(o,"program.loaded_blocks",13);cJSON_Delete(o);
+    c->program_total_known=true;c->status_step=P4_PHASE_RUNNING;
+    o=state(&r,m,&s);numeric(o,"program.progress_percent",30);numeric(o,"controller.diagnostics.primary.step",P4_PHASE_RUNNING);cJSON_Delete(o);
+    c->program_paused=true;c->status_step=P4_PHASE_PAUSED;
+    o=state(&r,m,&s);numeric(o,"program.progress_percent",30);numeric(o,"controller.diagnostics.primary.step",P4_PHASE_PAUSED);cJSON_Delete(o);
+    c->program_paused=false;c->status_step=P4_PHASE_RUNNING;c->program_total_known=false;
+    o=state(&r,m,&s);nil(o,"program.progress_percent");cJSON_Delete(o);
     c->program_paused=true;c->program_phase=P4_PHASE_M0;c->event_index=2;c->event_nonce=77;o=state(&r,m,&s);equals(o,"program.status","paused");equals(o,"program.wait_reason","m0");numeric(o,"program.wait_event_index",2);numeric(o,"program.wait_nonce",77);truth(o,"program.can_resume",true);nil(o,"program.source_line");CHECK(!cJSON_GetObjectItemCaseSensitive(get(o,"ethercat"),"program_source_line"));numeric(o,"program.native_motion_source_line",17);cJSON_Delete(o);
     cJSON *direct=p4_ui_state_program(&r,m,&s,1000000);o=state(&r,m,&s);CHECK(direct&&cJSON_Compare(direct,get(o,"program"),true));cJSON_Delete(direct);cJSON_Delete(o);
     c->event_nonce=0;o=state(&r,m,&s);truth(o,"program.can_resume",false);cJSON_Delete(o);c->event_nonce=77;
     c->program_phase=P4_PHASE_DWELL;c->program_paused=false;o=state(&r,m,&s);equals(o,"program.wait_reason","dwell");nil(o,"program.dwell_remaining_seconds");nil(o,"program.wait_nonce");cJSON_Delete(o);
     c->program_paused=true;c->program_phase=P4_PHASE_PAUSED;c->override_preparing=true;r.program_preparing=true;o=state(&r,m,&s);equals(o,"program.status","paused");truth(o,"program.override_preparing",true);truth(o,"program.can_resume",false);numeric(o,"program.loaded_blocks",13);cJSON_Delete(o);r.program_preparing=false;c->override_preparing=false;
-    c->program_finished=true;c->program_active=false;c->program_paused=false;c->program_phase=P4_PHASE_COMPLETE;c->mode=P4_CONTROL_HOLD;o=state(&r,m,&s);equals(o,"program.status","completed");numeric(o,"program.motion_fraction",1);cJSON_Delete(o);
+    c->program_finished=true;c->program_active=false;c->program_paused=false;c->status_step=P4_PHASE_UNKNOWN;c->program_phase=P4_PHASE_COMPLETE;c->mode=P4_CONTROL_HOLD;o=state(&r,m,&s);equals(o,"program.status","completed");numeric(o,"program.motion_fraction",1);numeric(o,"program.progress_percent",100);cJSON_Delete(o);
     put16(r.master.outputs+5,1);o=state(&r,m,&s);equals(o,"program.status","running");cJSON_Delete(o);put16(r.master.outputs+5,5);
     c->program_attached=false;c->mode=P4_CONTROL_ABSOLUTE;c->finished=false;c->planned_velocity[0]=1.;o=state(&r,m,&s);equals(o,"program.status","completed");cJSON_Delete(o);c->program_attached=true;c->mode=P4_CONTROL_HOLD;c->finished=true;c->planned_velocity[0]=0.;
     r.program_preparing=true;o=state(&r,m,&s);equals(o,"program.status","running");numeric(o,"program.native_phase",P4_PHASE_PREPARING);nil(o,"program.run_id");nil(o,"program.document_key");nil(o,"program.source_line");nil(o,"program.loaded_blocks");nil(o,"program.total_blocks");nil(o,"program.remaining_seconds");nil(o,"program.position");nil(o,"program.origin");equals(o,"program.name","");cJSON_Delete(o);r.program_preparing=false;
@@ -475,8 +481,14 @@ static void motion_lock_and_events(const P4MachineSettings *m){
     cJSON *o=state(&r,m,&s);truth(o,"can_control",true);truth(o,"control_available",true);
     truth(o,"controller.motion_locked",true);truth(o,"controller.motion_ready",true);equals(o,"controller.core_state","RUN");cJSON_Delete(o);
     CHECK(!memcmp(&before,&r,sizeof(r)));
-    r.control.mode=P4_CONTROL_HOME;r.control.finished=false;o=state(&r,m,&s);
-    truth(o,"can_control",true);truth(o,"control_available",true);equals(o,"operation","home");cJSON_Delete(o);
+    r.control.mode=P4_CONTROL_HOME;r.control.finished=false;r.control.axis=2;
+    r.control.homing_phase=r.control.status_step=P4_PHASE_SEEK;o=state(&r,m,&s);
+    truth(o,"can_control",true);truth(o,"control_available",true);equals(o,"operation","home");equals(o,"homing_phase.axis","Z");
+    numeric(o,"controller.diagnostics.primary.step",P4_PHASE_SEEK);equals(o,"controller.diagnostics.primary.axis","Z");cJSON_Delete(o);
+    r.control.mode=P4_CONTROL_VELOCITY;r.control.axis=1;r.control.status_step=P4_PHASE_MANUAL_BRAKING;
+    o=state(&r,m,&s);numeric(o,"controller.diagnostics.primary.step",P4_PHASE_MANUAL_BRAKING);equals(o,"controller.diagnostics.primary.axis","Y");cJSON_Delete(o);
+    r.control.fault=true;r.control.error=p4_message_axis(P4_MSG_CONTROL_FOLLOWING_ERROR,1);
+    o=state(&r,m,&s);numeric(o,"controller.diagnostics.primary.step",P4_PHASE_FAULT);coded(o,"controller.diagnostics.primary.message",P4_MSG_CONTROL_FOLLOWING_ERROR);cJSON_Delete(o);
     r=runtime(m);s.view=P4_UI_VIEW_CODE;r.program_id=r.control.program_id=123;
     r.control.program_active=r.control.program_attached=true;r.control.mode=P4_CONTROL_PROGRAM;r.control.program_phase=P4_PHASE_RUNNING;
     o=state(&r,m,&s);truth(o,"program.can_pause",true);truth(o,"can_control",true);truth(o,"control_available",true);cJSON_Delete(o);

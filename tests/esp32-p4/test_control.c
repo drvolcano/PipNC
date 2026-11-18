@@ -89,7 +89,9 @@ static void basic_and_homing(void){
     CHECK(request(&f,P4_CONTROL_HOLD,0,-1,0.)==0);CHECK(tick(&f)==0);
     CHECK(request(&f,P4_CONTROL_VELOCITY,3,1,10.)==0);
     for(unsigned i=0;i<400;i++){if(i%20==0)renew(&f);CHECK(tick(&f)==0);}
+    p4_control_snapshot(&f.c,&s);CHECK(s.axis==1&&s.status_step==P4_PHASE_MANUAL_DRIVING);
     f.r.velocity_mm_s=0.;renew(&f);double previous=f.c.motion[1].output_velocity;
+    p4_control_snapshot(&f.c,&s);CHECK(s.axis==1&&s.status_step==P4_PHASE_MANUAL_BRAKING);
     for(unsigned i=0;i<2000&&!f.c.finished;i++){
         if(i%20==0)renew(&f);CHECK(tick(&f)==0);
         CHECK(f.c.motion[1].output_velocity>=0.&&f.c.motion[1].output_velocity<=previous+1e-9);previous=f.c.motion[1].output_velocity;
@@ -99,6 +101,26 @@ static void basic_and_homing(void){
     uint64_t seq=f.out.sequence;CHECK(request(&f,P4_CONTROL_STOP,0,-1,0.)==0);CHECK(tick(&f)==0);CHECK(!f.c.stop_confirmed);CHECK(tick(&f)==0);CHECK(!f.c.home.reference_mask&&!f.c.enable_mask&&f.c.stop_confirmed);
     CHECK(f.out.sequence>seq);P4ControlRequest old=f.r;old.mode=P4_CONTROL_VELOCITY;old.id=3;old.axis=1;old.velocity_mm_s=1.;old.sequence=f.c.sequence+1;
     CHECK(p4_control_request(&f.c,&old)<0);CHECK(!f.c.home.reference_mask);
+}
+static void repeat_home_and_manual_limit(void){
+    Fixture f;initialize(&f);home(&f);
+    CHECK(request(&f,P4_CONTROL_HOME,2,-1,0.)==0);
+    P4ControlSnapshot s;p4_control_snapshot(&f.c,&s);
+    CHECK(!s.finished&&s.mode==P4_CONTROL_HOME&&s.axis==2&&s.status_step==P4_PHASE_PREPARE);
+    unsigned visited=0;
+    for(unsigned i=0;i<20000&&f.c.home.active;i++){
+        p4_control_snapshot(&f.c,&s);
+        CHECK(!s.finished&&s.axis>=0&&s.axis<3&&s.homing_phase==s.status_step);
+        visited|=1U<<s.axis;
+        if(i%20==0)renew(&f);
+        CHECK(tick(&f)==0);
+    }
+    CHECK(visited==7&&f.c.finished&&f.c.mode==P4_CONTROL_HOLD);
+    renew(&f);p4_control_snapshot(&f.c,&s);CHECK(s.mode==P4_CONTROL_HOLD&&s.status_step==P4_PHASE_UNKNOWN);
+    CHECK(request(&f,P4_CONTROL_VELOCITY,3,0,2.)==0);
+    for(unsigned i=0;i<5;i++)CHECK(tick(&f)==0);
+    p4_control_snapshot(&f.c,&s);
+    CHECK(s.axis==0&&s.status_step==P4_PHASE_MANUAL_LIMIT&&!s.fault&&!s.output.velocity[0]);
 }
 static void faults_and_recovery(void){
     Fixture f;initialize(&f);home(&f);
@@ -376,4 +398,4 @@ static void numeric_home_cause(void){
     p4_control_abort(&f.c,p4_message(P4_MSG_RUNTIME_OPERATOR_STOP));p4_control_snapshot(&f.c,&view);
     CHECK(view.homing_error.id==P4_MSG_CONTROL_FOREIGN_REFERENCE&&view.homing_error.axis==2);
 }
-int main(void){numeric_home_cause();basic_and_homing();faults_and_recovery();limits_and_identity();counters_and_rejections();zero_output_paths();programs();nc_reconfiguration();printf("P4 control: %u checks passed; no SDK, network or hardware\n",checks);return 0;}
+int main(void){numeric_home_cause();basic_and_homing();repeat_home_and_manual_limit();faults_and_recovery();limits_and_identity();counters_and_rejections();zero_output_paths();programs();nc_reconfiguration();printf("P4 control: %u checks passed; no SDK, network or hardware\n",checks);return 0;}
