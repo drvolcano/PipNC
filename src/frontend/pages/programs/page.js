@@ -152,13 +152,12 @@ window.PipNcProgramModel = (() => {
   function matches(preview,state) {
     return Boolean(preview?.document_key&&preview.document_key===state?.document_key&&state?.run_id);
   }
-  const states={idle:'Bereit',running:'Läuft',pausing:'Wird pausiert',paused:'Pausiert',waiting_tool:'Werkzeugwechsel',completed:'Fertig',aborted:'Abgebrochen',error:'Fehler'};
   function permissions({online,supported,canStart,canControl,canPause=true,canResume=true,limitsReady=true,readOnly,switching,pending,page,status,prepared,matches,editing,manualBusy}) {
     const available=Boolean(online&&supported&&!readOnly&&!switching&&!pending);
     const resume=['paused','waiting_tool'].includes(status),running=active(status);
     return {available,start:Boolean(available&&limitsReady&&page==='gcode'&&!editing&&!manualBusy&&(running?resume&&canResume&&canControl&&matches:canStart&&prepared)),pause:Boolean(available&&canControl&&canPause&&status==='running'),resume};
   }
-  return {active,override,ranges,matches,sameSource,contiguous,permissions,status:state=>states[state]??'Nicht verfügbar'};
+  return {active,override,ranges,matches,sameSource,contiguous,permissions};
 })();
 
 // Geometry stays independent of controller-specific execution. Program requests use the selected controller.
@@ -187,7 +186,6 @@ window.PipNcPrograms = (() => {
   let executionTempoPending=null;
   let programDetailsReady=true,executionRetainDisplay=false,executionPositionInvalid=false;
   let executionDetailIdentity='';
-  let executionTimingDisplay=null;
   const codeDetailFields=new Set(['origin','position','target','motion_fraction','instruction_index','native_motion_index','native_motion_source_line','elapsed_plan_seconds','elapsed_active_seconds','total_plan_seconds','total_plan_known','rolling','buffered_seconds','total_blocks','motion_blocks','event_blocks','loaded_blocks','dwell_remaining_seconds']);
   let executionFollow=true,followedLine=0,expectedEditorScroll=null,lastEditorScroll=0,editorTouchY=null;
   let controllerEpoch=null,controllerLabel='Adapter',controllerSwitching=false,programCanStart=false,currentPage='manual',manualBusy=false;
@@ -225,9 +223,7 @@ window.PipNcPrograms = (() => {
   }
   function executionMarkup() {
     return `<section id="program-run" class="program-execution" aria-label="Programmlauf">
-      <div class="execution-readout"><span id="program-status">Bereit</span><output id="program-time" aria-label="Programmlaufzeit">Aktiv — · Rest —</output><span id="program-source-match" hidden></span></div>
       <div class="execution-controls"><label id="program-tempo-label">Tempo<select id="program-override" aria-label="Programmlauftempo in Prozent">${[1,10,25,50,100,200,500,1000,5000,10000].map(value=>`<option value="${value}"${value===100?' selected':''}>${value} %</option>`).join('')}</select></label><label class="execution-follow"><input id="program-follow" type="checkbox" checked aria-label="Aktive Zeile verfolgen">Folgen</label><button id="program-load" type="button" hidden>Lauf anzeigen</button></div>
-      <p id="program-notice" class="sr-only" hidden></p>
     </section>`;
   }
   function mountProgramControls(){
@@ -266,8 +262,6 @@ window.PipNcPrograms = (() => {
     byId('program-tempo-label').hidden=!executionSupported;
     byId('program-load').hidden=!execution?.run_id||matches;
     byId('program-load').disabled=!executionOnline||!programDetailsReady||controllerSwitching||executionBusy;
-    const sourceMatch=byId('program-source-match');sourceMatch.hidden=!execution?.run_id;
-    patchText(sourceMatch,!execution?.run_id?'':!executionOnline||!executionDisplayFresh?'Zuordnung zum Lauf nicht aktuell':matches?'Editor passt zum Lauf':'Anderer Editorstand · Lauf anzeigen');
     byId('program-follow').checked=executionFollow;
     byId('program-follow').parentElement.hidden=!executionSupported;
     byId('gcode-source').readOnly=lock;
@@ -280,15 +274,6 @@ window.PipNcPrograms = (() => {
     const preparing=execution?.status==='running'&&[12,28,'loading','preparing'].includes(execution.native_phase);
     const loadingTempo=preparing&&Number.isFinite(execution?.override_requested_percent)&&execution.override_requested_percent!==execution.override_percent;
     const overridePreparing=Boolean(pendingTempo||nativeOverride||loadingTempo),requestedTempo=pendingTempo?.percent??execution?.override_requested_percent;
-    const status=execution?.wait_reason==='m0'?'Programmhalt M0':execution?.wait_reason==='dwell'?(execution?.status==='paused'?'Verweilzeit pausiert':'Verweilzeit G4'):programModel.status(execution?.status);
-    const blockProgress=Number.isFinite(execution?.loaded_blocks)&&Number.isFinite(execution?.total_blocks)?` · ${execution.loaded_blocks} / ${execution.total_blocks} Blöcke`:'';
-    patchText(byId('program-status'),!executionSupported?(reason||'Adapter unterstützt keinen Programmlauf.'):pendingTempo||nativeOverride?`Tempo ${requestedTempo} % wird bestätigt`:preparing?`Vorbereiten${blockProgress}${loadingTempo?` · Tempo ${requestedTempo} % angefordert`:''}`:execution?.run_id?status+(execution.source_line?` · Zeile ${execution.source_line}`:''):'Bereit');
-    const time=window.PipNcRuntime.format;
-    const timingIdentity=JSON.stringify([executionConnection,execution?.run_id,execution?.document_key]);
-    if(executionTimingDisplay?.identity!==timingIdentity)executionTimingDisplay={identity:timingIdentity,active:null,dwell:null};
-    if(programDetailsReady){executionTimingDisplay.active=execution?.elapsed_active_seconds;executionTimingDisplay.dwell=execution?.dwell_remaining_seconds;}
-    byId('program-time').hidden=!executionSupported;
-    patchText(byId('program-time'),execution?.run_id?`Aktiv ${time(executionTimingDisplay.active)} · ${overridePreparing?'Rest wird neu berechnet':`Rest ca. ${time(execution.remaining_seconds)}`}${execution.remaining_manual_tool_changes?' + Wechselpause':''}${execution.wait_reason==='m0'?' + Bedienpause':''}${execution.wait_reason==='dwell'&&Number.isFinite(executionTimingDisplay.dwell)?` · G4 noch ${time(executionTimingDisplay.dwell)}`:''}`:'Aktiv — · Rest —');
     const choice=byId('program-override'),value=String((overridePreparing?requestedTempo:execution?.override_percent)??choice.value);
     if((active||pendingTempo)&&(overridePreparing||document.activeElement!==choice)){if(![...choice.options].some(o=>o.value===value))choice.add(new Option(value+' %',value));choice.value=value;}
     let note=executionFeedback||(executionP4?(machineText(execution?.validation_error)||machineText(execution?.override_validation_error)||machineText(execution?.message)||machineText(execution?.override_error)):'');
@@ -298,16 +283,14 @@ window.PipNcPrograms = (() => {
       else if(!executionLimitsReady)note=executionMotionReady?'Fahrgrenzen sind noch nicht bestätigt · Programmstart gesperrt.':'Steuerung noch nicht fahrbereit · Programmstart gesperrt.';
       else if(!executionSupported)note=reason||'Dieser Adapter unterstützt noch keinen koordinierten Programmlauf.';
       else if(controllerSwitching)note='Adapter wird gewechselt …';
-      else if(executionBusy)note='Programmlauf wird vorbereitet …';
+      else if(executionBusy&&!execution?.run_id)note='Programmlauf wird vorbereitet …';
       else if(active&&!own)note='Lauf in einem anderen Fenster gestartet · hier nur beobachten.';
-      else if(overridePreparing)note='Tempo wird nativ neu geplant · Bestätigung abwarten.';
       else if(execution?.wait_reason==='m0')note='Programmhalt M0 · aktuellen Haltepunkt mit Weiter bestätigen.';
       else if(execution?.status==='waiting_tool')note=`Werkzeugwechsel${execution.pending_tool_number?' auf T'+execution.pending_tool_number:''} · mit Weiter bestätigen.`;
       else if(execution?.run_id&&!matches)note='Lauf verwendet einen anderen eingefrorenen Code-/Werkzeugstand. Mit Lauf anzeigen laden.';
       else note='';
     }
-    patchText(byId('program-notice'),note);byId('program-notice').hidden=!note;
-    onStatus?.(note?{text:note,warning:Boolean(executionFeedback||executionP4&&(execution?.validation_error||execution?.override_validation_error||execution?.message||execution?.override_error)||active&&!own||execution?.status==='waiting_tool'||execution?.run_id&&!matches)}:null);
+    onStatus?.(note||pendingTempo?{text:note,submittedTempo:pendingTempo,warning:Boolean(executionFeedback||executionP4&&(execution?.validation_error||execution?.override_validation_error||execution?.message||execution?.override_error)||active&&!own||execution?.status==='waiting_tool'||execution?.run_id&&!matches)}:null);
   }
   function acceptProgram(snapshot,{details=true}={}) {
     if(!snapshot||typeof snapshot!=='object')return;

@@ -4,10 +4,10 @@ import {createContext,runInContext} from 'node:vm';
 import {test} from 'node:test';
 const source=readFileSync(new URL('../../src/frontend/panel.js',import.meta.url),'utf8');
 function harness(){
-  const context=createContext({});runInContext(source.slice(source.indexOf('function createConnectionToast('),source.indexOf('const connectionToast=')),context);
+  const context=createContext({});runInContext(source.slice(source.indexOf('function createConnectionNotice('),source.indexOf('const connectionNotice=')),context);
   let now=0,serial=0,hidden=false,shown=false;const timers=new Map(),sends=[],pictures=[];
-  const toast=context.createConnectionToast({timer(fn,ms){const id=++serial;timers.set(id,{fn,at:now+ms});return id;},clearTimer:id=>timers.delete(id),visible:()=>!hidden,paint(value){shown=value;pictures.push(value);}});
-  const views=context.createDiagnosticViews({toast,send:(attempt,message)=>sends.push({attempt,message:JSON.parse(JSON.stringify(message))})});
+  const toast=context.createConnectionNotice({timer(fn,ms){const id=++serial;timers.set(id,{fn,at:now+ms});return id;},clearTimer:id=>timers.delete(id),visible:()=>!hidden,paint(value){shown=value;pictures.push(value);}});
+  const views=context.createDiagnosticViews({notice:toast,send:(attempt,message)=>sends.push({attempt,message:JSON.parse(JSON.stringify(message))})});
   const attempt={name:'current'},epoch='A';
   const echo=(page,id)=>({controller:{epoch,view:page,view_id:id},ethercat:{slaves:[]},core:{fresh:true}});
   return {context,toast,views,sends,timers,pictures,attempt,epoch,echo,shown:()=>shown,
@@ -79,6 +79,7 @@ test('the actual page mapping gives every page the base, and orders current view
   const change=source.slice(source.indexOf('function setView('),source.indexOf('const navigationItems='));
   assert.ok(change.indexOf('syncDiagnosticView()')<change.indexOf('PipNcPrograms?.updateState'));
   assert.ok(change.indexOf('PipNcPrograms?.updateState')<change.indexOf('PipNcPrograms?.viewChanged'));
-  assert.match(source,/class="connection-toast"|connection-toast/);
-  const css=readFileSync(new URL('../../src/frontend/panel.css',import.meta.url),'utf8');assert.match(css,/\.connection-toast\{[^}]*pointer-events:none/);
+  const html=readFileSync(new URL('../../src/frontend/panel.html',import.meta.url),'utf8');
+  assert.doesNotMatch(html,/connection-toast/);
+  assert.match(source,/paint:\(\)=>renderStatus\(\)/);
 });

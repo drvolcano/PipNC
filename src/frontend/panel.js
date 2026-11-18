@@ -134,7 +134,7 @@ const PipNcStatusText=(()=>{
     5010:"Ausgeführte Prüfbahn deckt die erforderlichen Fälle nicht ab.",
     5011:"Virtuelle Echtzeitprüfung überschreitet ihre Zeitgrenze.",
     5012:"Zeitabstand der virtuellen Echtzeitprüfung ist ungültig.",
-    6001:'Start in CORE bestätigen',6002:'EtherCAT-Ausfall',6003:'Abschaltzweig offen',6004:'Maschine ausgeschaltet',6005:'Antriebsreset abgelehnt',6006:'1-ms-Timer: Termin ausgefallen',
+    6001:'Start quittieren',6002:'EtherCAT-Ausfall',6003:'Abschaltzweig offen',6004:'Maschine ausgeschaltet',6005:'Antriebsreset abgelehnt',6006:'1-ms-Timer: Termin ausgefallen',
     6007:'Startprüfung fehlgeschlagen',6008:'Seite neu laden.',6009:'CPU1-Echtzeitprüfung mit Nullausgängen läuft.',6010:'Rechentest läuft',6011:'Keine aktuellen Busdaten.',
     6012:'Bewegungsparameter fehlen',6013:'Regler nicht konfiguriert',6014:'CPU1-Echtzeitprüfung noch nicht bestätigt',6015:'Fahrgrenzen noch nicht bestätigt',6016:'Antriebswarnung',6017:'Echtzeitprüfung konnte nicht vorbereitet werden',
     7001:'Externer Stopp',7002:'Bahnplanung für Echtzeitprüfung fehlgeschlagen',7003:'Programmzuordnung nicht mehr aktuell',7004:'Tempoänderung nicht mehr aktuell',
@@ -894,7 +894,7 @@ const queries=new Map();
 const httpCommands=new Map();
 const observerOnly=new URLSearchParams(location.search).get('observe')==='1';
 const pending = new Map();
-function createConnectionToast({timer,clearTimer,visible,paint,recovered=()=>{}}){
+function createConnectionNotice({timer,clearTimer,visible,paint,recovered=()=>{}}){
   const reasons=new Set();let pending=null,phase=null,generation=0,shown=false;
   let transportStable=true,transportRecovery=null,transportGeneration=0;
   function cancel(){generation++;if(pending!==null)clearTimer(pending);pending=null;phase=null;}
@@ -918,12 +918,14 @@ function createConnectionToast({timer,clearTimer,visible,paint,recovered=()=>{}}
     }
     const changed=waiting?!reasons.has(reason):reasons.has(reason);if(!changed)return;
     if(waiting)reasons.add(reason);else reasons.delete(reason);refresh();
-  },refresh,transportFresh:()=>transportStable,reset(){
+  },refresh,transportFresh:()=>transportStable,
+  text:()=>shown?(!transportStable?'Verbinde …':'Ansicht wird geladen …'):'',
+  reset(){
     reasons.clear();cancel();transportGeneration++;if(transportRecovery!==null)clearTimer(transportRecovery);transportRecovery=null;
     shown=false;paint(false);
   }};
 }
-function createDiagnosticViews({send,toast}){
+function createDiagnosticViews({send,notice}){
   let current=null,serial=0;
   function matches(page,next,attempt){
     return !!current&&current.page===page&&current.attempt===attempt&&current.epoch===next?.controller?.epoch&&
@@ -931,22 +933,22 @@ function createDiagnosticViews({send,toast}){
       (page==='cat'?Array.isArray(next.ethercat?.slaves):page==='core'?!!next.core&&typeof next.core==='object':true);
   }
   return {select(page,attempt,epoch,enabled){
-    if(!enabled){current=null;toast.set('view',false);toast.set('payload',false);return;}
+    if(!enabled){current=null;notice.set('view',false);notice.set('payload',false);return;}
     if(current?.page===page&&current.attempt===attempt&&current.epoch===epoch)return;
-    toast.set('view',false);toast.set('payload',false);current={page,attempt,epoch,id:++serial,payloads:new Set()};
+    notice.set('view',false);notice.set('payload',false);current={page,attempt,epoch,id:++serial,payloads:new Set()};
     send(attempt,{type:'view',page,view_id:current.id,controller_epoch:epoch});
-    toast.set('view',page!=='none');
-  },matches,accept(next,attempt){if(current&&matches(current.page,next,attempt))toast.set('view',false);},
+    notice.set('view',page!=='none');
+  },matches,accept(next,attempt){if(current&&matches(current.page,next,attempt))notice.set('view',false);},
   payload(action,id,attempt,epoch,waiting){
-    const page={settings_read:'par',tools_read:'tools'}[action];
+    const page={settings_read:'par',network_read:'par',tools_read:'tools'}[action];
     if(!page||!current||current.page!==page||current.attempt!==attempt||current.epoch!==epoch)return;
     if(waiting)current.payloads.add(id);else current.payloads.delete(id);
-    toast.set('payload',current.payloads.size>0);
-  },reset(){current=null;toast.set('view',false);toast.set('payload',false);}};
+    notice.set('payload',current.payloads.size>0);
+  },reset(){current=null;notice.set('view',false);notice.set('payload',false);}};
 }
-const connectionToast=createConnectionToast({timer:(fn,ms)=>setTimeout(fn,ms),clearTimer:id=>clearTimeout(id),
-  visible:()=>!document.hidden,paint:visible=>{$('connection-toast').hidden=!visible;},recovered:()=>paintConnectionLabels()});
-const diagnosticViews=createDiagnosticViews({toast:connectionToast,send:(attempt,message)=>attempt.send(JSON.stringify(message))});
+const connectionNotice=createConnectionNotice({timer:(fn,ms)=>setTimeout(fn,ms),clearTimer:id=>clearTimeout(id),
+  visible:()=>!document.hidden,paint:()=>renderStatus(),recovered:()=>{paintConnectionLabels();renderStatus();}});
+const diagnosticViews=createDiagnosticViews({notice:connectionNotice,send:(attempt,message)=>attempt.send(JSON.stringify(message))});
 function syncDiagnosticView(){
   const views={memory:'pos',gcode:'code',tools:'tools',settings:'par',diagnostic:'cat',core:'core'};
   const page=document.hidden?'none':views[activePage]??'none';
@@ -1027,6 +1029,11 @@ function slideToConfirm(id,caption,commit){
 }
 let usbResetSlider=null;
 
+function coreAcknowledgement(view){
+  const id=view?.controller?.core_ack_id;
+  return Number.isSafeInteger(id)&&id>0?id:null;
+}
+
 window.PipNcControlGate=(()=>{
   let api=null,view=null,online=false,readonly=false,pending=null,replyId=null,slider=null,requestedAt=0;
   let presentation=null,presentationGeneration=0;
@@ -1040,12 +1047,14 @@ window.PipNcControlGate=(()=>{
     const startsLocked=motionLocked()||pending==='release_control',locked=!owned()||startsLocked;root.classList.toggle('control-locked',locked);
     root.classList.toggle('motion-locked',owned()&&startsLocked);
     const recovering=!!view?.capabilities?.recover;
-    const kind=!owned()?'locked':startsLocked?'motion-locked':recovering?'recover':'program';
-    const nextPresentation=JSON.stringify([kind,view?.controller?.epoch,nativePolicy()?Object.keys(view.controller.permissions??{}).sort().map(key=>[key,view.controller.permissions[key]?.allowed===true]):null]);
+    const acknowledge=!!coreAcknowledgement(view);
+    const showRecover=recovering||!!view?.controller?.core_ack_required_bits||acknowledge;
+    const kind=!owned()?'locked':startsLocked?'motion-locked':showRecover?'recover':'program';
+    const nextPresentation=JSON.stringify([kind,view?.controller?.epoch,coreAcknowledgement(view),nativePolicy()?Object.keys(view.controller.permissions??{}).sort().map(key=>[key,view.controller.permissions[key]?.allowed===true]):null]);
     if(nextPresentation!==presentation){presentation=nextPresentation;presentationGeneration++;}
-    const programs=root.querySelector('.program-shell');if(programs){programs.style.visibility=!owned()||recovering?'hidden':'';programs.inert=!owned()||recovering;programs.setAttribute('aria-hidden',String(!owned()||recovering));}
-    get('home').hidden=locked||recovering;
-    const recover=get('recover');if(recover)recover.hidden=!owned()||!recovering;
+    const programs=root.querySelector('.program-shell');if(programs){programs.style.visibility=!owned()||showRecover?'hidden':'';programs.inert=!owned()||showRecover;programs.setAttribute('aria-hidden',String(!owned()||showRecover));}
+    get('home').hidden=locked||showRecover;
+    const recover=get('recover');if(recover)recover.hidden=!owned()||!showRecover;
     slider.update({visible:locked,active:claimAvailable(),busy:!!pending,
       caption:!online?'Verbindung fehlt':readonly?'Nur Anzeige':pending?'Freigabe …':!claimAvailable()?'Nicht verfügbar':motionLocked()?'Entsperren':'Bedienen'});
     get('control-lock').hidden=locked;get('control-lock').disabled=!online||!!pending||(nativePolicy()&&!window.PipNcPermissions.allowed(view,'release_control'));
@@ -1194,7 +1203,7 @@ document.addEventListener('fullscreenchange',syncFullscreen);
 standalone.addEventListener?.('change',syncFullscreen);fullMode.addEventListener?.('change',syncFullscreen);syncFullscreen();
 // One severity scale for every source. At equal severity, global conditions win.
 // Reference is a downstream prerequisite: do not report it before connection/control.
-function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='manual',receipt=null}) {
+function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='manual',receipt=null,connection=''}) {
   if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)return [{text:'Seite neu laden.',level:'error',scope:'global',code:'reload',rank:3}];
   const ranks={critical:4,error:3,warning:2,info:1,ready:0};
   const candidates=[];
@@ -1202,7 +1211,7 @@ function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='m
   const native=PipNcPermissions.native(state);
   if(fresh&&!native&&state?.controller?.core_state==='STOP'&&state.controller.events_pending===true)add('CORE STOP · Meldungen','warning','global','core-event');
   if(toolsDirty)add('TOOL nicht gespeichert','warning','global','tools-dirty');
-  if(!state||!fresh)add('Verbindung unterbrochen.','error','global','server');
+  if(!state||!fresh)add(connection||'Verbindung unterbrochen.','error','global','server');
   else if(native){
     const primary=state.controller.diagnostics?.primary;
     if(!primary||!Object.hasOwn(ranks,primary.severity))add('Maschinenstatus nicht verfügbar.','warning','global','status');
@@ -1244,6 +1253,7 @@ function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='m
     if(motion?.text)add(motion.text,'warning','global','limit','stop');
     if(state.message)add(nativeMessage(state.message),'info','global','machine');
   }
+  if(state&&fresh&&connection)add(connection,'info','global','loading');
   if(receipt?.text)add(receipt.text,receipt.level??'warning','global',receipt.code??'storage-cleanup',null,{priority:1});
   for(const item of local)if(item?.text)add(item.text,item.level??(item.warning?'warning':'info'),'local',item.code??'local');
   candidates.sort((a,b)=>b.rank-a.rank||(b.priority??0)-(a.priority??0)||(a.scope==='global'?0:1)-(b.scope==='global'?0:1));
@@ -1326,29 +1336,44 @@ function showError(message,level='error') {
   statusError={text:message,level,code:'request'};
   renderStatus();renderDiagnostics();
 }
-function programRunStatus(state,fresh){
+function programRunStatus(state,fresh,submittedTempo=null){
   const program=state?.program;
   if(!program?.run_id)return '';
-  if(!fresh)return 'G-Code · Laufstatus nicht aktuell · CODE →';
+  if(!fresh)return 'G-Code · Laufstatus nicht aktuell';
   const labels={running:'läuft',pausing:'wird pausiert',paused:'pausiert',waiting_tool:'wartet auf Werkzeugwechsel',completed:'fertig',aborted:'abgebrochen',error:'mit Fehler beendet'};
   const label=program.wait_reason==='m0'?'wartet bei M0':program.wait_reason==='dwell'?(program.status==='paused'?'Verweilzeit pausiert':'Verweilzeit G4'):labels[program.status];if(!label)return '';
   const preparing=program.status==='running'&&[12,28,'loading','preparing'].includes(program.native_phase);
-  let text=program.override_preparing?`G-Code · Tempo ${program.override_requested_percent} % wird bestätigt`:preparing?'G-Code wird vorbereitet':`G-Code ${label}`;
+  const pendingPercent=submittedTempo?.run===program.run_id?submittedTempo.percent:null;
+  const override=Number.isFinite(pendingPercent)||program.override_preparing;
+  const loadingTempo=preparing&&Number.isFinite(program.override_requested_percent)&&program.override_requested_percent!==program.override_percent;
+  let text=override?`G-Code · Tempo ${pendingPercent??program.override_requested_percent} % wird bestätigt`:preparing?'G-Code wird vorbereitet':`G-Code ${label}`;
+  if(preparing&&Number.isFinite(program.loaded_blocks)&&Number.isFinite(program.total_blocks))text+=` · ${program.loaded_blocks} / ${program.total_blocks} Blöcke`;
+  if(loadingTempo&&!override)text+=` · Tempo ${program.override_requested_percent} % angefordert`;
   if(Number.isInteger(program.source_line)&&program.source_line>0)text+=` · Zeile ${program.source_line}`;
-  if(!program.override_preparing&&['running','pausing','paused','waiting_tool'].includes(program.status)&&Number.isFinite(program.remaining_seconds)&&program.remaining_seconds>=0){
+  if(Number.isFinite(program.elapsed_active_seconds)&&program.elapsed_active_seconds>=0)text+=` · Aktiv ${Math.round(program.elapsed_active_seconds)} s`;
+  if(override||loadingTempo)text+=' · Rest wird neu berechnet';
+  else if(['running','pausing','paused','waiting_tool'].includes(program.status)&&Number.isFinite(program.remaining_seconds)&&program.remaining_seconds>=0){
     const seconds=Math.ceil(program.remaining_seconds),minutes=Math.ceil(seconds/60);
     text+=seconds<60?` · Rest ca. ${seconds} s`:` · Rest ca. ${minutes} min`;
     if(program.remaining_manual_tool_changes)text+=' + Wechselpause';
     if(program.wait_reason==='m0')text+=' + Bedienpause';
   }
-  return text+' · CODE →';
+  if(program.wait_reason==='dwell'&&Number.isFinite(program.dwell_remaining_seconds)&&program.dwell_remaining_seconds>=0)
+    text+=` · G4 noch ${Math.ceil(program.dwell_remaining_seconds)} s`;
+  return text;
 }
 function renderStatus() {
-  const list=chooseStatus({state,fresh:isFresh(),page:activePage,
+  const fresh=isFresh(),connection=typeof connectionNotice==='undefined'?'':(connectionNotice.text?.()??'');
+  const list=chooseStatus({state,fresh,page:activePage,connection,
     motion:motionNotice&&performance.now()<motionNotice.expires?motionNotice:null,
     receipt:typeof window!=='undefined'?window.PipNcCommitReceipt?.notice():null,
     toolsDirty:typeof window!=='undefined'&&!!window.PipNcTools?.hasChanges(),
     local:[statusError,activePage==='touch'?touchStatus:activePage==='gcode'?programStatus:null]});
+  if(!list.some(item=>item.code==='reload')){
+    const run=programRunStatus(state,fresh&&!stateDisplay.syncing(),programStatus?.submittedTempo);
+    if(run)list.push({text:run,code:'program',navigate:activePage==='gcode'?null:'gcode'});
+    else if(fresh&&!stateDisplay.syncing()&&!connection)list.push({text:'Kein Ablauf aktiv',code:'program-idle'});
+  }
   const text=list.map(item=>item.text).join(' | ');
   if($('message').textContent!==text)$('message').textContent=text;
   $('message').title=text;
@@ -1356,15 +1381,13 @@ function renderStatus() {
   $('message').dataset.level=list[0]?.level??'info';
   $('message').classList.toggle('motion-limit',list.some(item=>item.tone==='stop'));
   $('message').classList.toggle('unsaved-warning',list.some(item=>['tools-dirty','core-event'].includes(item.code)));
-  const noticePage=list.find(item=>item.navigate)?.navigate??(list.some(item=>item.code==='core-event')?'core':list.some(item=>item.code==='tools-dirty')?'tools':null);
+  const noticePage=list.find(item=>item.navigate&&item.code!=='program')?.navigate??
+    (list.some(item=>item.code==='core-event')?'core':list.some(item=>item.code==='tools-dirty')?'tools':list.find(item=>item.code==='program')?.navigate??null);
   const noticeLink=noticePage!==null&&activePage!==noticePage;
   $('message').classList.toggle('tools-link',noticeLink);$('message').tabIndex=noticeLink?0:-1;
   $('message').setAttribute('role',noticeLink?'button':'status');
   $('message').onclick=noticeLink?()=>setView(noticePage):null;
   $('message').onkeydown=noticeLink?event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setView(noticePage);}}:null;
-  const run=$('program-global'),runText=programRunStatus(state,isFresh()&&!stateDisplay.syncing());
-  if(run.textContent!==runText)run.textContent=runText;
-  run.disabled=!runText;run.setAttribute('aria-hidden',String(!runText));run.title=runText;run.dataset.stale=String(!isFresh()||stateDisplay.syncing());
 }
 function mountDiagnostics(){
   if(!state?.controller||typeof state.controller.id!=='string')return;
@@ -1436,7 +1459,7 @@ function isConnected() { return socket?.readyState === WebSocket.OPEN; }
 function isFresh() { return !(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)&&isConnected() && performance.now() - lastStateAt < freshnessWindow(state); }
 function controls() {
   const connected = isFresh(), control = connected && !stateDisplay.syncing() && state?.can_control && !window.PipNcControlGate?.busy();
-  connectionToast.set('transport',!(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)&&(!connected||stateDisplay.syncing()));
+  connectionNotice.set('transport',!(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)&&(!connected||stateDisplay.syncing()));
   paintConnectionLabels(connected);
   const limitsReady=state?.motion_limits_ready!==false;
   const displayFresh=connected&&!stateDisplay.syncing();
@@ -1453,9 +1476,10 @@ function controls() {
   const rawOutputs=native?undefined:state?.ethercat?.do,actuatorsOff=state?.controller?.runtime==='esp32-p4'
     ?Number.isInteger(rawOutputs)&&rawOutputs>=0&&rawOutputs<=255&&(rawOutputs&0xfe)===0:rawOutputs===0;
   $("stop").disabled = !isConnected();
-  $("recover").disabled = native?!permitted('recover'):!control || !cap.recover || !!state?.busy;
+  const acknowledgeId=coreAcknowledgement(state);
+  $("recover").disabled = native?!permitted(acknowledgeId?'event_ack':'recover'):!control || !cap.recover || !!state?.busy;
   $("recover").textContent = state?.operation==='recover'?'Quittieren …':'Quittieren';
-  $("recover").title = state?.controller?.id==='ethercat'
+  $("recover").title = acknowledgeId?'CORE-Meldung quittieren':state?.controller?.id==='ethercat'
     ? 'Antriebsfehler quittieren · Motorfreigaben bleiben aus; danach REF'
     : 'Controllerstörung quittieren';
   const resetting=state?.operation==='usb_reset';
@@ -1492,8 +1516,7 @@ function controls() {
   window.PipNcAdapterDiagnostics?.update(state?.controller);
   window.PipNcEthercat?.update(state,{fresh:displayFresh,details:displayFresh&&diagnosticViewMatches('cat'),canRecover:native?permitted('recover'):!!control,protect:controlGestureGuard,
     onRecover:()=>{statusError=null;command('recover');}});
-  window.PipNcCore?.update(state,{fresh:displayFresh,details:displayFresh&&diagnosticViewMatches('core'),protect:controlGestureGuard,
-    onAcknowledge:event_id=>command('event_ack',{event_id})});
+  window.PipNcCore?.update(state,{fresh:displayFresh,details:displayFresh&&diagnosticViewMatches('core')});
   window.PipNcMemory?.update(state,{fresh:native?displayFresh:displayFresh&&state?.hardware_connected!==false,
     idle:native?commitReady&&PipNcPermissions.allowed(state,'workspace_save'):!!baseIdle&&!programActive,page:activePage,details:displayFresh&&diagnosticViewMatches('pos')});
   window.PipNcTouch?.update({...state,can_control:native?displayFresh&&state?.can_control===true:!!ready},{fresh:displayFresh,page:activePage});
@@ -1774,7 +1797,7 @@ function render(next) {
   renderStatus();controls();
 }
 function paintConnectionLabels(fresh=isFresh()) {
-  const stable=typeof connectionToast==='undefined'||connectionToast.transportFresh();
+  const stable=typeof connectionNotice==='undefined'||connectionNotice.transportFresh();
   const online=fresh&&state&&!stateDisplay.syncing()&&stable&&!(typeof uiReloadRequired!=='undefined'&&uiReloadRequired);
   const indicator=$('mode');
   const text=online?'Online':'Offline';
@@ -1915,7 +1938,7 @@ function connect() {
         for(const query of queries.values()){clearTimeout(query.timer);query.abort?.();query.reject(new Error('Seite neu laden.'));}queries.clear();
         abortHttpCommands();pending.clear();window.PipNcTouch?.end(false);
         if(activeJog){activeJog.button.classList.remove('held');activeJog=null;}
-        stateDisplay.reset();diagnosticViews.reset();connectionToast.reset();
+        stateDisplay.reset();diagnosticViews.reset();connectionNotice.reset();
         window.PipNcPrograms?.updateState(null,{details:false});controls();renderStatus();return;
       }
       if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)return;
@@ -1936,7 +1959,7 @@ function connect() {
     if(attempt!==socket)return;
     clearTimeout(connectTimeout);
     readyMode = null;
-    diagnosticViews.reset();if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)connectionToast.reset();else connectionToast.set('transport',true);
+    diagnosticViews.reset();if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)connectionNotice.reset();else connectionNotice.set('transport',true);
     for(const query of queries.values()){clearTimeout(query.timer);query.abort?.();query.reject(new Error('Verbindung getrennt. Bitte erneut versuchen.'));}queries.clear();
     abortHttpCommands();
     window.PipNcTouch?.end(false);
@@ -1957,7 +1980,11 @@ $("stop").onclick = () => stopAll();
 
 $("probe-check").onclick = () => command("probe_check");
 $("recover").onclick = () => {
-  statusError=null;command('recover');
+  if($("recover").disabled)return;
+  statusError=null;
+  const event_id=coreAcknowledgement(state);
+  if(event_id)command('event_ack',{event_id});
+  else command('recover');
 };
 all("[data-action]").forEach(b => b.onclick = () => {
   if(b.disabled)return;
@@ -1995,7 +2022,6 @@ const navigationItems={
   core:{short:'CORE',name:'Steuerungswerte',path:'M7 7h10v10H7ZM9 1v4m6-4v4M9 19v4m6-4v4M1 9h4m-4 6h4M19 9h4m-4 6h4'},
   settings:{short:'PAR',name:'Parameter',path:'M9.19 5.05 10.26 2.15 13.74 2.15 14.81 5.05 16.62 6.09 19.66 5.57 21.40 8.58 19.43 10.96 19.43 13.04 21.40 15.42 19.66 18.43 16.62 17.91 14.81 18.95 13.74 21.85 10.26 21.85 9.19 18.95 7.38 17.91 4.34 18.43 2.60 15.42 4.57 13.04 4.57 10.96 2.60 8.58 4.34 5.57 7.38 6.09Z M15 12a3 3 0 1 0-6 0 3 3 0 0 0 6 0'}
 };
-$('program-global').onclick=()=>setView('gcode');
 all('[data-page]').forEach(button=>{
   const item=navigationItems[button.dataset.page];
   const label=document.createElement('span');label.className='nav-label';
@@ -2055,7 +2081,7 @@ window.addEventListener("blur", () => {endJog();window.PipNcTouch?.end();usbRese
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { if (state?.can_control) stopAll('manual'); }
   else if(socket?.readyState===WebSocket.OPEN)stateDisplay.resume();
-  syncDiagnosticView();connectionToast.refresh();
+  syncDiagnosticView();connectionNotice.refresh();
 });
 window.addEventListener("pagehide", () => {
   if (socket?.readyState === WebSocket.OPEN) { if (state?.can_control) stopAll('manual'); socket.close(); }

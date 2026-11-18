@@ -1,10 +1,8 @@
 "use strict";
 // Controller diagnostics; acknowledgements use the current exact native event ID.
 window.PipNcCore=(()=>{
-  let section,summary,connections,connectionStatus,connectionList,messages,messageList,controlMode,timing=[],planner=[],boards=[];
-  let messageGeneration=0,messageKey='',protectedMessages=false;
-  const connectionRows=new Map(),eventRows=new Map();
-  const eventNames={boot:'BOOT',bus:'BUS',shutdown:'Abschaltzweig',contactor:'Maschine'};
+  let section,connections,connectionStatus,connectionList,conditions=[],controlMode,timing=[],planner=[],boards=[];
+  const connectionRows=new Map();
   const modes=['STOP','VELOCITY','ABSOLUTE','HOME','HOLD','RECOVER','AUX','PROGRAM','EVENT_ACK'];
   const motionFields=[['count','Schrittzähler · fortlaufend','inc'],['position_mm','Maschinenposition · aus Schrittzähler','mm'],
     ['referenced','Referenziert',''],['target_mm','Sollposition','mm'],['planned_velocity_mm_s','Bahn-Geschwindigkeit','mm/s'],
@@ -27,39 +25,15 @@ window.PipNcCore=(()=>{
     field.value.textContent=!known?'—':typeof value==='boolean'?(value?'Ja':'Nein'):String(value)+(field.unit?' '+field.unit:'');
     field.item.classList.toggle('cat-unknown',!known);
   }
-  function showEvents(values,live,epoch,owned,onAcknowledge){
-    const entries=Array.isArray(values)?values:[],contexts=[];
-    messages.classList.toggle('cat-stale',!live);
-    if(!live){
-      for(const entry of eventRows.values()){entry.context=null;entry.button.disabled=true;}
-      if(messageKey){messageKey='';messageGeneration++;}return;
+  function showConditions(state,live){
+    const bits=state?.controller?.core_status_bits;
+    const known=live&&Number.isInteger(bits)&&bits>=0&&bits<=0xffffffff;
+    for(const {field,bit,input} of conditions){
+      const ok=known&&(!input||state.core.process_data_valid===true)?Number((bits&bit)===0):null;
+      field.textContent=ok===null?'—':String(ok);
+      field.classList.toggle('core-condition-one',ok===1);
+      field.classList.toggle('core-condition-zero',ok===0);
     }
-    const present=new Set();
-    for(const event of entries){
-      if(!Number.isSafeInteger(event?.id)||event.id<=0)continue;
-      const key=String(event.id);present.add(key);let entry=eventRows.get(key);
-      if(!entry){
-        const body=node(messageList,'article','core-event');
-        entry={body,title:node(body,'h3',''),fields:[],button:node(body,'button','core-event-ack','Quittieren'),feedback:node(body,'small','cat-note')};
-        entry.button.type='button';const fields=node(body,'div','core-readouts');
-        entry.fields=[row(fields,'code','Statuscode'),row(fields,'id','Ereignis-ID'),row(fields,'raised_us','Zeitpunkt seit Start','µs'),row(fields,'status','Status'),row(fields,'requires_ack','Quittierpflichtig')];
-        entry.button.onclick=()=>{
-          const context=entry.context;if(!context?.canAck||entry.button.disabled)return;
-          entry.button.disabled=true;
-          entry.feedback.textContent=context.send(context.id)===true?'Quittierung angefordert.':'Nicht gesendet.';
-        };
-        eventRows.set(key,entry);
-      }
-      entry.title.textContent=Object.hasOwn(eventNames,event.kind)?eventNames[event.kind]:'Meldung';
-      const canAck=owned&&event.pending===true&&event.requires_ack===true&&event.can_ack===true&&typeof onAcknowledge==='function';
-      entry.context={id:event.id,epoch,canAck,send:onAcknowledge};contexts.push([event.id,epoch,canAck]);
-      entry.button.style.visibility=event.requires_ack===true?'visible':'hidden';entry.button.setAttribute('aria-hidden',String(event.requires_ack!==true));entry.button.disabled=!canAck;
-      const status=event.pending===true?(event.recovering===true?'Wiederanlauf':'Aktiv'):event.requires_ack===true?'Quittiert':'Beendet';
-      for(const field of entry.fields)show(field,field.key==='status'?status:event[field.key],true);
-      if(event.pending!==true)entry.feedback.textContent='';
-    }
-    for(const [key,entry] of eventRows)if(!present.has(key)){entry.context=null;entry.button.disabled=true;entry.body.remove();eventRows.delete(key);}
-    const next=JSON.stringify(contexts);if(next!==messageKey){messageKey=next;messageGeneration++;}
   }
   function showConnections(values,live){
     connections.classList.toggle('cat-stale',!live);
@@ -97,8 +71,16 @@ window.PipNcCore=(()=>{
   function mount(){
     if(section)return;
     section=document.createElement('section');section.className='cat-diagnostics core-diagnostics';
-    summary=node(section,'p','cat-summary');
-    messages=node(section,'section','core-block core-messages');heading(messages,'Meldungen');messageList=node(messages,'div','core-event-list');
+    const messages=node(section,'section','core-block core-messages');heading(messages,'Meldungen');
+    const table=node(messages,'table','core-conditions');
+    const header=node(node(table,'thead',''),'tr','');
+    node(header,'th','','Bedingung').scope='col';node(header,'th','','OK').scope='col';
+    const body=node(table,'tbody','');
+    conditions=[['Start (BOOT)',1,false],['EtherCAT (BUS)',2,false],['Abschaltzweig (DI1)',16,true],['Maschine (DI2)',32,true]].map(([label,bit,input])=>{
+      const item=node(body,'tr','');
+      node(item,'th','',label).scope='row';
+      return {field:node(item,'td','cat-value','—'),bit,input};
+    });
     const overview=node(section,'div','core-overview');
     const clockBlock=node(overview,'section','core-block');heading(clockBlock,'Zyklus');
     const clock=node(clockBlock,'div','core-readouts');
@@ -124,21 +106,16 @@ window.PipNcCore=(()=>{
     }
     document.getElementById('core-view').append(section);
   }
-  return {mount,update(state,{fresh=true,details=true,protect,onAcknowledge}={}){
-    mount();if(protect&&!protectedMessages){protect(messages,()=>messageGeneration);protectedMessages=true;}
+  return {mount,update(state,{fresh=true,details=true}={}){
+    mount();
     section.setAttribute('aria-busy',String(!state||!fresh||!details));
-    if(!state||!fresh||!details){section.classList.toggle('cat-stale',true);showConnections(null,false);showEvents(null,false);return;}
+    if(!state||!fresh||!details){section.classList.toggle('cat-stale',true);showConnections(null,false);showConditions(null,false);return;}
     const core=state?.core,live=!!(fresh&&core?.fresh),clock=core?.timing;
     showConnections(core?.connections,live);
-    const canAcknowledge=state?.can_control===true&&(!window.PipNcPermissions?.native(state)||window.PipNcPermissions.allowed(state,'event_ack'));
-    showEvents(core?.events,live,state?.controller?.epoch,canAcknowledge,onAcknowledge);
+    showConditions(state,live);
     section.classList.toggle('cat-stale',!live);
     const p4=state?.controller?.runtime==='esp32-p4'&&state.controller.ui_version===12;
     const mode=p4?window.PipNcStatusText?.mode(core?.mode)??'—':Number.isInteger(core?.mode)?modes[core.mode]??core.mode:core?.mode;
-    const timingNote=clock?.sampled===false?' · Noch kein Zyklus':clock?.historical?' · Letzter Zyklus':'';
-    const coreState=['RUN','STOP'].includes(state?.controller?.core_state)?state.controller.core_state:'—';
-    const bits=state?.controller?.core_status_bits,status=Number.isSafeInteger(bits)&&bits>=0&&bits<=0xffffffff?' · 0x'+bits.toString(16).toUpperCase():'';
-    summary.textContent=!live?'Steuerungsdaten nicht aktuell':'CORE '+coreState+status+(core.configured?'':' · Regler nicht konfiguriert')+timingNote;
     show(controlMode,mode,live);
     for(const field of timing)show(field,clock?.sampled===false&&field.key.endsWith('_us')&&field.key!=='period_us'?null:clock?.[field.key],live);
     for(const field of planner)show(field,field.key==='phase'&&p4?(core?.program?window.PipNcStatusText?.phase(core.program.phase)??'—':null):core?.program?.[field.key],live);

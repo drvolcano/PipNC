@@ -9,7 +9,7 @@ test('the PipNC header adds no controller badge or adapter-selection surface',()
   assert.doesNotMatch(source,/controller-label|mountControllerLabel/);
   assert.doesNotMatch(source,/controller_select|allowEpochChange|controller-select|controller-choice|controllerChoice|controllerOptionsKey/);
   assert.doesNotMatch(source,/last_switch|switch_reasons|can_select|\.switching|controller\?\.options/);
-  const nav=runInContext(source.slice(source.indexOf('const navigationItems='),source.indexOf("$('program-global').onclick"))+';navigationItems',createContext({}));
+  const nav=runInContext(source.slice(source.indexOf('const navigationItems='),source.indexOf("all('[data-page]').forEach",source.indexOf('const navigationItems=')))+';navigationItems',createContext({}));
   assert.equal(nav.programs.short,'GEN');assert.equal(nav.programs.name,'Generator');assert.equal(nav.generator,undefined,'only the label changes; the programs page identity remains');
 });
 test('actual header painting uses only transport status without hardware identity or commands',()=>{
@@ -38,7 +38,7 @@ test('actual header painting uses only transport status without hardware identit
   };
   fresh=false;assertOffline();
   fresh=true;syncing=true;assertOffline();
-  syncing=false;let stable=false;context.connectionToast={transportFresh:()=>stable};
+  syncing=false;let stable=false;context.connectionNotice={transportFresh:()=>stable};
   assertOffline();
   stable=true;context.paintState();assert.equal(nodes.get('mode').textContent,'Online');
   context.uiReloadRequired=true;assertOffline();

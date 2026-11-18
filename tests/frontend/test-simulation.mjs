@@ -65,10 +65,7 @@ test('active tessellated instruction stays one continuous dashable path',()=>{
   assert.equal(model.contiguous(['M1,2L3,4','M3,4L5,6','M5,6L7,8']),'M1,2L3,4L5,6L7,8');
   assert.equal(model.contiguous([]),'');
 });
-test('execution labels are explicit',()=>{
-  assert.equal(model.status('waiting_tool'),'Werkzeugwechsel');
-  assert.equal(model.status('unsupported'),'Nicht verfügbar');
-});
+
 test('generic start requires checked code on CODE',()=>{
   const base={online:true,supported:true,canStart:true,canControl:false,page:'gcode',status:'idle',prepared:true};
   assert.equal(model.permissions(base).start,true);

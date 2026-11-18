@@ -18,7 +18,7 @@ test('stale browser connection outranks local tempo feedback',()=>{const list=re
 test('the pending boot event directs the operator to CORE',()=>{
   const controller={runtime:'esp32-p4',ui_version:12,diagnostics:{primary:{message:{id:6001,params:{}},severity:'warning',source:'core'}}};
   const [status]=resolve({controller});
-  assert.equal(status.text,'Start in CORE bestätigen');assert.equal(status.navigate,'core');
+  assert.equal(status.text,'Start quittieren');assert.equal(status.navigate,'core');
 });
 test('missing ownership masks reference without inventing another owner or an observer role',()=>{for(const control_available of [true,false]){const list=resolve({can_control:false,control_available});assert.equal(list[0].code,'owner');assert.equal(list[0].text,control_available?'Keine Bedienfreigabe · zum Bedienen schieben.':'Bedienfreigabe derzeit nicht verfügbar.');assert.ok(!list.some(x=>x.code==='reference'));}});
 test('stored fault masks reference and retains its concrete cause',()=>{const list=resolve({controller:{label:'ncUSB',diagnostics:{connected:false,state:'fault',detail:'USB angehalten: Gerät nicht gefunden.'}}});assert.equal(list[0].level,'critical');assert.match(list[0].text,/Gerät nicht gefunden/);assert.ok(!list.some(x=>x.code==='reference'));});
@@ -106,23 +106,23 @@ test('concise EtherCAT fault and warning text retains exact safety reasons and s
 });
 test('external program stays globally visible on every page without hiding ownership or safety notices',()=>{
   context.state={...state,can_control:false,program:{run_id:'foreign',status:'running',source_line:123,remaining_seconds:61}};
-  for(const page of ['manual','touch','gcode','programs','settings','diagnostic']){context.activePage=page;context.renderStatus();assert.equal(nodes.get('program-global').disabled,false);assert.equal(nodes.get('program-global').textContent,'G-Code läuft · Zeile 123 · Rest ca. 2 min · CODE →');assert.match(nodes.get('message').textContent,/Bedienfreigabe/);}
-  context.state.controller={diagnostics:{state:'fault',detail:'Gespeicherter Fehler'}};context.renderStatus();assert.match(nodes.get('message').textContent,/Gespeicherter Fehler/);assert.match(nodes.get('program-global').textContent,/G-Code läuft/);
+  for(const page of ['manual','touch','gcode','programs','settings','diagnostic']){context.activePage=page;context.renderStatus();assert.match(nodes.get('message').textContent,/G-Code läuft · Zeile 123 · Rest ca. 2 min/);assert.match(nodes.get('message').textContent,/Bedienfreigabe/);}
+  context.state.controller={diagnostics:{state:'fault',detail:'Gespeicherter Fehler'}};context.renderStatus();assert.match(nodes.get('message').textContent,/Gespeicherter Fehler/);assert.match(nodes.get('message').textContent,/G-Code läuft/);
 });
 test('global status follows pause, completion and abort without asserting stale execution',()=>{
   const p={run_id:'foreign',status:'pausing'};
   assert.match(context.programRunStatus({program:p},true),/wird pausiert/);
   for(const [status,label] of [['paused','pausiert'],['waiting_tool','Werkzeugwechsel'],['completed','fertig'],['aborted','abgebrochen'],['error','Fehler']])assert.match(context.programRunStatus({program:{...p,status}},true),new RegExp(label));
-  assert.equal(context.programRunStatus({program:{...p,status:'running'}},false),'G-Code · Laufstatus nicht aktuell · CODE →');
+  assert.equal(context.programRunStatus({program:{...p,status:'running'}},false),'G-Code · Laufstatus nicht aktuell');
   assert.equal(context.programRunStatus({program:{status:'running'}},true),'');
 });
 test('loading is called preparation and malformed remaining time is never displayed as a valid estimate',()=>{
-  assert.match(context.programRunStatus({program:{run_id:'run',status:'running',native_phase:'loading',remaining_seconds:NaN}},true),/^G-Code wird vorbereitet · CODE/);
+  assert.match(context.programRunStatus({program:{run_id:'run',status:'running',native_phase:'loading',remaining_seconds:NaN}},true),/^G-Code wird vorbereitet$/);
 });
 test('unsaved tools use the existing status line on every page behind faults but ahead of owner info',()=>{
   let changed=true;context.window={PipNcTools:{hasChanges:()=>changed}};
   context.state={...state,controller:{id:'ethercat',diagnostics:{state:'fault',detail:'Antriebsfehler'}},program:{run_id:'running',status:'running'}};
-  for(const page of ['manual','programs','gcode','settings','help','tools']){context.activePage=page;context.renderStatus();assert.equal(nodes.get('message').textContent,'Antriebsfehler | TOOL nicht gespeichert');assert.equal(nodes.get('message').classes.has('unsaved-warning'),true);assert.equal(nodes.get('message').classes.has('tools-link'),page!=='tools');assert.match(nodes.get('program-global').textContent,/läuft/);}
+  for(const page of ['manual','programs','gcode','settings','help','tools']){context.activePage=page;context.renderStatus();assert.equal(nodes.get('message').textContent,'Antriebsfehler | TOOL nicht gespeichert | G-Code läuft');assert.equal(nodes.get('message').classes.has('unsaved-warning'),true);assert.equal(nodes.get('message').classes.has('tools-link'),page!=='tools');assert.match(nodes.get('message').textContent,/läuft/);}
   context.state={...state,can_control:false};context.renderStatus();assert.match(nodes.get('message').textContent,/^TOOL nicht gespeichert \| Bedienfreigabe/);
   context.activePage='manual';changed=false;context.renderStatus();assert.ok(!nodes.get('message').textContent.includes('TOOL nicht gespeichert'));assert.equal(nodes.get('message').classes.has('unsaved-warning'),false);
   const html=readFileSync(new URL('../../src/frontend/panel.html',import.meta.url),'utf8'),css=readFileSync(new URL('../../src/frontend/pages.css',import.meta.url),'utf8');
@@ -132,28 +132,28 @@ test('unsaved tools use the existing status line on every page behind faults but
 });
 test('the existing status line can navigate to TOOL only when its tool warning is visible',()=>{
   const views=[];context.window={PipNcTools:{hasChanges:()=>true}};context.setView=page=>{views.push(page);context.activePage=page;context.renderStatus();};
-  context.state={...state,referenced:{X:true,Y:true,Z:true}};context.activePage='manual';context.renderStatus();assert.equal(nodes.get('message').textContent,'TOOL nicht gespeichert');assert.equal(nodes.get('message').role,'button');assert.equal(nodes.get('message').tabIndex,0);
+  context.state={...state,referenced:{X:true,Y:true,Z:true}};context.activePage='manual';context.renderStatus();assert.equal(nodes.get('message').textContent,'TOOL nicht gespeichert | Kein Ablauf aktiv');assert.equal(nodes.get('message').role,'button');assert.equal(nodes.get('message').tabIndex,0);
   let prevented=false;nodes.get('message').onkeydown({key:'Enter',preventDefault(){prevented=true;}});
-  assert.deepEqual(views,['tools']);assert.equal(prevented,true);assert.equal(nodes.get('message').textContent,'TOOL nicht gespeichert');assert.equal(nodes.get('message').role,'status');assert.equal(nodes.get('message').onclick,null);assert.equal(nodes.get('message').onkeydown,null);
+  assert.deepEqual(views,['tools']);assert.equal(prevented,true);assert.equal(nodes.get('message').textContent,'TOOL nicht gespeichert | Kein Ablauf aktiv');assert.equal(nodes.get('message').role,'status');assert.equal(nodes.get('message').onclick,null);assert.equal(nodes.get('message').onkeydown,null);
   context.activePage='manual';context.renderStatus();nodes.get('message').onclick();assert.deepEqual(views,['tools','tools']);delete context.window;
 });
 test('a native CORE STOP message navigates to CORE without inventing STOP from pending events or weakening faults',()=>{
   const views=[];context.window={PipNcTools:{hasChanges:()=>true}};context.setView=page=>views.push(page);context.activePage='manual';
   const controller={id:'ethercat',runtime:'esp32-p4',core_state:'STOP',events_pending:true,motion_ready:false,diagnostics:{connected:true,state:'ready'}};
-  context.state={...state,controller};context.renderStatus();assert.equal(nodes.get('message').textContent,'CORE STOP · Meldungen | TOOL nicht gespeichert');assert.equal(nodes.get('message').classes.has('unsaved-warning'),true);
+  context.state={...state,controller};context.renderStatus();assert.equal(nodes.get('message').textContent,'CORE STOP · Meldungen | TOOL nicht gespeichert | Kein Ablauf aktiv');assert.equal(nodes.get('message').classes.has('unsaved-warning'),true);
   nodes.get('message').onclick();assert.deepEqual(views,['core']);
-  context.state.controller={...controller,diagnostics:{connected:true,state:'fault',detail:'WKC 8 statt 12.'}};context.renderStatus();assert.equal(nodes.get('message').textContent,'WKC 8 statt 12. | CORE STOP · Meldungen');
+  context.state.controller={...controller,diagnostics:{connected:true,state:'fault',detail:'WKC 8 statt 12.'}};context.renderStatus();assert.equal(nodes.get('message').textContent,'WKC 8 statt 12. | CORE STOP · Meldungen | Kein Ablauf aktiv');
   context.state.controller={...controller,core_state:'RUN'};context.renderStatus();assert.ok(!nodes.get('message').textContent.includes('CORE STOP'));
   context.state.controller={...controller,events_pending:false};context.renderStatus();assert.ok(!nodes.get('message').textContent.includes('CORE STOP'));delete context.window;
 });
-test('the global status line is the only rendered physical-link cause, while CORE retains event identity and acknowledgement',()=>{
+test('the global status line is the only rendered physical-link cause, while CORE shows the condition checklist',()=>{
   const raw={id:1014,params:{}},view=snapshot();view.controller.ui_version=12;
   Object.assign(view,{can_control:true,hardware_connected:false,message:raw});Object.assign(view.controller,{core_state:'STOP',events_pending:true,motion_ready:false,diagnostics:{state:'fault',connected:false,detail:raw,primary:{message:raw,severity:'critical',source:'ethercat'}}});
   view.core.error=raw;view.core.runtime_error=raw;view.core.events=[{id:42,kind:'bus',code:2,cause:raw,pending:true,requires_ack:true,can_ack:false}];
   context.state={...state,...view};context.activePage='core';context.renderStatus();
   const coreSource=readFileSync(new URL('../../src/frontend/pages/core/page.js',import.meta.url),'utf8'),{root,context:core}=pageHarness(coreSource,'core-view');core.window.PipNcCore.update(view);
   const visible=[nodes.get('message').textContent,...collect(root).map(node=>node.textContent)].join('\n');
-  assert.equal(visible.split('EtherCAT-Kabelverbindung fehlt.').length-1,1);assert.ok(!visible.includes('[object Object]'));assert.equal(root.querySelector('.core-event-ack').disabled,true);
+  assert.equal(visible.split('EtherCAT-Kabelverbindung fehlt.').length-1,1);assert.ok(!visible.includes('[object Object]'));assert.equal(root.querySelector('.core-event-ack'),null);assert.ok(root.querySelector('.core-conditions'));
 });
 test('fixed EtherCAT removes the generic NC diagnosis block and never rebuilds it on CAT',()=>{
   let removed=0,block={remove(){removed++;block=null;}};const snapshot={controller:{id:'ethercat',runtime:'esp32-p4'},referenced:{X:false,Y:false,Z:false}};
@@ -174,10 +174,12 @@ test('pending override is visible globally without presenting the old forecast a
   const text=context.programRunStatus({program:{run_id:'run',status:'paused',override_preparing:true,override_requested_percent:25,remaining_seconds:100}},true);
   assert.match(text,/Tempo 25 % wird bestätigt/);assert.ok(!text.includes('Rest ca.'));
 });
-test('global run button only navigates to CODE, including readonly sessions',()=>{
+test('the existing status line opens CODE for an active run and describes idle without a second row',()=>{
   const views=[];context.setView=page=>views.push(page);
-  runInContext(source.match(/\$\('program-global'\)\.onclick=.*;/)[0],context);
-  nodes.get('program-global').onclick();assert.deepEqual(views,['gcode']);
+  context.activePage='manual';context.state={...state,program:{run_id:'run',status:'running'}};
+  context.renderStatus();nodes.get('message').onclick();assert.deepEqual(views,['gcode']);
+  context.activePage='gcode';context.state={...state,referenced:{X:true,Y:true,Z:true}};
+  context.renderStatus();assert.equal(nodes.get('message').textContent,'Kein Ablauf aktiv');
 });
 test('UI12 canonical primary is the only native diagnosis despite contradictory raw fields or absent reference',()=>{
   const primary={message:null,severity:'ready',source:'none'};

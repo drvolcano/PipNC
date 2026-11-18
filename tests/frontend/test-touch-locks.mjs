@@ -24,7 +24,7 @@ function harness(){
     activeJog:null,activePage:'touch',driveMode:'endless',observerOnly:false,
     usbResetSlider:{update(options){context.reset=options;}},
     isFresh:()=>fresh,isConnected:()=>fresh,stateDisplay:{syncing:()=>false},$:id=>{if(!nodes.has(id))nodes.set(id,button());return nodes.get(id);},
-    all:selector=>selector==='[data-drive]'?drives:[],controlGestureGuard(){},connectionToast:{set(){},transportFresh:()=>true},diagnosticViewMatches:()=>false,
+    all:selector=>selector==='[data-drive]'?drives:[],controlGestureGuard(){},coreAcknowledgement:()=>null,connectionNotice:{set(){},transportFresh:()=>true},diagnosticViewMatches:()=>false,
     window:{PipNcSettings:{update(view){context.settings=view;}},PipNcTools:{update(view){context.tools=view;}},PipNcTouch:{active:()=>localTouch,update(_state,view){context.touchState=_state;context.touch=view;}},PipNcMemory:{update(_state,view){context.memory=view;}},PipNcEthercat:{update(_state,view){context.cat=view;}}}
   });
   installStatusText(context);

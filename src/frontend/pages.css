@@ -9,9 +9,6 @@
 .topbar #message {flex:1 1 120px;min-width:0;display:block;overflow:hidden;text-overflow:ellipsis;font-size:12px}
 .topbar #message.error,.topbar #activity {color:var(--amber)}
 .topbar #activity:empty {display:none}
-#program-global {min-width:0;height:36px;min-height:36px;max-height:36px;width:100%;padding:7px 12px;text-align:left;font-size:12px;line-height:1.5;background:#143510;color:var(--amber);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#program-global:disabled {background:transparent;border-color:transparent;opacity:1;cursor:default}
-#program-global[data-stale="true"] {color:var(--dim)}
 .topbar #message.unsaved-warning {font-weight:700}
 .topbar #message.tools-link {cursor:pointer}
 .readout-strip {display:grid;grid-template-columns:minmax(0,var(--readout-width)) 304px;gap:14px;align-items:start;min-width:0;padding:4px 0}
@@ -154,7 +151,6 @@ html[data-theme="system"] .status-brand {color:#263244}
 html[data-theme="system"] .controller-label {background:#e5e9ef;color:#465368;border-radius:4px}
 html[data-theme="system"] .topbar #message.error {color:#925600;background:#fff0cb}
 html[data-theme="system"] .topbar #activity {color:var(--green)}
-html[data-theme="system"] #program-global {background:#fff0cb;color:#765000;border-radius:4px}
 html[data-theme="system"] .coord:before {border:1px solid #bcc6d3;border-radius:6px}
 html[data-theme="system"] .relative {background:#fff;color:#1f2937;border-radius:0 6px 6px 0}
 html[data-theme="system"] .relative.unreferenced {color:#925600}

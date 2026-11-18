@@ -488,12 +488,16 @@ static void motion_lock_and_events(const P4MachineSettings *m){
     r.core_events[0].cause=p4_message(P4_MSG_CORE_BOOT);r.core_events[1].cause=p4_message(P4_MSG_CORE_BUS_INTERRUPTED);
     before=r;o=state(&r,m,&s);truth(o,"controller.events_pending",true);equals(o,"controller.core_state","STOP");truth(o,"controller.motion_ready",false);
     numeric(o,"controller.core_status_bits",P4_CORE_STATUS_BOOT|P4_CORE_STATUS_BUS);numeric(o,"controller.core_ack_required_bits",P4_CORE_STATUS_BOOT|P4_CORE_STATUS_BUS);
-    truth(o,"can_control",true);truth(o,"control_available",true);
+    truth(o,"can_control",true);truth(o,"control_available",true);numeric(o,"controller.core_ack_id",1);
     CHECK(cJSON_GetArraySize(get(o,"core.events"))==P4_CORE_EVENT_SLOTS);
     const cJSON *boot=cJSON_GetArrayItem(get(o,"core.events"),0),*bus=cJSON_GetArrayItem(get(o,"core.events"),1);
     numeric(boot,"id",1);equals(boot,"kind","boot");numeric(boot,"code",1);numeric(boot,"raised_us",100);truth(boot,"can_ack",true);truth(boot,"requires_ack",true);
     numeric(bus,"id",2);equals(bus,"kind","bus");numeric(bus,"code",2);truth(bus,"can_ack",true);truth(bus,"pending",true);
     CHECK(!memcmp(&before,&r,sizeof(r)));r.core_events[0].cause=p4_message(P4_MSG_UNKNOWN);coded(boot,"cause",P4_MSG_CORE_BOOT);cJSON_Delete(o);r=before;
+    s.view=P4_UI_VIEW_NONE;o=state(&r,m,&s);numeric(o,"controller.core_ack_id",1);cJSON_Delete(o);
+    r.core_events[0].pending=false;o=state(&r,m,&s);numeric(o,"controller.core_ack_id",2);cJSON_Delete(o);
+    actual_owned=false;o=state(&r,m,&s);nil(o,"controller.core_ack_id");cJSON_Delete(o);
+    actual_owned=true;r=before;s.view=P4_UI_VIEW_CORE;
     for(unsigned bad=0;bad<10;bad++){
         P4RuntimeSnapshot candidate=r;P4UiSession user=s;
         if(bad==0)user.observer=true;if(bad==1)user.epoch++;if(bad==2)candidate.master.inputs_valid=false;

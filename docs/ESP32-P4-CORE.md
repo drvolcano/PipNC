@@ -22,12 +22,12 @@ CORE. Die [Dateigrenze](#dateigrenze) beschreibt die Übergaben.
 ## Fachliche Schnittstelle
 
 Die Tabellen vergleichen die gewünschte Schnittstelle mit dem implementierten
-Stand 0.3.32. „Bedienen“ gibt die Bewegungsbefehle des jeweiligen Endgeräts frei.
+Stand 0.3.34. „Bedienen“ gibt die Bewegungsbefehle des jeweiligen Endgeräts frei.
 Treffen gültige Befehle ein, übernimmt der CORE deren Ausführung und Überwachung.
 
 ### EIN
 
-| Befehl | Soll | Ist in 0.3.32 |
+| Befehl | Soll | Ist in 0.3.34 |
 | --- | --- | --- |
 | Jog | In beide Richtungen mit Geschwindigkeit oder Stop | X/Y/Z einzeln, mit Vorzeichen und Geschwindigkeit. Stop, Kontaktverlust oder fehlender Eingabenachweis bremsen denselben Jog auf null. |
 | Tippen um Distanz | Abgegrenzter Schritt mit Distanz | `move` übernimmt Achse, Richtung, Distanz und Geschwindigkeit und fährt das Ziel innerhalb der wirksamen Grenzen an. |
@@ -108,8 +108,12 @@ Quittierung. `event_ack` gilt nur für diese ID, den aktuellen Controllerbezug
 und die eigene Bedienhoheit. Ein neuerer Ausfall darf dadurch nicht verschwinden.
 Quittieren setzt weder Bezug noch Antriebsfreigabe noch einen alten Auftrag zurück.
 Nicht quittierpflichtige Bedingungen haben keinen GUI-Quittierknopf.
-Meldungen und ihre Quittierung gehören nach CORE; CAT zeigt aktuelle Bus-/PDO-Daten.
-Solange das Startereignis auf Bestätigung wartet, verweist die Statuszeile auf CORE.
+CORE zeigt die vier Bedingungen Start, EtherCAT, Abschaltzweig und Maschine
+in einer festen OK-Tabelle. `1` bedeutet erfüllt, `0` bedeutet offen und
+`—` bedeutet fehlende aktuelle Daten. Die zentrale Statuszeile nennt die
+aktuelle Ursache und verweist bei Bedarf auf CORE. Der gemeinsame Knopf
+„Quittieren“ beim Bedienen-Schieber übernimmt die aktuell vom Server
+freigegebene Ereignis-ID. CAT zeigt aktuelle Bus-/PDO-Daten.
 
 ## Bediensperre und STOP
 

@@ -139,7 +139,7 @@ function receiptHarness(uiVersion=11){
     $:key=>{if(!nodes.has(key))nodes.set(key,{classList:{remove(){}}});return nodes.get(key);},
     WebSocket:class{static OPEN=1;constructor(){this.readyState=1;sockets.push(this);}send(raw){events.push(['send',JSON.parse(raw)]);}close(){this.readyState=3;}},
     render(state){c.controllerEpoch=state.controller.epoch;events.push(['accept',state.seq]);},showError:message=>events.push(['error',message]),
-    controls(){},renderStatus(){},diagnosticViews:{reset(){}},connectionToast:{reset(){}},
+    controls(){},renderStatus(){},diagnosticViews:{reset(){}},connectionNotice:{reset(){}},
     window:{PipNcPrograms:{connected:()=>events.push(['connected']),updateState(){}}}});
   runInContext(queueSource,c);
   c.stateDisplay=c.createStateDisplay({now:()=>time,visible:()=>!c.document.hidden,

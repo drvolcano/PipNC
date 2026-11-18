@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createContext,runInContext,Script} from 'node:vm';
 import {installStatusText} from './helpers/status-text.mjs';
+const panel=readFileSync(new URL('../../src/frontend/panel.js',import.meta.url),'utf8');
 const source=readFileSync(new URL('../../src/frontend/pages/programs/page.js',import.meta.url),'utf8');
 new Script(source);
 let count=0;
@@ -20,8 +21,8 @@ function fixture({matches=false,readOnly=true,status='running'}={}){
   Object.assign(c,{programModel:c.window.PipNcProgramModel,byId:node,execution:{...program,status},executionOnline:true,executionDisplayFresh:true,executionLimitsReady:true,executionMotionReady:true,executionMotionLocked:false,executionSupported:true,executionBusy:false,executionFeedback:'',executionFollow:true,
     programCanStart:false,programReadOnly:readOnly,controllerSwitching:false,controllerLabel:'EtherCAT',currentPage:'gcode',manualBusy:false,codeBusy:false,detailBusy:false,cycleBusy:false,documentCentres:null,executionP4:false,executionPermissions:null,executionSessionOwned:false,controllerProgramReason:null,
     compiled:matches?preview:null,compilation:1,executionOperation:1,executionConnection:1,executionTempoPending:null,executionOwnerRun:null,demoPending:true,fileImportOperation:0,codeOrigin:'Entwurf',documentToolContext:{},documentToolContextExact:false,
-    codeRevalidationPending:false,codeCompileOperation:0,programDetailsReady:true,executionRetainDisplay:false,executionPositionInvalid:false,executionDetailIdentity:'',executionTimingDisplay:null,executionViews:{},
-    executionMatches:()=>matches,executionOwns:()=>false,executionLocksCode:()=>matches&&c.window.PipNcProgramModel.active(c.execution.status),onStatus(){},
+    codeRevalidationPending:false,codeCompileOperation:0,programDetailsReady:true,executionRetainDisplay:false,executionPositionInvalid:false,executionDetailIdentity:'',executionViews:{},
+    executionMatches:()=>matches,executionOwns:()=>false,executionLocksCode:()=>matches&&c.window.PipNcProgramModel.active(c.execution.status),onStatus(notice){c.lastStatus=notice;},
     previewToolContext:()=>({}),clientToken:()=>'observer-token',sessionValue(){},request:(action,data)=>{requests.push({action,data});return pending;},acceptProgram:p=>{c.execution=p;},
     highlightSource(){},updateCodeIdentity(){},renderProgramPoint(){},renderPreview:(...args)=>renders.push(args),message(){},renderProgram(){},lineEditorControls(){},cancelBrowserPreview(){},queueBrowserPreview(){}});
   runInContext(source.match(/  const machineText=.*;\n/)[0],c);
@@ -30,7 +31,9 @@ function fixture({matches=false,readOnly=true,status='running'}={}){
   runInContext(source.slice(source.indexOf('  async function startProgram('),source.indexOf('  async function controlProgram(')),c);
   runInContext(source.slice(source.indexOf('  async function controlProgram('),source.indexOf('  async function park(')),c);
   runInContext(source.slice(source.indexOf('  async function park('),source.indexOf('  async function loadProgram(')),c);
-  return {c,node,requests,renders,fail:reject,reply:(changes={})=>resolve({program:{...program},preview_result:structuredClone(preview),can_control:false,...changes})};
+  runInContext(panel.slice(panel.indexOf('function programRunStatus('),panel.indexOf('function renderStatus(')),c);
+  const statusText=()=>c.programRunStatus({program:c.execution},true,c.lastStatus?.submittedTempo);
+  return {c,node,statusText,requests,renders,fail:reject,reply:(changes={})=>resolve({program:{...program},preview_result:structuredClone(preview),can_control:false,...changes})};
 }
 function installStateUpdates(f){
   Object.assign(f.c,{executionReadNeeded:false,executionReadPending:false,executionRevision:-1,executionSourceLine:0,
@@ -51,14 +54,14 @@ function compileLifecycle(){
 }
 const flush=async()=>{await Promise.resolve();await Promise.resolve();};
 await test('UI12 CODE consumes numeric preparation phases, machine reasons and separate validation messages without changing native execution data',()=>{
-  const f=fixture(),notices=[];f.c.executionP4=true;f.c.onStatus=notice=>notices.push(notice);
+  const f=fixture(),notices=[];f.c.executionP4=true;f.c.onStatus=notice=>{notices.push(notice);f.c.lastStatus=notice;};
   Object.assign(f.c.execution,{native_phase:28,message:{id:4007,params:{}},override_error:null});const before=structuredClone(f.c.execution);f.c.executionControls();
-  assert.match(f.node('program-status').textContent,/Vorbereiten/);assert.equal(f.node('program-notice').textContent,'Geplanter Bahnvorlauf aufgebraucht.');assert.equal(notices.at(-1).warning,true);assert.deepEqual(f.c.execution,before);assert.equal(f.requests.length,0);
-  f.c.execution.message=null;f.c.execution.override_error={id:2044,params:{}};f.c.executionControls();assert.match(f.node('program-notice').textContent,/bestätigten Bewegungshalt/);
-  f.c.execution.override_validation_error={id:30010,params:{line:3}};f.c.executionControls();assert.equal(f.node('program-notice').textContent,'Zeile 3 · Zahl liegt außerhalb des endlichen Bereichs.');
-  f.c.execution.override_validation_error=null;f.c.execution.override_error=null;f.c.executionSupported=false;f.c.controllerProgramReason={id:6012,params:{}};f.c.executionControls();assert.equal(f.node('program-status').textContent,'Bewegungsparameter fehlen');
-  f.c.execution.reason={id:999999,params:{}};f.c.executionControls();assert.equal(f.node('program-status').textContent,'Unbekannte Maschinenmeldung · Code 999999');
-  f.c.executionP4=false;f.c.execution.reason='Legacy simulation reason';f.c.executionControls();assert.equal(f.node('program-status').textContent,'Legacy simulation reason');assert.equal(f.requests.length,0);
+  assert.match(f.statusText(),/wird vorbereitet/);assert.equal(f.c.lastStatus?.text,'Geplanter Bahnvorlauf aufgebraucht.');assert.equal(notices.at(-1).warning,true);assert.deepEqual(f.c.execution,before);assert.equal(f.requests.length,0);
+  f.c.execution.message=null;f.c.execution.override_error={id:2044,params:{}};f.c.executionControls();assert.match(f.c.lastStatus?.text,/bestätigten Bewegungshalt/);
+  f.c.execution.override_validation_error={id:30010,params:{line:3}};f.c.executionControls();assert.equal(f.c.lastStatus?.text,'Zeile 3 · Zahl liegt außerhalb des endlichen Bereichs.');
+  f.c.execution.override_validation_error=null;f.c.execution.override_error=null;f.c.executionSupported=false;f.c.controllerProgramReason={id:6012,params:{}};f.c.executionControls();assert.equal(f.c.lastStatus?.text,'Bewegungsparameter fehlen');
+  f.c.execution.reason={id:999999,params:{}};f.c.executionControls();assert.equal(f.c.lastStatus?.text,'Unbekannte Maschinenmeldung · Code 999999');
+  f.c.executionP4=false;f.c.execution.reason='Legacy simulation reason';f.c.executionControls();assert.equal(f.c.lastStatus?.text,'Legacy simulation reason');assert.equal(f.requests.length,0);
 });
 await test('initial demo compiles once only after visible CODE details, never from background connect states',async()=>{
   const f=compileLifecycle();f.c.DEMO_SOURCE='G1 X1 F100';f.node('gcode-source').value=f.c.DEMO_SOURCE;
@@ -82,7 +85,7 @@ await test('explicit basic motion-not-ready blocks CODE start/resume while prese
   const f=compileLifecycle();f.c.currentPage='gcode';f.node('gcode-source').value=preview.source;f.c.compiled=structuredClone(preview);
   const next=f.state('epoch-before');f.c.updateState(next);f.c.executionControls();assert.equal(f.node('program-start').disabled,false);
   next.controller.motion_ready=false;f.c.updateState(next);f.c.executionControls();assert.equal(f.node('program-start').disabled,true);
-  assert.equal(f.c.executionMotionReady,false);assert.match(f.node('program-notice').textContent,/Steuerung noch nicht fahrbereit/);
+  assert.equal(f.c.executionMotionReady,false);assert.match(f.c.lastStatus?.text,/Steuerung noch nicht fahrbereit/);
   f.c.executionMatches=()=>true;f.c.executionOwns=()=>true;next.program={...next.program,run_id:'external-run',document_key:'frozen-key',status:'running',can_pause:true};
   f.c.updateState(next);f.c.executionControls();assert.equal(f.node('program-pause').disabled,false,'Existing pause remains possible without claiming new motion readiness');
   next.program.status='paused';next.program.can_resume=true;f.c.updateState(next);f.c.executionControls();assert.equal(f.node('program-start').disabled,true);
@@ -178,43 +181,41 @@ await test('fresh base reference loss or null actual hides the retained CODE poi
     assert.equal(attributes.visibility,'hidden');assert.equal(f.c.executionPositionInvalid,true);assert.equal(f.requests.length,0);
   }
 });
-await test('absent CODE timing retains only the bound displayed active time while base remaining/status stay current',()=>{
+await test('missing elapsed time is omitted from the one status line and base remaining time stays current',()=>{
   const f=compileLifecycle();f.c.execution={...program,status:'running',elapsed_active_seconds:5,remaining_seconds:10};f.c.executionControls();
-  const active=f.node('program-time').textContent.split(' · Rest')[0];
+  assert.match(f.statusText(),/Aktiv 5 s/);
   f.c.updateState({...f.state('epoch-before'),program:{...program,status:'paused',supported:true,remaining_seconds:20}},{details:false});f.c.executionControls();
-  assert.equal(f.node('program-time').textContent.split(' · Rest')[0],active);assert.match(f.node('program-status').textContent,/Pausiert/);
+  assert.match(f.statusText(),/G-Code pausiert.*Rest ca. 20 s/);assert.doesNotMatch(f.statusText(),/Aktiv/);
   assert.equal(f.c.execution.remaining_seconds,20);assert.equal(f.c.execution.elapsed_active_seconds,undefined);
 });
 await test('external readonly run identifies a different editor without replacing it or requesting control',()=>{
   const f=fixture();f.c.executionControls();
-  assert.equal(f.node('program-source-match').textContent,'Anderer Editorstand · Lauf anzeigen');
   assert.equal(f.node('program-load').hidden,false);assert.equal(f.node('program-load').disabled,false);
   assert.equal(f.node('gcode-source').value,'(My unchanged draft)');assert.equal(f.node('gcode-source').readOnly,false);
   assert.equal(f.node('program-start').disabled,true);assert.equal(f.node('program-pause').disabled,true);assert.deepEqual(f.requests,[]);
 });
 await test('matching frozen editor is labelled and protected during an external run',()=>{
   const f=fixture({matches:true});f.c.executionControls();
-  assert.equal(f.node('program-source-match').textContent,'Editor passt zum Lauf');
   assert.equal(f.node('program-load').hidden,true);assert.equal(f.node('gcode-source').readOnly,true);assert.deepEqual(f.requests,[]);
 });
 await test('pausing is active and cannot admit a new program or edit the matching source',()=>{
   const f=fixture({matches:true,readOnly:false,status:'pausing'});f.c.programCanStart=true;f.c.executionControls();
-  assert.equal(f.node('program-status').textContent,'Wird pausiert · Zeile 12');
+  assert.equal(f.statusText(),'G-Code wird pausiert · Zeile 12');
   assert.equal(f.node('program-start').disabled,true);assert.equal(f.node('gcode-source').readOnly,true);
 });
 await test('completed and aborted runs release editor locking while retaining the truthful source association',()=>{
-  for(const status of ['completed','aborted']){const f=fixture({matches:true,status});f.c.executionControls();assert.equal(f.node('gcode-source').readOnly,false);assert.equal(f.node('program-source-match').textContent,'Editor passt zum Lauf');}
+  for(const status of ['completed','aborted']){const f=fixture({matches:true,status});f.c.executionControls();assert.equal(f.node('gcode-source').readOnly,false);assert.equal(f.node('program-load').hidden,true);}
 });
 await test('disconnect marks association stale instead of presenting a current match',()=>{
   const f=fixture({matches:true});f.c.executionOnline=false;f.c.executionControls();
-  assert.equal(f.node('program-source-match').textContent,'Zuordnung zum Lauf nicht aktuell');assert.equal(f.node('program-load').disabled,true);
+  assert.equal(f.node('program-load').disabled,true);
 });
 await test('resynchronization hides current association and gates new runs without changing source or ownership',()=>{
   for(const status of ['running','paused','completed']){
     const f=fixture({matches:true,readOnly:false,status});f.c.programCanStart=true;f.c.executionOwns=()=>true;f.c.executionDisplayFresh=false;f.c.executionControls();
     assert.equal(f.node('program-start').disabled,true);assert.equal(f.node('program-pause').disabled,true);
-    assert.equal(f.node('program-source-match').textContent,'Zuordnung zum Lauf nicht aktuell');
-    assert.match(f.node('program-notice').textContent,/synchronisiert/);
+
+    assert.match(f.c.lastStatus?.text,/synchronisiert/);
     assert.equal(f.node('gcode-source').value,'(My unchanged draft)');assert.deepEqual(f.requests,[]);
   }
 });
@@ -284,8 +285,8 @@ await test('the actual MAN Park handler publishes request failure globally and k
 await test('M0 is labelled as a program halt and resumes only the exact current wait marker',async()=>{
   const f=fixture({matches:true,readOnly:false,status:'paused'});f.c.executionOwns=()=>true;
   Object.assign(f.c.execution,{wait_reason:'m0',wait_event_index:7,wait_nonce:913,can_resume:true});
-  f.c.executionControls();assert.equal(f.node('program-status').textContent,'Programmhalt M0 · Zeile 12');
-  assert.match(f.node('program-notice').textContent,/Haltepunkt.*Weiter/);
+  f.c.executionControls();assert.equal(f.statusText(),'G-Code wartet bei M0 · Zeile 12');
+  assert.match(f.c.lastStatus?.text,/Haltepunkt.*Weiter/);
   const continuing=f.c.controlProgram('program_resume');
   assert.equal(f.requests[0].action,'program_resume');
   assert.equal(f.requests[0].data.run_id,'external-run');
@@ -310,17 +311,17 @@ await test('ordinary feed-hold resume does not reuse M0 metadata and unconfirmed
 await test('dwell countdown and paused dwell state are distinct from moving and M0 states',()=>{
   const f=fixture({matches:true,readOnly:false});f.c.executionOwns=()=>true;
   Object.assign(f.c.execution,{wait_reason:'dwell',dwell_remaining_seconds:7,can_override:false});
-  f.c.executionControls();assert.equal(f.node('program-status').textContent,'Verweilzeit G4 · Zeile 12');
-  assert.match(f.node('program-time').textContent,/G4 noch/);assert.equal(f.node('program-override').disabled,true);
-  f.c.execution.status='paused';f.c.executionControls();assert.equal(f.node('program-status').textContent,'Verweilzeit pausiert · Zeile 12');
+  f.c.executionControls();assert.match(f.statusText(),/^G-Code Verweilzeit G4 · Zeile 12/);
+  assert.match(f.statusText(),/G4 noch/);assert.equal(f.node('program-override').disabled,true);
+  f.c.execution.status='paused';f.c.executionControls();assert.match(f.statusText(),/^G-Code Verweilzeit pausiert · Zeile 12/);
 });
 await test('pending native override retains the requested choice and waits for applied timing before resume',()=>{
   const f=fixture({matches:true,readOnly:false,status:'paused'});f.c.executionOwns=()=>true;
   Object.assign(f.c.execution,{override_min:1,override_max:100,override_preparing:true,override_requested_percent:50,override_percent:100,can_override:false,can_resume:false});
   f.c.executionControls();assert.equal(f.node('program-override').value,'50');
   assert.equal(f.node('program-override').disabled,true);assert.equal(f.node('program-start').disabled,true);
-  assert.match(f.node('program-status').textContent,/Tempo 50 % wird bestätigt/);
-  assert.match(f.node('program-time').textContent,/Rest wird neu berechnet/);
+  assert.match(f.statusText(),/Tempo 50 % wird bestätigt/);
+  assert.match(f.statusText(),/Rest wird neu berechnet/);
   Object.assign(f.c.execution,{override_preparing:false,override_percent:50,can_override:true,can_resume:true});
   f.c.executionControls();assert.equal(f.node('program-override').value,'50');assert.equal(f.node('program-start').disabled,false);
   assert.equal(f.c.execution.status,'paused');
@@ -331,8 +332,8 @@ await test('local override request keeps its choice before reply and hides the p
   f.node('program-override').value='50';
   const changing=f.c.controlProgram('program_override',{override_percent:50});
   assert.equal(f.requests[0].data.override_percent,50);assert.equal(f.node('program-override').value,'50');
-  assert.match(f.node('program-status').textContent,/Tempo 50 % wird bestätigt/);
-  assert.match(f.node('program-time').textContent,/Rest wird neu berechnet/);assert.doesNotMatch(f.node('program-time').textContent,/Rest ca\./);
+  assert.match(f.statusText(),/Tempo 50 % wird bestätigt/);
+  assert.match(f.statusText(),/Rest wird neu berechnet/);assert.doesNotMatch(f.statusText(),/Rest ca\./);
   assert.equal(f.node('program-start').disabled,true);
   f.c.document.activeElement=f.node('gcode-source');f.c.executionControls();assert.equal(f.node('program-override').value,'50');
   f.reply({program:{...f.c.execution,override_preparing:true,override_requested_percent:50,can_resume:false,can_override:false}});await changing;
@@ -344,8 +345,8 @@ await test('a rejected local override displays the reason and the confirmed valu
   f.node('program-override').value='50';f.c.document.activeElement=f.node('program-override');
   const changing=f.c.controlProgram('program_override',{override_percent:50});
   f.fail(new Error('Tempo nur in bestätigter Bewegungspause ändern.'));await changing;f.c.executionControls();
-  assert.equal(f.node('program-override').value,'100');assert.match(f.node('program-notice').textContent,/bestätigter Bewegungspause/);
-  assert.doesNotMatch(f.node('program-status').textContent,/Tempo 50/);assert.match(f.node('program-time').textContent,/Rest ca\./);
+  assert.equal(f.node('program-override').value,'100');assert.match(f.c.lastStatus?.text,/bestätigter Bewegungspause/);
+  assert.doesNotMatch(f.statusText(),/Tempo 50/);assert.match(f.statusText(),/Rest ca\./);
   assert.equal(f.c.executionTempoPending,null);assert.equal(f.c.execution.status,'paused');
 });
 await test('start choice stays explicitly requested during native preload until its applied echo arrives',async()=>{
@@ -357,11 +358,11 @@ await test('start choice stays explicitly requested during native preload until 
     override_min:1,override_max:100,override_requested_percent:50,override_percent:100,override_preparing:false,remaining_seconds:null};
   f.reply({program:next,can_control:true});await starting;f.c.executionControls();
   assert.equal(f.requests[0].action,'program_start');assert.equal(f.requests[0].data.override_percent,50);
-  assert.equal(f.node('program-override').value,'50');assert.match(f.node('program-status').textContent,/0 \/ 8192 Blöcke · Tempo 50 % angefordert/);
-  assert.match(f.node('program-time').textContent,/Rest wird neu berechnet/);assert.equal(f.c.executionTempoPending,null);
+  assert.equal(f.node('program-override').value,'50');assert.match(f.statusText(),/0 \/ 8192 Blöcke · Tempo 50 % angefordert/);
+  assert.match(f.statusText(),/Rest wird neu berechnet/);assert.equal(f.c.executionTempoPending,null);
   Object.assign(f.c.execution,{native_phase:'running',override_percent:50,override_requested_percent:50,remaining_seconds:90});
-  f.c.executionControls();assert.equal(f.node('program-override').value,'50');assert.doesNotMatch(f.node('program-status').textContent,/angefordert|bestätigt/);
-  assert.match(f.node('program-time').textContent,/Rest ca\./);
+  f.c.executionControls();assert.equal(f.node('program-override').value,'50');assert.doesNotMatch(f.statusText(),/angefordert|bestätigt/);
+  assert.match(f.statusText(),/Rest ca\./);
 });
 await test('a changed run discards a local tempo request and cannot adopt its late reply',async()=>{
   const f=fixture({matches:true,readOnly:false,status:'paused'});f.c.executionOwns=()=>true;
@@ -387,7 +388,7 @@ await test('a rejected start restores the confirmed tempo and preserves the draf
   Object.assign(f.c.execution,{override_min:1,override_max:100,override_percent:100});
   f.node('gcode-source').value=preview.source;f.node('program-override').value='50';
   const starting=f.c.startProgram();f.fail(new Error('Programmursprung stimmt nicht überein.'));await starting;f.c.executionControls();
-  assert.equal(f.node('program-override').value,'100');assert.match(f.node('program-notice').textContent,/Programmursprung/);
+  assert.equal(f.node('program-override').value,'100');assert.match(f.c.lastStatus?.text,/Programmursprung/);
   assert.equal(f.node('gcode-source').value,preview.source);assert.equal(f.c.executionTempoPending,null);assert.equal(f.c.execution.status,'completed');
 });
 await test('a late start reply cannot replace a newer run or reuse its pending tempo',async()=>{
