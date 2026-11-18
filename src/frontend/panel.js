@@ -1403,7 +1403,7 @@ function renderStatus() {
   $('message').classList.toggle('unsaved-warning',list.some(item=>['tools-dirty','core-event'].includes(item.code)));
   const noticePage=list.find(item=>item.navigate&&item.code!=='program')?.navigate??
     (list.some(item=>item.code==='core-event')?'core':list.some(item=>item.code==='tools-dirty')?'tools':list.find(item=>item.code==='program')?.navigate??null);
-  const activate=reload?()=>location.reload():noticePage!==null&&activePage!==noticePage?()=>setView(noticePage):null;
+  const activate=noticePage!==null&&activePage!==noticePage?()=>setView(noticePage):null;
   $('message').classList.toggle('tools-link',!!activate);$('message').tabIndex=activate?0:-1;
   $('message').setAttribute('role',activate?'button':'status');
   $('message').onclick=activate;
@@ -1834,6 +1834,7 @@ function paintConnectionLabels(online) {
   const text=stale?'Veraltet':online?'Online':'Offline';
   if(indicator.textContent!==text)indicator.textContent=text;
   indicator.dataset.connection=stale?'stale':online?'online':'offline';
+  $('reload-gui').hidden=!stale;
   if(stale)indicator.title='Seite neu laden.';
   else if(online)indicator.title='';
 }
@@ -2009,6 +2010,7 @@ function connect() {
   };
   socket.onerror = () => {if(attempt===socket)$("mode").title = "Verbindungsfehler";};
 }
+$("reload-gui").onclick = () => {if(uiReloadRequired)location.reload();};
 $("stop").onclick = () => stopAll();
 
 $("probe-check").onclick = () => command("probe_check");

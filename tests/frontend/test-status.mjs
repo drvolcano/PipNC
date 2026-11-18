@@ -41,6 +41,7 @@ const nodes=new Map();const node=()=>{const classes=new Set();return {textConten
 Object.assign(context,{state,motionNotice:null,limitSuppression:null,lastReportedLimit:null,performance:{now:()=>statusNow},statusError:null,activePage:'manual',touchStatus:null,programStatus:null,isFresh:()=>true,renderDiagnostics(){},$:id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}});
 runInContext(source.slice(source.indexOf('function showError('),source.indexOf('function mountDiagnostics(')),context);
 runInContext(source.slice(source.indexOf('function paintConnectionLabels('),source.indexOf('function paintState(')),context);
+runInContext(source.slice(source.indexOf('$("reload-gui").onclick'),source.indexOf('$("stop").onclick')),context);
 test('native homing names the current phase in amber without masking a fault',()=>{
   const controller={runtime:'esp32-p4',ui_version:12,diagnostics:{state:'busy',primary:{message:{id:9004},severity:'info',source:'runtime'}}};
   context.state={...state,can_control:false,busy:true,operation:'home',homing_phase:{axis:null,phase:25},controller};
@@ -106,20 +107,29 @@ test('one connection state updates the badge and message together immediately',(
   assert.equal(nodes.get('mode').textContent,'Offline');assert.equal(message.textContent,'Verbinde …');
   context.state=previous;context.isFresh=previousFresh;
 });
-test('a stale GUI is shown as a fault in the status field and can reload on demand',()=>{
+test('only a stale GUI shows the reload button, and clicking it reloads the document',()=>{
   const previousFresh=context.isFresh;
   let reloads=0;
-  context.isFresh=()=>false;context.uiReloadRequired=true;context.location={reload(){reloads++;}};
+  context.location={reload(){reloads++;}};
+  context.uiReloadRequired=false;
+  for(const fresh of [true,false]){
+    context.isFresh=()=>fresh;context.renderStatus();
+    assert.equal(nodes.get('reload-gui').hidden,true);
+  }
+  const button=nodes.get('reload-gui');
+  button.onclick();assert.equal(reloads,0);
+  context.uiReloadRequired=true;
   context.renderStatus();
   const message=nodes.get('message');
   assert.equal(nodes.get('mode').textContent,'Veraltet');
   assert.equal(nodes.get('mode').dataset.connection,'stale');
   assert.equal(message.textContent,'GUI veraltet · Seite neu laden');
   assert.equal(message.dataset.level,'error');assert.ok(message.classes.has('error'));
-  assert.equal(message.role,'button');assert.equal(message.tabIndex,0);assert.equal(reloads,0);
-  message.onclick();message.onkeydown({key:'Enter',preventDefault(){}});assert.equal(reloads,2);
-  delete context.uiReloadRequired;delete context.location;context.isFresh=previousFresh;context.renderStatus();
   assert.equal(message.role,'status');assert.equal(message.onclick,null);
+  assert.equal(button.hidden,false);
+  assert.equal(reloads,0);
+  button.onclick();assert.equal(reloads,1);
+  delete context.uiReloadRequired;delete context.location;context.isFresh=previousFresh;context.renderStatus();
 });
 test('request errors do not vanish on subsequent state renders',()=>{context.showError('Verbindungstest fehlgeschlagen.');for(let i=0;i<100;i++)context.renderStatus();assert.match(nodes.get('message').textContent,/Verbindungstest fehlgeschlagen/);});
 test('reference prerequisites are scoped to motion pages and do not appear in CAT or other editors',()=>{context.statusError=null;for(const page of ['manual','touch','gcode','memory','programs','settings','diagnostic','core','tools','help']){context.activePage=page;context.renderStatus();assert.equal(nodes.get('message').textContent.includes('Referenz fehlt'),['manual','touch','gcode','memory'].includes(page));}});

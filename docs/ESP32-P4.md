@@ -6,6 +6,10 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.49 ist für den Rev3-ESP32 vorbereitet.** Bei „Veraltet“ erscheint
+mittig der Button „Neu laden“. Er lädt die Web-App auf der aktuellen Seite
+neu. Die Installation ist während der laufenden Feldprüfung ausgesetzt.
+
 **0.3.48 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
 Läuft die Eingabefrist ab, bremst die Achse mit der bisherigen Frist.
 Bleibt der Finger auf der Fläche, kann eine
