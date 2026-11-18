@@ -1010,19 +1010,20 @@ window.PipNcControlGate=(()=>{
     const recovering=!!view?.capabilities?.recover,acknowledgeId=coreAcknowledgement(view);
     const fault=recovering||(native&&view.controller.core_state==='STOP')||!!view?.controller?.core_ack_required_bits||!!acknowledgeId;
     const kind=locked?'locked':fault?'fault':'ready';
-    const pauseSlot=hasControl&&startsLocked&&!fault;
+    const pauseSlot=hasControl&&startsLocked&&!fault&&view?.program?.status==='running'&&view.program.can_pause!==false&&
+      (!native||PipNcPermissions.allowed(view,'program_pause'));
     root.dataset.state=kind;
     root.classList.toggle('motion-locked',pauseSlot);
     const showAcknowledgement=kind==='fault'&&(native?!!acknowledgeId:recovering);
     const nextPresentation=JSON.stringify([kind,pauseSlot,showAcknowledgement,view?.controller?.epoch,acknowledgeId,native?Object.keys(view.controller.permissions??{}).sort().map(key=>[key,view.controller.permissions[key]?.allowed===true]):null]);
     if(nextPresentation!==presentation){presentation=nextPresentation;presentationGeneration++;}
-    const hidePrograms=!hasControl||fault;
+    const hidePrograms=kind!=='ready'&&!pauseSlot;
     const programs=root.querySelector('.program-shell');if(programs){programs.style.visibility=hidePrograms?'hidden':'';programs.inert=hidePrograms;programs.setAttribute('aria-hidden',String(hidePrograms));}
     get('home').hidden=kind!=='ready';
     const recover=get('recover');if(recover)recover.hidden=!showAcknowledgement;
     get('control-fault').hidden=kind!=='fault'||showAcknowledgement;
     slider.update({visible:locked,active:claimAvailable(),busy:!!pending,
-      caption:!online?'Verbindung fehlt':readonly?'Nur Anzeige':pending?'Freigabe …':!claimAvailable()?'Nicht verfügbar':motionLocked()?'Entsperren':'Bedienen'});
+      caption:!online?'Verbindung fehlt':readonly?'Nur Anzeige':pending?'Freigabe …':!claimAvailable()?'Nicht verfügbar':'Bedienen'});
     get('control-lock').hidden=locked;get('control-lock').disabled=!online||!!pending||(native&&!window.PipNcPermissions.allowed(view,'release_control'));
   }
   function claim(){
@@ -1176,17 +1177,23 @@ standalone.addEventListener?.('change',syncFullscreen);fullMode.addEventListener
 // Reference is a downstream prerequisite: do not report it before connection/control.
 function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='manual',receipt=null}) {
   if(!fresh)return [{text:'Verbinde …',level:'info',scope:'global',code:'connecting',rank:1}];
-  const ranks={critical:4,error:3,warning:2,info:1,ready:0};
+  const ranks={critical:4,error:3,warning:2,active:1,info:1,ready:0};
   const candidates=[];
   const add=(text,level='info',scope='global',code='',tone=null,extra={})=>{if(text)candidates.push({text,level,scope,code,tone,rank:ranks[level]??1,...extra});};
   const native=PipNcPermissions.native(state);
   if(!native&&state?.controller?.core_state==='STOP'&&state.controller.events_pending===true)add('CORE STOP · Meldungen','warning','global','core-event');
   if(toolsDirty)add('TOOL nicht gespeichert','warning','global','tools-dirty');
   if(native){
-    const primary=state.controller.diagnostics?.primary;
+    const diagnostics=state.controller.diagnostics;
+    const primary=diagnostics?.primary;
     if(!primary||!Object.hasOwn(ranks,primary.severity))add('Maschinenstatus nicht verfügbar.','warning','global','status');
-    else add(PipNcStatusText.message(primary.message),primary.severity,'global','machine-primary',null,
-      {priority:2,navigate:({core:'core',reference:'manual',config:'settings'})[primary.source]??null});
+    else if(state.operation==='home'&&['info','ready'].includes(primary.severity))add(referenceStatus(state),'active','global','home');
+    else {
+      const paused=state.operation==='program'&&['paused','waiting_tool'].includes(state.program?.status);
+      const active=primary.severity==='info'&&diagnostics.state==='busy'&&!paused;
+      add(PipNcStatusText.message(primary.message),active?'active':primary.severity,'global','machine-primary',null,
+        {priority:2,navigate:({core:'core',reference:'manual',config:'settings'})[primary.source]??null});
+    }
     if(motion?.text)add(motion.text,'warning','local','limit','stop');
   }else {
     const storage=state.system?.storage;if(storage?.level)add(storage.message,storage.level,'global','storage');
@@ -1210,12 +1217,15 @@ function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='m
     else if(state.operation==='usb_reset')add(nativeMessage(state.message),'warning','global','usb_reset');
     else if(info?.usb_reset_waiting_ack)add(label+' · '+diagnosticSummary(state).headline,'warning','global','usb_reset_ack');
     else if(info?.state==='fault')add(diagnosis(),'critical','global','fault');
-    else if(p4&&info?.state==='busy')add(({1:'Startet …',4:'Prüfen …',5:'Aktualisieren …',6:'Stoppt …',7:'Startet …',8:'Übernehmen …',9:'Quittieren …',10:'Prüfen …'})[controller.runtime_mode]||nativeMessage(info.detail)||'Auftrag läuft …','info','global','busy');
+    else if(p4&&info?.state==='busy'){
+      const activity=({1:'Startet …',4:'Prüfen …',5:'Aktualisieren …',6:'Stoppt …',7:'Startet …',8:'Übernehmen …',9:'Quittieren …',10:'Prüfen …'})[controller.runtime_mode];
+      add(state.operation==='home'?referenceStatus(state):activity||nativeMessage(info.detail)||'Auftrag läuft …','active','global','busy');
+    }
     else if(!(p4&&info?.state==='stopped')&&(state.hardware_connected===false||info?.connected===false))add(controller?.id==='ethercat'?diagnosis():label+' · keine aktuelle USB-Rückmeldung.'+(info?.detail?' '+info.detail:''),'error','global','usb');
     else if(info?.state==='warning')add(diagnosis(),'warning','global','drive-warning');
     else if(state.capabilities?.recover)add((controller?.id==='ethercat'?'':label+' · ')+'Freigabe fehlt. '+(nativeMessage(state.message)||'Ursache prüfen und Quittieren wählen.'),'error','global','release');
     else if(!state.can_control)add(state.control_available?'Keine Bedienfreigabe · zum Bedienen schieben.':'Bedienfreigabe derzeit nicht verfügbar.','warning','global','owner');
-    else if(state.operation==='home')add(diagnosticSummary(state,fresh).headline,'info','global','home');
+    else if(state.operation==='home')add(referenceStatus(state),'active','global','home');
     else if(!state.busy&&!state.operation&&controller?.motion_ready!==false&&['manual','touch','gcode','memory'].includes(page)){
       const missing=['X','Y','Z'].filter(a=>!state.referenced?.[a]);
       if(missing.length)add(state.capabilities?.manual_unreferenced?'Tippbetrieb ohne Referenz · absolute Fahrgrenzen inaktiv.':'Referenz fehlt: '+missing.join(', ')+' · Ref. wählen.','warning','global','reference');
@@ -1234,6 +1244,13 @@ function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='m
     selected.push(item);if(selected.length===2)break;
   }
   return selected;
+}
+function referenceStatus(state){
+  const {axis,phase}=state.homing_phase??{};
+  const phases={prepare:'Antrieb bereitstellen',seek:'Schalter suchen',seek_braking:'am Schalter bremsen',release:'Schalter freifahren',release_braking:'freien Stillstand bestätigen'};
+  const detail=Number.isInteger(phase)&&phase>0?PipNcStatusText.phase(phase):Object.hasOwn(phases,phase)?phases[phase]:null;
+  const text=['X','Y','Z'].includes(axis)?'Referenziere '+axis:'Referenziere';
+  return text+(detail?' · '+detail:' …');
 }
 // A short operational diagnosis; raw transport details remain separately available.
 function diagnosticSummary(state,fresh=true){
@@ -1278,11 +1295,7 @@ function diagnosticSummary(state,fresh=true){
   }else if(state.capabilities?.recover){
     result.level='error';result.headline='Controllerfreigabe fehlt';
   }else if(info.state==='busy'||state.busy){
-    result.headline=state.operation==='home'?'Referenzfahrt läuft':'Bewegung oder Auftrag aktiv';
-    if(state.operation==='home'&&['X','Y','Z'].includes(state.homing_phase?.axis)){
-      const phases={prepare:'Antrieb bereitstellen',seek:'Schalter suchen',seek_braking:'am Schalter bremsen',release:'Schalter freifahren',release_braking:'freien Stillstand bestätigen'};
-      result.headline='Referenz '+state.homing_phase.axis+' · '+(controller.runtime==='esp32-p4'&&controller.ui_version===12?PipNcStatusText.phase(state.homing_phase.phase):phases[state.homing_phase.phase]??'Referenzfahrt läuft');
-    }
+    result.headline=state.operation==='home'?referenceStatus(state):'Bewegung oder Auftrag aktiv';
   }else if(missing.length){
     result.level='warning';result.headline=state.capabilities?.manual_unreferenced?'Tippbetrieb ohne Referenz':'Referenz fehlt';
   }
@@ -1341,14 +1354,15 @@ function renderStatus() {
     local:[statusError,activePage==='touch'?touchStatus:activePage==='gcode'?programStatus:null]});
   if(fresh){
     const run=programRunStatus(state,programStatus?.submittedTempo);
-    if(run)list.push({text:run,code:'program',navigate:activePage==='gcode'?null:'gcode'});
+    if(run)list.push({text:run,code:'program',level:['running','pausing'].includes(state.program.status)?'active':'info',navigate:activePage==='gcode'?null:'gcode'});
     else if(!list.length)list.push({text:'Kein Ablauf aktiv',code:'program-idle'});
   }
   const text=list.map(item=>item.text).join(' | ');
   if($('message').textContent!==text)$('message').textContent=text;
   $('message').title=text;
   $('message').classList.toggle('error',list.some(item=>item.rank>=2));
-  $('message').dataset.level=list[0]?.level??'info';
+  const primary=list[0];
+  $('message').dataset.level=(primary?.rank??0)<2&&list.some(item=>item.level==='active')?'active':primary?.level??'info';
   $('message').classList.toggle('motion-limit',list.some(item=>item.tone==='stop'));
   $('message').classList.toggle('unsaved-warning',list.some(item=>['tools-dirty','core-event'].includes(item.code)));
   const noticePage=list.find(item=>item.navigate&&item.code!=='program')?.navigate??

@@ -7,7 +7,7 @@ const source=readFileSync(new URL('../../src/frontend/panel.js',import.meta.url)
 new Script(source);
 const c=createContext({});
 installStatusText(c);
-runInContext(source.slice(source.indexOf('function diagnosticSummary('),source.indexOf('function recordMotionLimit(')),c);
+runInContext(source.slice(source.indexOf('function referenceStatus('),source.indexOf('function recordMotionLimit(')),c);
 const state={hardware_connected:true,referenced:{X:true,Y:true,Z:true},controller:{label:'ncUSB',diagnostics:{connected:true,state:'ready',reference_missing:[]}}};
 const report=(info={},extra={},fresh=true)=>JSON.parse(JSON.stringify(c.diagnosticSummary({...state,...extra,controller:{...state.controller,diagnostics:{...state.controller.diagnostics,...info}}},fresh)));
 let count=0;function test(name,run){try{run();count++;}catch(e){e.message=name+': '+e.message;throw e;}}
@@ -19,8 +19,8 @@ test('raw trace budget is never promoted to a machine error',()=>{const r=report
 test('no current connection masks downstream missing reference',()=>{const r=report({connected:false,reference_missing:['X']});assert.equal(r.headline,'Keine aktuelle USB-Rückmeldung');});
 test('freshness of server data has priority over old box data',()=>{const r=report({state:'fault',status_flags:16},{},false);assert.match(r.headline,/PipNC-Server/);});
 test('missing reference is factual and only shown after a healthy connection',()=>{const r=report({reference_missing:['Y','Z']});assert.equal(r.headline,'Referenz fehlt');assert.equal(r.reference,'Fehlt: Y, Z');});
-test('active homing is not presented as a missing reference',()=>{assert.equal(report({state:'busy',reference_missing:['X']},{busy:true,operation:'home'}).headline,'Referenzfahrt läuft');});
-test('native homing names the active axis and operator phase',()=>{const r=report({state:'busy',reference_missing:['X','Y']},{busy:true,operation:'home',homing_phase:{axis:'Z',phase:'release_braking'}});assert.equal(r.headline,'Referenz Z · freien Stillstand bestätigen');});
+test('active homing is not presented as a missing reference',()=>{assert.equal(report({state:'busy',reference_missing:['X']},{busy:true,operation:'home'}).headline,'Referenziere …');});
+test('native homing names the active axis and operator phase',()=>{const r=report({state:'busy',reference_missing:['X','Y']},{busy:true,operation:'home',homing_phase:{axis:'Z',phase:'release_braking'}});assert.equal(r.headline,'Referenziere Z · freien Stillstand bestätigen');});
 test('critical global storage issue is not presented as ready',()=>{const r=report({}, {system:{storage:{level:'critical',message:'Speicher voll'}}});assert.equal(r.headline,'Systemspeicher fast voll');assert.equal(r.level,'critical');});
 test('EtherCAT motion fault keeps the real connection and concrete drive reason',()=>{const r=JSON.parse(JSON.stringify(c.diagnosticSummary({...state,controller:{id:'ethercat',label:'EtherCAT',diagnostics:{state:'fault',connected:true,fault_event:{kind:'motion',message:'Y · Antrieb meldet Fehler (Status 0x800D).'}}}})));assert.match(r.headline,/Y.*0x800D/);assert.equal(r.connection,'Aktuell');assert.match(r.cause,/Verbindung ist aktuell/);assert.ok(!r.headline.includes('USB'));});
 test('incomplete EtherCAT process data retain the actual WKC explanation',()=>{const r=JSON.parse(JSON.stringify(c.diagnosticSummary({...state,hardware_connected:false,ethercat:{fresh:true},controller:{id:'ethercat',diagnostics:{connected:false,detail:'WKC 0 statt 12.'}}})));assert.equal(r.headline,'EtherCAT-Prozessdaten nicht bereit');assert.match(r.cause,/WKC 0/);});

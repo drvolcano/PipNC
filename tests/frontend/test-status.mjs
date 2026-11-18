@@ -28,7 +28,7 @@ test('stored fault masks reference and retains its concrete cause',()=>{const li
 test('missing machine release masks reference even with healthy USB',()=>{const list=resolve({capabilities:{recover:true},message:'Not-Halt prüfen.'});assert.equal(list[0].code,'release');assert.ok(!list.some(x=>x.code==='reference'));});
 test('reference lists only missing axes once prerequisites are met',()=>{assert.match(resolve({referenced:{X:true,Y:false,Z:false}})[0].text,/Y, Z/);});
 test('a running reference operation is not described as missing reference',()=>{assert.ok(!resolve({busy:true,operation:'home',message:'Referenz Z'}).some(x=>x.code==='reference'));});
-test('the active reference phase takes priority over an old idle message',()=>{const list=resolve({busy:true,operation:'home',homing_phase:{axis:'Y',phase:'seek'},message:'Gestoppt.'});assert.equal(list[0].code,'home');assert.equal(list[0].text,'Referenz Y · Schalter suchen');assert.ok(!list.some(x=>x.text==='Gestoppt.'));});
+test('the active reference phase takes priority over an old idle message',()=>{const list=resolve({busy:true,operation:'home',homing_phase:{axis:'Y',phase:'seek'},message:'Gestoppt.'});assert.equal(list[0].code,'home');assert.equal(list[0].text,'Referenziere Y · Schalter suchen');assert.ok(!list.some(x=>x.text==='Gestoppt.'));});
 test('global faults beat local failures of equal severity',()=>{const list=resolve({hardware_connected:false},[{text:'Lokaler Fehler',level:'error'}]);assert.deepEqual(list.map(x=>x.scope),['global','local']);assert.equal(list[0].code,'usb');});
 test('critical local failure may override an ordinary global error',()=>{const list=resolve({hardware_connected:false},[{text:'Kritischer lokaler Fehler',level:'critical'}]);assert.equal(list[0].scope,'local');assert.equal(list[1].code,'usb');});
 test('critical global failure wins a severity tie',()=>{const list=resolve({controller:{diagnostics:{state:'fault',detail:'Störung'}}},[{text:'Kritisch lokal',level:'critical'}]);assert.equal(list[0].scope,'global');});
@@ -41,6 +41,25 @@ const nodes=new Map();const node=()=>{const classes=new Set();return {textConten
 Object.assign(context,{state,motionNotice:null,limitSuppression:null,performance:{now:()=>statusNow},statusError:null,activePage:'manual',touchStatus:null,programStatus:null,isFresh:()=>true,renderDiagnostics(){},$:id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}});
 runInContext(source.slice(source.indexOf('function showError('),source.indexOf('function mountDiagnostics(')),context);
 runInContext(source.slice(source.indexOf('function paintConnectionLabels('),source.indexOf('function paintState(')),context);
+test('native homing names the current phase in amber without masking a fault',()=>{
+  const controller={runtime:'esp32-p4',ui_version:12,diagnostics:{state:'busy',primary:{message:{id:9004},severity:'info',source:'runtime'}}};
+  context.state={...state,can_control:false,busy:true,operation:'home',homing_phase:{axis:null,phase:25},controller};
+  context.renderStatus();const message=nodes.get('message');
+  assert.equal(message.textContent,'Referenziere · Schalter suchen');assert.equal(message.dataset.level,'active');assert.ok(!message.classes.has('error'));
+  context.state.homing_phase=null;context.renderStatus();assert.equal(message.textContent,'Referenziere …');
+  controller.diagnostics.primary={message:{id:1014},severity:'critical',source:'runtime'};
+  context.renderStatus();assert.equal(message.textContent,'EtherCAT-Kabelverbindung fehlt.');assert.equal(message.dataset.level,'critical');
+  context.state=state;
+});
+test('the activity color is cleared when a program pauses and returns when it resumes',()=>{
+  const controller={runtime:'esp32-p4',ui_version:12,diagnostics:{state:'busy',primary:{message:{id:9004},severity:'info',source:'runtime'}}};
+  context.state={...state,busy:true,operation:'program',controller,program:{run_id:'fixture',status:'running'}};
+  const message=nodes.get('message');
+  for(const [status,level] of [['running','active'],['pausing','active'],['paused','info'],['running','active']]){
+    context.state.program.status=status;context.renderStatus();assert.equal(message.dataset.level,level);
+  }
+  context.state=state;
+});
 test('one connection state updates the badge and message together immediately',()=>{
   const previous=context.state,previousFresh=context.isFresh;
   let fresh=false;
@@ -110,7 +129,7 @@ test('P4 busy diagnostics show the actual transition instead of mistaking tempor
   for(const [runtime_mode,label] of [[1,'Startet …'],[8,'Übernehmen …'],[10,'Prüfen …']]){
     const list=resolve({hardware_connected:false,can_control:false,busy:true,message:'Keine aktuellen EtherCAT-Prozessdaten.',
       controller:{id:'ethercat',runtime:'esp32-p4',runtime_mode,motion_ready:false,diagnostics:{connected:false,state:'busy',detail:'Keine aktuellen EtherCAT-Prozessdaten.'}}});
-    assert.deepEqual(list.map(item=>[item.code,item.text,item.level]),[['busy',label,'info']]);
+    assert.deepEqual(list.map(item=>[item.code,item.text,item.level]),[['busy',label,'active']]);
   }
 });
 test('P4 faults retain exact native causes, while generic missing PDO text remains a bus diagnostic',()=>{

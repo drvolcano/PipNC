@@ -291,7 +291,10 @@ html[data-theme="system"] .nav-tools {padding-right:5px}
 #diagnostic-clear-message,#diagnostic-usb-reset {min-height:44px;margin-top:8px}
 #diagnostic-usb-reset {width:min(100%,240px);--slider-color:var(--amber);border-color:var(--amber)}
 @media(max-width:600px){#diagnostic-summary {padding:14px}.diagnostic-detail-row {grid-template-columns:1fr;gap:4px}.diagnostic-heading h2 {font-size:18px}}
-.topbar #message[data-level="critical"] {color:var(--stop-text,#ff9e84)}
+.topbar #message[data-level="active"] {color:var(--amber);background:#3b320e}
+html[data-theme="system"] .topbar #message[data-level="active"] {color:var(--amber);background:#fff0cb}
+.topbar #message:is([data-level="critical"],[data-level="error"]) {color:var(--stop-text,#ff9e84);background:#371919}
+html[data-theme="system"] .topbar #message:is([data-level="critical"],[data-level="error"]) {color:#9e241c;background:#fbe4e2}
 
 .topbar #message.motion-limit {background:#532018;color:#ffd0b9}
 html[data-theme="system"] .topbar #message.motion-limit {background:#8b2e22;color:#fff4ed}

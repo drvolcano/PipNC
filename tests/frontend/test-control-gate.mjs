@@ -22,7 +22,7 @@ function harness(){
  runInNewContext(source.slice(source.indexOf('function controlGestureGuard('),source.indexOf('const signalNodes')),context);
  const gate=context.window.PipNcControlGate;
  gate.mount({command(action){commands.push({id:++id,action});gate.commandSent(id,action);return true;},changed(){},endManual(){manualEnds++;}});
- const update=(owned=false,fresh=true,readonly=false,recover=false,available=undefined,motion_locked=false)=>gate.update({can_control:owned,control_available:available,hardware_connected:false,controller:{motion_locked},capabilities:{recover}},{fresh,observerOnly:readonly});update();
+ const update=(owned=false,fresh=true,readonly=false,recover=false,available=undefined,motion_locked=false,program=null)=>gate.update({can_control:owned,control_available:available,hardware_connected:false,controller:{motion_locked},capabilities:{recover},program},{fresh,observerOnly:readonly});update();
  const slider=get('claim');
  return{gate,get,slider,programs,commands,update,manualEnds:()=>manualEnds,
  drag({from=20,to=142,y=20,duration=180}={}){slider.emit('pointerdown',{clientX:from});now+=duration/2;slider.emit('pointermove',{clientX:to,clientY:y});now+=duration/2;slider.emit('pointerup',{clientX:to,clientY:y});},advance(ms){now+=ms;}};
@@ -34,14 +34,30 @@ test('partial swipes spring back without claiming',()=>{for(const opts of [{to:9
 test('tapping the far end of the track cannot jump to unlocked',()=>{const h=harness();h.drag({from:140,to:160});assert.equal(h.commands.length,0);});
 test('completed deliberate swipe sends exactly one claim after release',()=>{const h=harness();h.slider.emit('pointerdown');h.advance(150);h.slider.emit('pointermove',{clientX:142});assert.equal(h.commands.length,0);h.slider.emit('pointerup',{clientX:142});assert.deepEqual(h.commands.map(x=>x.action),['take_control']);assert.equal(h.gate.busy(),true);h.update(true);assert.equal(h.slider.hidden,true);assert.equal(h.programs.inert,false);assert.equal(h.get('home').hidden,false);});
 test('readonly and disconnected views cannot claim',()=>{for(const opts of [[false,true,true],[false,false,false]]){const h=harness();h.update(...opts);h.drag();assert.equal(h.commands.length,0);}});
+test('losing the connection replaces Bedienen with the disabled Verbindung fehlt slider',()=>{
+ const h=harness();h.update(true);h.update(true,false);
+ assert.equal(h.slider.hidden,false);assert.equal(h.slider.attributes['aria-disabled'],'true');
+ assert.equal(h.get('claim-caption').textContent,'Verbindung fehlt');assert.equal(h.programs.inert,true);
+ h.update(false);assert.equal(h.get('claim-caption').textContent,'Bedienen');
+});
 test('pointercancel never claims',()=>{const h=harness();h.slider.emit('pointerdown');h.advance(150);h.slider.emit('pointermove',{clientX:142});h.slider.emit('pointercancel');h.slider.emit('pointerup',{clientX:142});assert.equal(h.commands.length,0);});
 test('a vertical departure cancels the swipe',()=>{const h=harness();h.drag({y:90});assert.equal(h.commands.length,0);});
 test('second pointer cancels a nearly complete unlock',()=>{const h=harness();h.slider.emit('pointerdown');h.advance(150);h.slider.emit('pointermove',{clientX:142});h.slider.emit('pointerdown',{pointerId:2,isPrimary:false});h.slider.emit('pointerup',{clientX:142});assert.equal(h.commands.length,0);});
-test('Lock ends only manual gestures and permits an owned unlock without hiding Pause or stopping the active run',()=>{
- const h=harness();h.update(true);h.get('control-lock').onclick();assert.equal(h.manualEnds(),1);assert.deepEqual(h.commands.map(x=>x.action),['release_control']);assert.equal(h.programs.inert,false);assert.equal(h.get('stop').hidden,false);
- h.update(true,true,false,false,true,true);assert.equal(h.slider.hidden,false);assert.equal(h.gate.busy(),false);assert.equal(h.get('claim-caption').textContent,'Entsperren');assert.equal(h.programs.style.visibility,'');assert.equal(h.get('home').hidden,true);
+test('Lock hides idle program controls immediately and the owned slider still says Bedienen',()=>{
+ const h=harness();h.update(true);h.get('control-lock').onclick();assert.equal(h.manualEnds(),1);assert.deepEqual(h.commands.map(x=>x.action),['release_control']);assert.equal(h.programs.inert,true);assert.equal(h.get('stop').hidden,false);
+ h.update(true,true,false,false,true,true);assert.equal(h.slider.hidden,false);assert.equal(h.gate.busy(),false);assert.equal(h.get('claim-caption').textContent,'Bedienen');assert.equal(h.programs.style.visibility,'hidden');assert.equal(h.get('home').hidden,true);
  h.drag();assert.deepEqual(h.commands.map(x=>x.action),['release_control','take_control']);h.update(true,true,false,false,true,true);assert.equal(h.gate.busy(),true,'old owned-but-locked echoes do not acknowledge unlock');
  h.update(true,true,false,false,false,false);assert.equal(h.gate.busy(),false);assert.equal(h.slider.hidden,true);assert.equal(h.programs.inert,false);assert.equal(h.manualEnds(),1);
+});
+test('a locked operator can pause a running program until it no longer accepts Pause',()=>{
+ const h=harness(),program={status:'running',can_pause:true};
+ const update=(locked,changes={})=>h.update(true,true,false,false,true,locked,{...program,...changes});
+ update(false);h.get('control-lock').onclick();assert.equal(h.programs.inert,false);
+ update(true);assert.equal(h.programs.style.visibility,'');assert.equal(h.get('claim-caption').textContent,'Bedienen');
+ for(const changes of [{can_pause:false},{status:'pausing'},{status:'paused'},{status:'completed'}]){
+   update(true,changes);assert.equal(h.programs.inert,true);assert.equal(h.programs.style.visibility,'hidden');
+ }
+ assert.deepEqual(h.commands.map(x=>x.action),['release_control']);assert.equal(h.get('stop').hidden,false);
  const css=readFileSync(new URL('../../src/frontend/pages.css',import.meta.url),'utf8');assert.match(css,/\.control-shell\.motion-locked #claim\.confirm-slider\s*\{grid-column:1 \/ 3\}/);assert.match(css,/\.control-shell\.motion-locked \.control-actions\s*\{grid-column:3\}/);
 });
 test('backend rejection restores the locked slider',()=>{const h=harness();h.drag();h.gate.reply(h.commands[0].id,false);assert.equal(h.gate.busy(),false);assert.equal(h.slider.attributes['aria-valuenow'],'0');assert.equal(h.slider.hidden,false);});
