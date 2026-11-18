@@ -436,6 +436,53 @@ static bool write_arguments(const void *out,PipNcDiagnostic *error){
     if(!attempted||!p4_storage_sd_root()){set_error(error,PIPNC_DIAG_STORAGE_SD_REQUIRED);return false;}
     return true;
 }
+/* Write quoted INI fields using the parser's double-quote escaping. Refuse
+ * line breaks before wrapping a value into a new configuration document. */
+static bool quote_network_value(char *out,size_t capacity,const char *value,size_t max_length){
+    if(!value||strlen(value)>max_length)return false;
+    size_t n=0;
+    for(const char *p=value;*p;p++){
+        if(*p=='\r'||*p=='\n'||n+(*p=='"'?2U:1U)>=capacity)return false;
+        if(*p=='"')out[n++]='"';
+        out[n++]=*p;
+    }
+    out[n]=0;
+    return true;
+}
+
+bool p4_storage_save_network(P4Settings *expected,P4SettingsMode mode,const char *ssid,
+                             const char *hostname,const char *password,
+                             P4StorageCommit *commit,PipNcDiagnostic *error){
+    p4_storage_commit_reset(commit);
+    if(!write_arguments(expected,error))return false;
+    if(expected->status!=P4_SETTINGS_VALID||(mode!=P4_SETTINGS_STATION&&mode!=P4_SETTINGS_AP))
+        return pipnc_diagnostic_fail(error,PIPNC_DIAG_STORAGE_NETWORK_UNAVAILABLE);
+    P4Settings current={0},next={0};
+    char text[600],quoted_ssid[65],quoted_hostname[127],quoted_password[129];
+    const char *secret=password?password:expected->password;
+    bool ok=quote_network_value(quoted_ssid,sizeof(quoted_ssid),ssid,sizeof(next.ssid)-1)&&
+        quote_network_value(quoted_hostname,sizeof(quoted_hostname),hostname,sizeof(next.hostname)-1)&&
+        quote_network_value(quoted_password,sizeof(quoted_password),secret,sizeof(next.password)-1);
+    if(!ok)set_error(error,PIPNC_DIAG_STORAGE_WRITE_ARGUMENTS);
+    if(ok){
+        int length=snprintf(text,sizeof(text),"[wifi]\nmode=%s\nssid=\"%s\"\npassword=\"%s\"\n"
+                            "[web]\nadmin_key=%s\n[network]\nhostname=\"%s\"\n",
+                            mode==P4_SETTINGS_STATION?"station":"ap",quoted_ssid,quoted_password,
+                            expected->admin_key,quoted_hostname);
+        ok=length>0&&(size_t)length<sizeof(text)&&p4_settings_parse(&next,text,(size_t)length,error);
+    }
+    if(ok)ok=read_configuration(&current,P4_SD_PATH,false,NULL,error);
+    if(ok&&(current.mode!=expected->mode||strcmp(current.hostname,expected->hostname)||
+            strcmp(current.ssid,expected->ssid)||strcmp(current.password,expected->password)||
+            strcmp(current.admin_key,expected->admin_key)))
+        ok=pipnc_diagnostic_fail(error,PIPNC_DIAG_STORAGE_NETWORK_REVISION);
+    if(ok)ok=save_ini(P4_SD_PATH,"/sdcard/Network.tmp","/sdcard/Network.bak",text,commit,error);
+    if(ok)*expected=next;
+    clear_bytes(&current,sizeof(current));clear_bytes(&next,sizeof(next));
+    clear_bytes(text,sizeof(text));clear_bytes(quoted_password,sizeof(quoted_password));
+    return ok;
+}
+
 /* Known artifacts are never deleted/promoted implicitly, including at boot. */
 static bool clean_artifacts(const char *a,const char *b,PipNcDiagnostic *error){
     const char *paths[2]={a,b};struct stat info;

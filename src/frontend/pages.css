@@ -3,7 +3,6 @@
 .machine-header {grid-column:1/-1;grid-row:1/span 2;display:grid;gap:10px;align-self:start;min-width:0;position:sticky;top:0;z-index:7;padding-top:max(12px,env(safe-area-inset-top));background:var(--bg)}
 .topbar {flex-wrap:nowrap;gap:4px;min-height:28px;min-width:0;background:#000;padding:0}
 .status-brand {display:flex;align-items:center;gap:7px;justify-content:center;min-height:28px;padding:4px 8px;background:#143510;color:var(--green);font-size:12px;font-weight:600;white-space:nowrap}
-.status-brand small {font-size:10px;font-weight:400}
 .controller-label {display:flex;align-items:center;flex:none;min-height:28px;padding:4px 8px;background:#143510;color:var(--green);font-size:11px;white-space:nowrap}
 .topbar .connection,.topbar #message,.topbar #activity {background:#143510;min-height:28px;padding:4px 8px;color:var(--green);font-size:11px;white-space:nowrap}
 .topbar .connection {margin-left:0;flex:none;flex-wrap:nowrap;gap:8px;width:auto}
@@ -55,7 +54,7 @@ button.selected:disabled {background:#264a1e;color:#a3d88d}
 @media(max-width:849px){.pip-app {--readout-span:calc(100% - 84px)}}
 @media(max-width:700px){.page-toolbar {align-items:flex-start}}
 @media(max-width:600px){.bottom-navigation {padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right));gap:8px}.primary-navigation {gap:6px;padding-inline:8px}}
-@media(max-width:460px){.status-brand small {display:none}.topbar #message {order:0;flex:1;min-width:0}.nav-tools {gap:4px}}
+@media(max-width:460px){.topbar #message {order:0;flex:1;min-width:0}.nav-tools {gap:4px}}
 
 @media(max-width:600px){.primary-navigation:before {min-width:890px}}
 

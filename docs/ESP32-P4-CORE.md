@@ -17,17 +17,17 @@ mit Referenz, Bewegungssteuerung, Ausgängen und Überwachung direkt aus.
 EtherCAT ist seine einzige direkte Verbindung nach außen. Befehle, Istwerte
 und Meldungen tauscht CORE intern mit den anderen Diensten auf dem ESP32 aus.
 Bedienoberfläche, Netzwerk, Dateizugriff und Persistenz liegen außerhalb des
-CORE. Die [Dateigrenze](#dateigrenze) hält die aktuellen Abweichungen fest.
+CORE. Die [Dateigrenze](#dateigrenze) beschreibt die Übergaben.
 
 ## Fachliche Schnittstelle
 
 Die Tabellen vergleichen die gewünschte Schnittstelle mit dem implementierten
-Stand 0.3.30. „Bedienen“ schaltet die Eingabe des jeweiligen Endgeräts frei.
+Stand 0.3.31. „Bedienen“ schaltet die Eingabe des jeweiligen Endgeräts frei.
 Treffen gültige Befehle ein, übernimmt der CORE deren Ausführung und Überwachung.
 
 ### EIN
 
-| Befehl | Soll | Ist in 0.3.30 |
+| Befehl | Soll | Ist in 0.3.31 |
 | --- | --- | --- |
 | Jog | In beide Richtungen mit Geschwindigkeit oder Stop | X/Y/Z einzeln, mit Vorzeichen und Geschwindigkeit. Stop, Kontaktverlust oder fehlender Eingabenachweis bremsen denselben Jog auf null. |
 | Tippen um Distanz | Abgegrenzter Schritt mit Distanz | `move` übernimmt Achse, Richtung, Distanz und Geschwindigkeit und fährt das Ziel innerhalb der wirksamen Grenzen an. |
@@ -58,31 +58,28 @@ des Endgeräts haben eigene Rückmeldungen.
 
 ### Dateigrenze
 
-Im Soll lädt und speichert ein Dienst außerhalb des CORE alle Dateien. CORE
-erhält den G-Code-Inhalt, die für den Auftrag gültigen Werkzeugdaten und die
-wirksamen Maschinenparameter als Werte. Er prüft sie und übernimmt sie an
-der passenden Zyklusgrenze. Damit haben G-Code, Tools und Settings dieselbe
-Zuständigkeitsgrenze.
+Der Dateidienst auf CPU0 lädt und speichert die Dateien. Die native
+Programmvorbereitung erhält geladenen G-Code, eine gebundene Werkzeugkopie
+mit Revision und den zum Auftrag gültigen Maschinenzustand. Auch der
+Wartungsbenchmark erhält die geladene Beispielquelle vom Dateidienst.
+Der CPU1-Zyklus verarbeitet interne Aufträge und Zustandskopien.
 
-Der Dateidienst hält die Werkzeugtabelle und POS als Schattenkopien im RAM.
-Er lädt sie nach dem Einbinden der SD-Karte. Anzeige, Programmvorbereitung
-und interne Übergaben lesen anschließend den bestätigten RAM-Stand. Ein
-bestätigter Speichervorgang aktualisiert die RAM-Fassung. So bleibt die
-wirksame Fassung bei Schreibfehlern eindeutig. Die für einen Auftrag
-übergebenen Werkzeugwerte bleiben für diesen Auftrag gebunden.
+Der Dateidienst lädt die Werkzeugtabelle sowie Maschinenparameter und POS
+nach dem Einbinden der SD-Karte. Normale Lesezugriffe auf Werkzeuge greifen
+auf die RAM-Tabelle zu. Geprüfte Speicherbestätigungen und explizite
+Wiederherstellungen aktualisieren den RAM-Stand. Ein bereits vorbereiteter
+Auftrag behält seine übergebenen Werkzeugdaten. Werkzeugnummern bleiben
+von der Anzahl der Einträge unabhängig.
 
-- POS hat sechs feste XYZ-Speicherplätze A–F samt Nullpunktzuordnung,
-  ausgewählten Grenzen und Z-Guard. Istposition und Maschinenbezug kommen
-  weiterhin aus dem CORE und werden live bestimmt.
-- Für Werkzeuge sind zunächst bis zu 100 Einträge vorgesehen. Das Limit
-  gilt für die Anzahl der Datensätze. Bestehende Werkzeugnummern bleiben
-  gültig. Ein vorhandener größerer Bestand muss sichtbar gemeldet werden.
-
-| Daten | Ist in 0.3.30 | Abweichung vom Soll |
-| --- | --- | --- |
-| G-Code | Der reguläre Programmstart erhält geladenen Text. Ein separater Wartungsbenchmark liest seine Beispieldatei noch über die Laufzeit. | Regulärer Start entspricht dem Soll. Der Benchmark hat einen eigenen Dateizugriff in der Laufzeit. |
-| Werkzeuge | Der Dateidienst liest die Tabelle für die TOOL-Seite. Die Programmvorbereitung in der Laufzeit liest die Werkzeugtabelle beim Start nochmals von SD. | Beide sollen die RAM-Schattenkopie des Dateidienstes verwenden. |
-| Maschinenparameter und POS | Die Firmware lädt beim Start Maschinen- und POS-Daten und hält die Werte bereits im RAM der Laufzeit. Die Laufzeit stößt beim Ändern das Speichern an. | Der Dateidienst soll die Schattenkopie verwalten und CORE die wirksamen Werte übergeben. |
+- POS hat sechs feste XYZ-Speicherplätze A–F mit Nullpunktzuordnung,
+  gewählten Grenzen und Z-Guard. Die Istposition und den Maschinenbezug
+  ermittelt CORE live.
+- Die Werkzeugtabelle kann auf 100 Einträge wachsen. Vorhandene größere
+  Tabellen bis zum bisherigen Speicherlimit bleiben les- und editierbar.
+  Das GUI zeigt ihre Größe an und sperrt das Hinzufügen.
+- Die CPU0-Transaktion reserviert die Änderung vor dem Speichern. CORE
+  erhält danach nur validierte Maschinen- und POS-Werte und übernimmt sie
+  mit der bestehenden Stillstands- und Revisionsprüfung am Zyklusübergang.
 
 ## CORE-Zustand und Statusbits
 
@@ -303,11 +300,12 @@ deshalb weiterhin die tatsächlichen HOLD-Wörter je Achse.
 
 ## Netzwerk
 
-Hostname und WLAN stehen weiterhin ausschließlich in der privaten
-`Network.ini` auf der SD-Karte. Unter `[network]` legt `hostname=espnc` den Namen
-fest; WLAN steht unter `[wifi]`. Diese Werte sind derzeit nicht unter PAR
-editierbar. Nach Dateiänderung ist ein Neustart erforderlich. Zugangsdaten
-gehören weder in Firmwarequellen noch in Git.
+Unter **Parameter → Netzwerk** können Hostname, WLAN-Modus und SSID
+gelesen und gespeichert werden. Das WLAN-Passwort lässt sich gezielt ändern
+oder leeren. Der vorhandene Admin-Schlüssel autorisiert diese Aktionen.
+Die GUI zeigt gespeicherte Passwörter und Schlüssel nicht an. Die Werte
+stehen in der privaten `Network.ini`. Der Eintrag `hostname=pipnc` im
+Abschnitt `[network]` ergibt nach dem Neustart `pipnc.local`.
 
 ## GUI-Vertrag und Dateidienste
 

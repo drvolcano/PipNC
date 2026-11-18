@@ -129,6 +129,8 @@ bool p4_machine_settings_rederive(P4MachineSettings *settings,PipNcDiagnostic *e
  * A pure roundtrip revalidation rejects inconsistent/forged structs. */
 bool p4_machine_settings_serialize(const P4MachineSettings *settings,char *output,size_t capacity,
                                     PipNcDiagnostic *error);
+/* Compares source drive and axis settings independently of POS and derived values. */
+bool p4_machine_settings_core_equal(const P4MachineSettings *a,const P4MachineSettings *b);
 bool p4_machine_settings_serialize_core(const P4MachineSettings *settings,char *output,size_t capacity,
                                         PipNcDiagnostic *error);
 bool p4_pos_settings_serialize(const P4MachineSettings *settings,char *output,size_t capacity,

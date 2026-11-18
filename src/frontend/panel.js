@@ -256,6 +256,8 @@ const PipNcStatusText=(()=>{
     11052:"Gewählte Machine-Fassung konnte nicht erneut gueltig gelesen werden; nichts geändert.",
     11053:"Machine.bak konnte nicht zurückbenannt werden; Backup erhalten.",
     11054:"Gueltige Machine.ini erhalten/wiederhergestellt; Machine.tmp konnte nicht entfernt werden.",
+    11056:"Die Netzwerkeinstellungen wurden inzwischen geändert. Bitte erneut laden.",
+    11057:"Die gespeicherte Netzwerkkonfiguration ist nicht verfügbar.",
     11055:"Gueltige Machine.ini erhalten; Machine.bak konnte nicht entfernt werden.",
     12000:"Keine ausgewählte SD-Karte verfügbar.",
     12001:"SD-Verzeichnis ist nicht lesbar oder kein regulaeres Verzeichnis.",
@@ -360,6 +362,7 @@ const PipNcStatusText=(()=>{
     12100:"Tools.json-Backup konnte nicht wiederhergestellt werden.",
     12101:"Behalten benötigt gueltige Tools oder Tools.json; tmp wird niemals übernommen.",
     12102:"Tools-Bestand gueltig, aber Bereinigung unvollständig.",
+    12103:"Die Werkzeugtabelle ist auf 100 Einträge begrenzt.",
     20000:"Befehlsfolge erschöpft; Verbindung neu aufbauen.",
     20001:"Aktuelle Bedienfreigabe und bestätigte Grenzen erforderlich.",
     20002:"REF benötigt Stillstand sowie Spindel und Kühlung aus.",
@@ -1751,7 +1754,6 @@ function render(next) {
     if(state.touch?.target_velocity_mm_s)motionIntent({axis:state.touch.axis,direction:Math.sign(state.touch.target_velocity_mm_s)});
     recordMotionLimit(state.touch?.limit);
   }
-  $('build').textContent=state.build??'lokal';
   // UI5/6 legacy, UI7 views and explicit UI8–12 receipts. UI12 machine
   // diagnostics carry numeric IDs; unknown future majors get no ACK.
   const advertised=state.controller?.ui_version;
@@ -1782,7 +1784,7 @@ function paintConnectionLabels(fresh=isFresh()) {
 function paintState() {
   if(!state)return;
   $('panel').dataset.displayStale='false';
-  $('build').textContent=state.build??'lokal';
+  $('build').textContent=typeof state.firmware_version==='string'?' '+state.firmware_version:'';
   paintConnectionLabels();
   renderSignals(state.monitor);
   renderDiagnostics();

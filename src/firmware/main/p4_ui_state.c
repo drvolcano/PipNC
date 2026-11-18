@@ -350,6 +350,7 @@ cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSe
     cJSON *primary_json=object(&j,diagnostics,"primary");
     message(&j,primary_json,"message",primary.message);string(&j,primary_json,"severity",primary.severity);string(&j,primary_json,"source",primary.source);
     string(&j,controller,"view",p4_ui_view_name(view));integer(&j,controller,"view_id",view_id);
+    if(r->firmware_version[0])string(&j,out,"firmware_version",r->firmware_version);
     number(&j,controller,"ui_version",P4_UI_VERSION);boolean(&j,controller,"ui_version_mismatch",ui_mismatch);
     boolean(&j,controller,"motion_ready",motion_ready);
     boolean(&j,controller,"motion_locked",owned&&session->input_locked);

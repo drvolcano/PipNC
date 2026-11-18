@@ -14,17 +14,17 @@ test('the PipNC header adds no controller badge or adapter-selection surface',()
 });
 test('actual header painting uses only transport status without hardware identity or commands',()=>{
   let fresh=true,syncing=false;const nodes=new Map(),context=createContext({state:null,isFresh:()=>fresh,stateDisplay:{syncing:()=>syncing},
-    $:id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',hidden:id==='build',style:{},dataset:{},classList:{add(){},toggle(){}},setAttribute(){}});return nodes.get(id);},
+    $:id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',style:{},dataset:{},classList:{add(){},toggle(){}},setAttribute(){}});return nodes.get(id);},
     renderSignals(){},renderDiagnostics(){},renderPositions(){},renderMachine(){},renderStatus(){},
     request(){throw Error('Painting must not request anything');},command(){throw Error('Painting must not command anything');}});
   runInContext(source.slice(source.indexOf('function paintConnectionLabels('),source.indexOf('function createStateDisplay(')),context);
   for(const [mode,hardware,fault,owned] of [
     ['live',true,false,true],['live',true,false,false],['live',false,true,false],['simulation',false,false,true]]){
-    context.state={mode,hardware_connected:hardware,can_control:owned,build:'native-C ESP32-P4',busy:false,controller:{runtime:'esp32-p4',diagnostics:{state:fault?'fault':'ready'}}};
+    context.state={mode,hardware_connected:hardware,can_control:owned,build:'native-C ESP32-P4',firmware_version:'0.3.31',busy:false,controller:{runtime:'esp32-p4',diagnostics:{state:fault?'fault':'ready'}}};
     const before=structuredClone(context.state);context.paintState();
     assert.equal(nodes.get('mode').textContent,'Online');
     assert.equal(nodes.get('mode').dataset.connection,'online');
-    assert.equal(nodes.get('build').hidden,true);
+    assert.equal(nodes.get('build').textContent,' 0.3.31');
     assert.deepEqual(context.state,before);
   }
   context.state.program={run_id:'p4-1',status:'running'};context.state.busy=true;
@@ -47,6 +47,7 @@ test('actual header painting uses only transport status without hardware identit
   const css=readFileSync(new URL('../../src/frontend/panel.css',import.meta.url),'utf8');
   assert.match(markup,/id="mode" data-connection="offline">Offline<\/span>/);
   assert.doesNotMatch(markup,/link-label|link-dot/);
+  assert.match(markup,/PipNC<span id="build"><\/span>/);
   assert.match(css,/#mode\[data-connection="offline"\]\s*\{background:[^}]+\}/);
 });
 test('unknown axes show the original dash with an accessible reference explanation',()=>{

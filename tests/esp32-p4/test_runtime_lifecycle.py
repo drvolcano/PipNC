@@ -430,8 +430,11 @@ bool p4_shadow_step(P4Shadow *s,uint64_t time){
 }
 void p4_shadow_record_timing(P4Shadow *s,uint32_t time){(void)s;(void)time;}
 static int xSemaphoreTake(void *lock,unsigned timeout){
-    CHECK((lock==program_lock||lock==files_lock)&&timeout==portMAX_DELAY);
-    if(lock==files_lock){CHECK(!files_depth);files_depth++;}
+    CHECK((lock==program_lock&&timeout==portMAX_DELAY)||(lock==files_lock&&(timeout==0||timeout==portMAX_DELAY)));
+    if(lock==files_lock){
+        if(files_depth&&timeout==0)return 0;
+        CHECK(!files_depth);files_depth++;
+    }
     if(lock==program_lock&&lock_cancels_prepare)preparation_generation++;
     return pdTRUE;
 }
@@ -456,19 +459,24 @@ bool p4_storage_save_pos(const P4MachineSettings *candidate,P4MachineSettings *o
     CHECK(p4_machine_settings_serialize(&disk_machine,after,sizeof(after),error)&&!strcmp(before,after));
     CHECK(p4_machine_settings_rederive(&parsed,error));*out=parsed;disk_machine=parsed;return true;
 }
-bool p4_storage_save_machine_result(const void *data,size_t length,P4MachineSettings *out,P4StorageCommit *commit,PipNcDiagnostic *error){
+bool p4_file_service_save_machine(const void *data,size_t length,P4MachineSettings *out,P4StorageCommit *commit,PipNcDiagnostic *error){
     p4_storage_commit_reset(commit);bool ok=p4_storage_save_machine(data,length,out,error);if(ok&&commit)commit->committed=true;return ok;
 }
-bool p4_storage_save_pos_result(const P4MachineSettings *next,P4MachineSettings *out,P4StorageCommit *commit,PipNcDiagnostic *error){
+bool p4_file_service_save_settings(P4MachineSettings *next,P4StorageCommit *commit,PipNcDiagnostic *error){
+    char text[P4_SETTINGS_MAX_BYTES+1];
+    return p4_machine_settings_serialize(next,text,sizeof(text),error)&&
+        p4_file_service_save_machine(text,strlen(text),next,commit,error);
+}
+bool p4_file_service_save_pos(const P4MachineSettings *next,P4MachineSettings *out,P4StorageCommit *commit,PipNcDiagnostic *error){
     p4_storage_commit_reset(commit);bool ok=p4_storage_save_pos(next,out,error);if(ok&&commit)commit->committed=true;return ok;
 }
-bool p4_storage_machine_recover(bool restore,P4MachineSettings *out,PipNcDiagnostic *error){
+bool p4_file_service_recover_machine(bool restore,P4MachineSettings *out,PipNcDiagnostic *error){
     CHECK(files_depth==1&&!lock_depth&&state.files_saving&&state.mode==P4_IDLE);storage_recovers++;last_restore=restore;
     if(!storage_recover_success){pipnc_diagnostic_fail(error,PIPNC_DIAG_STORAGE_RECOVERY_RECHECK);return false;}
     *out=disk_machine;return true;
 }
 static cJSON mock_json;
-bool p4_files_tools_read(cJSON **out,PipNcDiagnostic *error){(void)error;*out=&mock_json;return true;}
+bool p4_files_tools_snapshot(cJSON **out,PipNcDiagnostic *error){(void)error;CHECK(files_depth==1&&!lock_depth);*out=&mock_json;return true;}
 cJSON *cJSON_GetObjectItemCaseSensitive(const cJSON *json,const char *key){CHECK(json==&mock_json&&!strcmp(key,"selected_tool"));return NULL;}
 int cJSON_IsNumber(const cJSON *json){(void)json;return 0;}
 int cJSON_IsObject(const cJSON *json){return json&&json->valueint>0;}
@@ -508,9 +516,9 @@ void p4_benchmark_run(P4BenchmarkResult *out){
     CHECK(p4_runtime_command(P4_STOP,&error));state.mode=P4_IDLE;
     CHECK(!p4_runtime_command(P4_START,&error)&&!p4_runtime_begin_update());
 }
-bool p4_files_gcode_read(const char *name,char **source,size_t *length,PipNcDiagnostic *error){
+bool p4_file_service_benchmark_source(char **source,size_t *length,PipNcDiagnostic *error){
     CHECK(!lock_depth&&files_depth==1&&state.mode==P4_BENCHMARK&&state.master.state==P4_MASTER_STOPPED);
-    CHECK(!strcmp(name,"haase-sphere-burnin-100mm-1mm.nc"));benchmark_file_reads++;
+    benchmark_file_reads++;
     if(benchmark_missing){pipnc_diagnostic_fail(error,PIPNC_DIAG_FILES_GCODE_MISSING);return false;}
     *source=strdup("G0 Z0\n");CHECK(*source);*length=strlen(*source);
     if(benchmark_stop_read)CHECK(p4_runtime_command(P4_STOP,error));
@@ -783,7 +791,7 @@ static void terminal_facts_case(void){
 static void compile_case(void){
     for(unsigned mode=0;mode<4;mode++){
         reset();state.mode=P4_RUNNING;state.program_preparing=true;state.program_id=10;program.id=10;controller_epoch=7;preparation_generation=program_preparation_generation=9;
-        ProgramPreparation *input=calloc(1,sizeof(*input));CHECK(input);input->source=strdup("G1 X1");input->id=11;input->generation=9;input->snapshot.epoch=7;
+        ProgramPreparation *input=calloc(1,sizeof(*input));CHECK(input);input->source=strdup("G1 X1");input->tools=&mock_json;input->id=11;input->generation=9;input->snapshot.epoch=7;
         prepare_cancels=mode==1;prepare_epoch_changes=mode==2;lock_cancels_prepare=mode==3;
         program_prepare_task(input);CHECK(!state.program_preparing);
         CHECK(state.program_id==(mode?10:11)&&program.id==(mode?10:11));CHECK(state.program_ready==!mode);
@@ -1720,13 +1728,15 @@ class RuntimeLifecycle(unittest.TestCase):
         names = (
             "token_matches", "program_invalidate_locked", "brake_manual_locked", "detach_owner_locked", "mode_set", "runtime_fault", "runtime_timing_value", "runtime_timing_record", "runtime_timing_fault_total", "operator_stop_can_hold_locked", "request_stop_with_maintenance_locked", "request_stop_locked", "new_controller_epoch_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_command", "p4_runtime_owned_command", "boot_autostart", "boot_health_complete", "runtime_acquire", "p4_runtime_acquire_checked", "p4_runtime_release", "p4_runtime_begin_update", "p4_runtime_end_update",
             "master_drive_error", "core_bus_healthy_locked", "core_event_bit", "core_status_bits_locked", "automatic_service_pending_locked", "service_owner_allowed_locked", "maintenance_available_locked", "p4_runtime_snapshot", "p4_runtime_ack_event", "runtime_control_input", "p4_runtime_control", "nc_request_quiet_locked", "nc_config_quiet_locked", "p4_runtime_save_nc_config_checked_result", "p4_runtime_save_nc_config_checked", "p4_runtime_save_machine_result", "p4_runtime_save_machine", "p4_runtime_recover_machine", "p4_runtime_save_workspace_checked_result", "p4_runtime_save_workspace_checked", "p4_runtime_save_workspace",
-            "files_quiet_locked", "files_begin", "p4_runtime_files_begin", "p4_runtime_files_begin_checked", "p4_runtime_files_end", "program_produce", "program_prepare_task", "p4_runtime_prepare_program_context", "p4_runtime_prepare_program", "p4_runtime_override",
+            "files_quiet_locked", "files_begin", "p4_runtime_files_begin", "p4_runtime_files_try_read", "p4_runtime_files_begin_checked", "p4_runtime_files_end", "program_produce", "program_prepare_task", "p4_runtime_prepare_program_snapshot", "p4_runtime_override",
             "benchmark_plan", "benchmark_task", "publish_control", "publish_master", "configure_controller", "reconfigure_controller_pending",
             "shadow_cleanup", "shadow_retire", "shadow_prepare_task", "program_claim_current_locked", "take_request", "program_claim_current", "program_claim_finish", "controller_input",
             "program_binding", "override_commands", "touch_input_brake", "owner_commands", "terminal_program", "nc_detached_off_locked", "apply_nc_configuration", "apply_workspace", "runtime_stopped", "bus_fault_retryable", "raise_bus_interruption", "bus_retry", "runtime_nc_stopped", "runtime_idle_stopped", "renew_core_deadline", "observe_external_inputs", "request_external_recovery",
             "realtime_worker",
         )
         bodies = "\n\n".join(sorted((function(source, name) for name in names), key=source.index))
+        broker = MAIN.with_name("p4_file_service.c").read_text()
+        bodies += "\n" + function(broker, "p4_runtime_prepare_program_context") + "\n" + function(broker, "p4_runtime_prepare_program")
         # alarm_callback has SDK attributes in its signature; retain the whole
         # body and signature verbatim and merely provide those SDK macros.
         callback = source[source.index("static bool IRAM_ATTR alarm_callback"):source.index("static void benchmark_plan")]

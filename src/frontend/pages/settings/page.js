@@ -142,6 +142,7 @@ window.PipNcSettings=(()=>{
   return {
     init({request}){
       rpc=request;
+      mountNetworkSettings();
       el('settings-reload').onclick=()=>{if(dirty){feedback('Zuerst Änderungen speichern oder verwerfen.');return;}load();};
       el('settings-revert').onclick=()=>{draftGeneration++;saveReceipt=null;dirty=false;if(staleDraft){staleDraft=false;record=null;root().replaceChildren();load();}else{render();feedback('Änderungen verworfen.');}};
       el('settings-form').onsubmit=save;
@@ -173,3 +174,91 @@ window.PipNcSettings=(()=>{
     }
   };
 })();
+
+
+// Independent of machine configuration and the motion-control connection.
+function mountNetworkSettings(){
+  const el=id=>document.getElementById(id);
+  const panel=el('network-settings');
+  if(!panel)return;
+  const form=el('network-form'),key=el('network-key'),load=el('network-load');
+  const fields=el('network-fields'),hostname=el('network-hostname'),mode=el('network-mode'),ssid=el('network-ssid');
+  const replace=el('network-replace-password'),password=el('network-password'),passwordRow=el('network-password-row');
+  const status=el('network-status');
+  let view=null,pending=false,cleanup=false;
+  const observer=new URLSearchParams(window.location.search).get('observe')==='1';
+  const update=()=>{
+    load.disabled=pending;
+    key.disabled=pending;
+    fields.hidden=!view;
+    fields.disabled=pending||!view?.editable||observer;
+    el('network-save').disabled=fields.disabled;
+    passwordRow.hidden=!replace.checked;
+    replace.parentElement.title=view?.password_set?'Ein WLAN-Passwort ist gesetzt.':'Das WLAN hat ein leeres Passwort.';
+  };
+  function apply(next){
+    view=next;
+    hostname.value=next.hostname;
+    ssid.value=next.ssid;
+    mode.value=next.mode;
+    replace.checked=false;
+    password.value='';
+  }
+  async function request(data){
+    if(!/^[0-9a-f]{48}$/.test(key.value))throw Error('Admin-Schlüssel eingeben.');
+    const headers={Authorization:'Bearer '+key.value};
+    if(data)headers['Content-Type']='application/json';
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),10000);
+    let response;
+    try{
+      response=await fetch('/api/network',{
+        method:data?'POST':'GET',headers,body:data?JSON.stringify(data):undefined,
+        cache:'no-store',credentials:'same-origin',redirect:'error',signal:controller.signal
+      });
+    }finally{clearTimeout(timer);}
+    if(response.status===401)throw Error('Admin-Schlüssel ungültig oder fehlt.');
+    if(response.status===404)throw Error('Diese Firmware stellt keine Netzwerkparameter bereit.');
+    const result=await response.json();
+    if(!response.ok||!result.ok)
+      throw Error(window.PipNcStatusText?.text(result.message,true)||'Netzwerkparameter konnten nicht übernommen werden.');
+    return result;
+  }
+  function reportView(){
+    if(cleanup){status.textContent='Gespeichert · eine Sicherungskopie blieb auf der SD-Karte.';return;}
+    if(view.restart_required)status.textContent='Aktiv nach Neustart. Danach erreichbar unter '+view.hostname+'.local, wenn das WLAN verbunden ist.';
+    else status.textContent=view.editable?'Netzwerkparameter geladen.':'Die Netzwerkeinstellungen sind nur lesbar.';
+  }
+  load.onclick=async()=>{
+    if(pending)return;
+    pending=true;update();
+    try{apply(await request());cleanup=false;reportView();}
+    catch(error){view=null;status.textContent=error.message;}
+    finally{pending=false;update();}
+  };
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(!view){load.click();return;}
+    if(pending||!view.editable||observer)return;
+    const data={hostname:hostname.value,ssid:ssid.value,mode:mode.value,revision:view.revision};
+    if(replace.checked)data.password=password.value;
+    let confirmed=false;
+    pending=true;status.textContent='Netzwerkparameter werden gespeichert …';update();
+    try{
+      const receipt=await request(data);
+      confirmed=receipt.commit?.committed===true;
+      if(!confirmed)throw Error('Speichern wurde nicht bestätigt. Bitte neu laden.');
+      cleanup=receipt.commit.cleanup_required;
+      apply(await request());reportView();
+    }catch(error){
+      status.textContent=confirmed?'Gespeichert · aktuellen Stand bitte neu laden.':error.message;
+      view=null;
+      password.value='';
+      replace.checked=false;
+    }finally{pending=false;update();}
+  };
+  replace.onchange=()=>{if(!replace.checked)password.value='';update();};
+  key.oninput=()=>{view=null;password.value='';replace.checked=false;status.textContent='';update();};
+  window.addEventListener('pagehide',()=>{key.value='';password.value='';});
+  update();
+}

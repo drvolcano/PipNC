@@ -53,7 +53,8 @@ window.PipNcTools=(()=>{
   function updateButtons(){
     if(!el('tools-save'))return;
     const editable=loaded&&!staleDraft&&canEdit()&&!loading&&!saving,row=current();
-    el('tools-add').disabled=!editable||draft.length>=200;
+    const capacity=connection.nativePolicy?100:200;
+    el('tools-add').disabled=!editable||draft.length>=capacity;
     el('tools-save').disabled=!editable||!connection.canSave||!dirty;
     el('tools-revert').disabled=!dirty||loading||saving;
     el('tools-reload').disabled=!connection.connected||connection.readReady===false||loading||saving;
@@ -64,7 +65,7 @@ window.PipNcTools=(()=>{
     el('tools-list').querySelectorAll('button').forEach(button=>button.disabled=loading||saving);
     el('tools-save').textContent=saving?'Speichert …':'Speichern';
     el('tools-status').textContent=!connection.connected?'Keine aktuelle Verbindung':staleDraft?'Adapter gewechselt · bisherige Änderungen verwerfen':loading?'Werkzeuge werden geladen …':
-      !loaded?'Werkzeugdaten nicht geladen':'';
+      !loaded?'Werkzeugdaten nicht geladen':draft.length>capacity?draft.length+' vorhandene Werkzeuge · neue Einträge möglich unter '+capacity+' Werkzeugen.':'';
     el('tools-readonly').hidden=!loaded||canEdit();
   }
   async function load(){

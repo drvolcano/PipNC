@@ -984,7 +984,7 @@ Anführungszeichen wird verdoppelt.
 Für eine vorhandene `Network.ini` gelten die Abschnitte `[wifi]` mit `mode`,
 `ssid`, `password`, `[web]` mit `admin_key` und verpflichtend `[network]` mit
 `hostname`. Auch der Hostname kommt dann ausschließlich aus der Datei;
-`espnc` ist der ausdrücklich eingetragene Beispielwert.
+`pipnc` ist der ausdrücklich eingetragene Beispielwert.
 Die aktuelle Einrichtung verwendet `mode=station`; die SSID bleibt unverändert
 aus der Datei und muss auch bei gewähltem AP-Modus ausdrücklich nichtleer sein.
 In einer vorhandenen Datei werden weder SSID noch Hostname ergänzt. Ein
@@ -993,6 +993,18 @@ Admin-Schlüssel48kleine Hexzeichen. Keine Firmware-Zugangsdaten, keine
 Generierung oder Speicherung dieser Schlüssel in NVS und keine Ausgabe im
 Bootprotokoll. Die WLAN-Konfiguration wird nur im RAM angewendet. NVS kann für
 SDK-interne Aufgaben initialisiert bleiben; dies ist kein Zugangsdatenarchiv.
+
+Unter **Parameter → Netzwerk** lassen sich Hostname, Modus und SSID
+nach Eingabe des vorhandenen Admin-Schlüssels laden und bearbeiten.
+Das WLAN-Passwort bleibt beim Speichern erhalten, bis es ausdrücklich
+ersetzt oder geleert wird. Der Dateidienst speichert auf SD und meldet,
+ob die Übernahme beim Neustart noch aussteht. `GET /api/network` liefert
+die sichtbaren Felder und die Revision. `POST /api/network` erwartet
+dieselbe Revision und ersetzt die Einstellungen. Der authentifizierte
+`POST /api/network/restart` ohne Body übernimmt eine gespeicherte
+Änderung bei vollständig geschlossenem Master durch Neustart.
+Bei unvollständiger Sicherungsbereinigung bleiben die beobachteten
+`Network.tmp`- und `Network.bak`-Dateien für die Wartung auf SD.
 
 Ausdrücklich erlaubte Ausnahme: Fehlt `Network.ini`, startet ein offener
 Diagnose-AP mit SSID und Hostname `pipnc`. Er hat keinen Admin-Schlüssel und

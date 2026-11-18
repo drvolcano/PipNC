@@ -4,6 +4,7 @@
 #include "p4_web.h"
 #include "p4_runtime.h"
 #include "p4_files.h"
+#include "p4_file_service.h"
 #include "p4_storage.h"
 #include "p4_ui.h"
 #include "p4_ui_http.h"
@@ -646,7 +647,84 @@ static esp_err_t program_response(httpd_req_t *req){
     if(result!=ESP_OK)httpd_sess_trigger_close(req->handle,httpd_req_to_sockfd(req));
     return result;
 }
+static esp_err_t network_api(httpd_req_t *req){
+    if(!authenticated(req))
+        return error_response(req,"401 Unauthorized",pipnc_diagnostic(PIPNC_DIAG_WEB_22015));
+
+    PipNcDiagnostic error={0};
+    if(req->method==HTTP_GET){
+        P4NetworkView view;
+        if(!p4_runtime_files_begin(false,&error))return error_response(req,"409 Conflict",error);
+        bool available=p4_file_service_network_view(&view);
+        p4_runtime_files_end(false);
+        if(!available)return error_response(req,"409 Conflict",pipnc_diagnostic(PIPNC_DIAG_STORAGE_NETWORK_UNAVAILABLE));
+        cJSON *out=cJSON_CreateObject();
+        if(!out||!cJSON_AddBoolToObject(out,"ok",true)||
+           !cJSON_AddStringToObject(out,"mode",view.mode==P4_SETTINGS_STATION?"station":"ap")||
+           !cJSON_AddStringToObject(out,"hostname",view.hostname)||
+           !cJSON_AddStringToObject(out,"ssid",view.ssid)||
+           !cJSON_AddNumberToObject(out,"revision",view.revision)||
+           !cJSON_AddBoolToObject(out,"password_set",view.password_set)||
+           !cJSON_AddBoolToObject(out,"editable",view.editable)||
+           !cJSON_AddBoolToObject(out,"restart_required",view.restart_required)){
+            cJSON_Delete(out);
+            return error_response(req,"503 Service Unavailable",pipnc_diagnostic(PIPNC_DIAG_WEB_22022));
+        }
+        return json_response(req,"200 OK",out);
+    }
+
+    cJSON *data=read_json(req,2048,&error);
+    if(!data)return error_response(req,"400 Bad Request",error);
+    const char *hostname=string_field(data,"hostname",63),*ssid=string_field(data,"ssid",32);
+    const char *mode=string_field(data,"mode",7),*password=string_field(data,"password",64);
+    P4SettingsMode wifi_mode=!mode?P4_SETTINGS_MODE_UNSET:
+        !strcmp(mode,"station")?P4_SETTINGS_STATION:!strcmp(mode,"ap")?P4_SETTINGS_AP:P4_SETTINGS_MODE_UNSET;
+    uint64_t revision;
+    if(!keys(data,"hostname,mode,ssid,password,revision")||!hostname||!ssid||!wifi_mode||
+       (field(data,"password")&&!password)||!uint_field(data,"revision",UINT32_MAX,&revision)){
+        cJSON_Delete(data);
+        return error_response(req,"400 Bad Request",pipnc_diagnostic(PIPNC_DIAG_WEB_22005));
+    }
+    cJSON *out=commit_response_prepare();
+    if(!out){cJSON_Delete(data);return error_response(req,"503 Service Unavailable",pipnc_diagnostic(PIPNC_DIAG_WEB_22022));}
+    /* Independent persistence. No CORE reservation or live network restart. */
+    bool locked=p4_runtime_files_begin(false,&error);
+    P4StorageCommit commit={0};
+    bool saved=locked&&p4_file_service_save_network((uint32_t)revision,wifi_mode,ssid,hostname,password,&commit,&error);
+    if(locked)p4_runtime_files_end(false);
+    cJSON_Delete(data);
+    if(!saved){cJSON_Delete(out);return error_response(req,"409 Conflict",error);}
+    p4_storage_commit_json_finish(cJSON_GetObjectItemCaseSensitive(out,"commit"),&commit);
+    return json_response(req,"200 OK",out);
+}
+
+static void restart_task(void *arg);
+static esp_err_t network_restart(httpd_req_t *req){
+    if(!authenticated(req))
+        return error_response(req,"401 Unauthorized",pipnc_diagnostic(PIPNC_DIAG_WEB_22015));
+    if(req->content_len||httpd_req_get_hdr_value_len(req,"Transfer-Encoding"))
+        return error_response(req,"400 Bad Request",pipnc_diagnostic(PIPNC_DIAG_WEB_22016));
+    PipNcDiagnostic error={0};
+    if(!p4_runtime_files_begin(false,&error))return error_response(req,"409 Conflict",error);
+    P4NetworkView view;
+    bool pending=p4_file_service_network_view(&view)&&view.restart_required;
+    p4_runtime_files_end(false);
+    if(!pending)return error_response(req,"409 Conflict",pipnc_diagnostic(PIPNC_DIAG_STORAGE_NETWORK_UNAVAILABLE));
+    if(!p4_runtime_begin_update())
+        return error_response(req,"409 Conflict",pipnc_diagnostic(PIPNC_DIAG_WEB_22028));
+    TaskHandle_t reboot=NULL;
+    if(xTaskCreatePinnedToCore(restart_task,"p4_net_reboot",2048,NULL,3,&reboot,0)!=pdPASS){
+        p4_runtime_end_update();
+        return error_response(req,"503 Service Unavailable",pipnc_diagnostic(PIPNC_DIAG_WEB_22044));
+    }
+    esp_err_t result=accepted(req);
+    xTaskNotifyGive(reboot);
+    return result;
+}
+
 static esp_err_t long_api(httpd_req_t *req){
+    if(!strcmp(req->uri,"/api/network"))return network_api(req);
+    if(req->method==HTTP_POST&&!strcmp(req->uri,"/api/network/restart"))return network_restart(req);
     if(req->method==HTTP_POST&&!strcmp(req->uri,"/api/ui-request"))return p4_ui_rpc(req);
     PipNcDiagnostic error={0};const bool post=req->method==HTTP_POST;const char *path=req->uri;bool ok=false;P4RuntimeSnapshot s;
     if(post&&!authenticated(req))return error_response(req,"401 Unauthorized",pipnc_diagnostic(PIPNC_DIAG_WEB_22015));
@@ -669,14 +747,20 @@ static esp_err_t long_api(httpd_req_t *req){
             return json_response(req,"200 OK",out);
         }
         if(!strcmp(path,"/api/program"))return program_response(req);
-        if(!strcmp(path,"/api/machine")){P4MachineSettings m;p4_runtime_machine(&m);cJSON *out=machine_json(&m,true);cJSON_AddBoolToObject(out,"ok",true);return json_response(req,"200 OK",out);}
+        if(!strcmp(path,"/api/machine")){
+            P4MachineSettings m;
+            if(!p4_runtime_files_begin(false,&error))return error_response(req,"409 Conflict",error);
+            (void)p4_file_service_machine_snapshot(&m);
+            p4_runtime_files_end(false);
+            cJSON *out=machine_json(&m,true);cJSON_AddBoolToObject(out,"ok",true);return json_response(req,"200 OK",out);
+        }
         bool read=!strncmp(path,"/api/files/read?",16);char name[P4_FILES_NAME_MAX+1];if(read&&!query_name(req,name))return error_response(req,"400 Bad Request",pipnc_diagnostic(PIPNC_DIAG_WEB_22020));
         if(strcmp(path,"/api/files/list")&&strcmp(path,"/api/tools")&&!read)return error_response(req,"404 Not Found",pipnc_diagnostic(PIPNC_DIAG_WEB_22021));
         if(!p4_runtime_files_begin(false,&error))return error_response(req,"409 Conflict",error);
         cJSON *out=NULL;
         if(read){char *text=NULL;size_t length=0;ok=p4_files_gcode_read(name,&text,&length,&error);if(ok){out=cJSON_CreateObject();cJSON_AddStringToObject(out,"name",name);cJSON_AddStringToObject(out,"source",text);}free(text);}
         else if(!strcmp(path,"/api/files/list")){cJSON *list=NULL;ok=p4_files_gcode_list(&list,&error);if(ok){out=cJSON_CreateObject();cJSON_AddItemToObject(out,"files",list);}}
-        else ok=p4_files_tools_read(&out,&error);
+        else ok=p4_files_tools_snapshot(&out,&error);
         p4_runtime_files_end(false);if(!ok)return error_response(req,"409 Conflict",error);cJSON_AddBoolToObject(out,"ok",true);return json_response(req,"200 OK",out);
     }
     if(strchr(path,'?'))return error_response(req,"400 Bad Request",pipnc_diagnostic(PIPNC_DIAG_WEB_22016));
@@ -710,8 +794,8 @@ static esp_err_t long_api(httpd_req_t *req){
     if(!strcmp(path,"/api/files/write")){const char *name=string_field(j,"name",P4_FILES_NAME_MAX),*source=string_field(j,"source",P4_FILES_SOURCE_MAX);if(keys(j,"name,source")&&name&&source)ok=p4_files_gcode_write_result(name,source,strlen(source),&commit,&error);}
     else if(!strcmp(path,"/api/files/delete")){const char *name=string_field(j,"name",P4_FILES_NAME_MAX);if(keys(j,"name")&&name)ok=p4_files_gcode_delete_result(name,&commit,&error);}
     else if(!strcmp(path,"/api/files/recover")){const char *name=string_field(j,"name",P4_FILES_NAME_MAX);bool restore;if(keys(j,"name,restore_backup")&&name&&bool_field(j,"restore_backup",&restore))ok=p4_files_gcode_recover(name,restore,&error);}
-    else if(!strcmp(path,"/api/tools")){const char *revision=string_field(j,"revision",64);if(keys(j,"tools,selected_tool,revision")&&revision)ok=p4_files_tools_write_result(field(j,"tools"),field(j,"selected_tool"),revision,&out,&commit,&error);}
-    else if(!strcmp(path,"/api/tools/recover")){bool restore;if(keys(j,"restore_backup")&&bool_field(j,"restore_backup",&restore))ok=p4_files_tools_recover(restore,&error);}
+    else if(!strcmp(path,"/api/tools")){const char *revision=string_field(j,"revision",64);if(keys(j,"tools,selected_tool,revision")&&revision)ok=p4_files_tools_save(field(j,"tools"),field(j,"selected_tool"),revision,&out,&commit,&error);}
+    else if(!strcmp(path,"/api/tools/recover")){bool restore;if(keys(j,"restore_backup")&&bool_field(j,"restore_backup",&restore))ok=p4_files_tools_restore(restore,&error);}
     p4_runtime_files_end(true);cJSON_Delete(j);if(!ok){cJSON_Delete(out);cJSON_Delete(receipt);return error_response(req,"409 Conflict",diagnostic_or(error,PIPNC_DIAG_WEB_22011));}
     if(!strcmp(path,"/api/files/recover")||!strcmp(path,"/api/tools/recover"))cJSON_DeleteItemFromObjectCaseSensitive(receipt,"commit");
     else p4_storage_commit_json_finish(cJSON_GetObjectItemCaseSensitive(receipt,"commit"),&commit);

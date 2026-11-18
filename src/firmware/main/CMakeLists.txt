@@ -1,4 +1,4 @@
-idf_component_register(SRCS "p4_main.c" "p4_master.c" "p4_cyclic.c" "p4_benchmark.c" "p4_web.c" "p4_settings.c" "p4_storage.c"
+idf_component_register(SRCS "p4_main.c" "p4_master.c" "p4_cyclic.c" "p4_benchmark.c" "p4_web.c" "p4_settings.c" "p4_storage.c" "p4_file_service.c"
   "p4_control.c" "p4_config.c" "p4_program.c" "p4_stream.c" "p4_plan_benchmark.c" "p4_shadow.c" "p4_files.c" "../../backend/programs.c"
   "p4_assets.c" "p4_ui_http.c" "p4_ui.c" "p4_ui_commands.c" "p4_ui_state.c" "p4_ui_queries.c" "p4_ui_program.c" "p4_hosted_cpu0.c"
   INCLUDE_DIRS "." "compat"

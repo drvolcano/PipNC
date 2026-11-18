@@ -338,6 +338,7 @@ static void commit_receipts(void){
 }
 int main(void){
     char temporary[]="/tmp/pipnc-ui-queries-XXXXXX";CHECK(mkdtemp(temporary));snprintf(volume,sizeof(volume),"%s",temporary);
+    CHECK(p4_files_tools_refresh(&error));
     CHECK(p4_ui_query_handles("program_compile")&&!p4_ui_query_handles("program_start")&&!p4_ui_query_handles(NULL));
     CHECK(!request("program_start","{}"));CHECK(!request("tools_read","{\"extra\":1}"));
     settings_contract();commit_no_late_allocation();commit_receipts();settings_rejections();ownership();files();tools_and_compiler();generator_rejected();controller_contract();allocation_failures();

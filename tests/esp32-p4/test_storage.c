@@ -35,7 +35,7 @@ static int save_stat_failure_errno;
 static char save_root[256];
 static const char *mapped(const char *path) {
  static char target[512];
- CHECK(!strncmp(path,"/sdcard/",8)&&(!strncmp(path+8,"Machine.",8)||!strncmp(path+8,"POS.",4)));
+ CHECK(!strncmp(path,"/sdcard/",8)&&(!strncmp(path+8,"Machine.",8)||!strncmp(path+8,"POS.",4)||!strncmp(path+8,"Network.",8)));
  int n=snprintf(target,sizeof(target),"%s/%s",save_root,strrchr(path,'/')+1);CHECK(n>0&&(size_t)n<sizeof(target));return target;
 }
 static int test_open_fd(const char *path,int flags,...) {
@@ -168,8 +168,8 @@ static void load_tests(void){P4Settings out;char source[64];PipNcDiagnostic erro
 }
 
 static void remove_known_files(void){
- const char *names[]={"Machine.ini","Machine.tmp","Machine.bak","POS.ini","POS.tmp","POS.bak"};char path[512];
- for(unsigned i=0;i<6;i++){snprintf(path,sizeof(path),"%s/%s",save_root,names[i]);unlink(path);}
+ const char *names[]={"Machine.ini","Machine.tmp","Machine.bak","POS.ini","POS.tmp","POS.bak","Network.ini","Network.tmp","Network.bak"};char path[512];
+ for(unsigned i=0;i<sizeof(names)/sizeof(*names);i++){snprintf(path,sizeof(path),"%s/%s",save_root,names[i]);unlink(path);}
 }
 static void save_setup(void){
  reset();remove_known_files();save_mode=true;attempted=true;sd_card=&fake_card;machine_path=P4_SD_MACHINE_PATH;
@@ -217,6 +217,36 @@ static void save_tests(void){
  remove_known_files();CHECK(rmdir(save_root)==0);save_mode=false;
 }
 static void write_artifact(const char *path,const char *text){FILE *f=fopen(mapped(path),"wb");CHECK(f);CHECK(fwrite(text,1,strlen(text),f)==strlen(text));CHECK(!fclose(f));}
+static void network_save_tests(void){
+ char pattern[]="/tmp/pipnc-p4-network-XXXXXX";char *dir=mkdtemp(pattern);CHECK(dir);
+ snprintf(save_root,sizeof(save_root),"%s",dir);
+ const char ini[]="[wifi]\nmode=station\nssid=old\npassword=synthetic-password\n"
+                  "[web]\nadmin_key=0123456789abcdef0123456789abcdef0123456789abcdef\n"
+                  "[network]\nhostname=espnc\n";
+ P4Settings expected,after;PipNcDiagnostic error={0};P4StorageCommit commit;
+ save_setup();write_artifact(P4_SD_PATH,ini);
+ CHECK(p4_settings_parse(&expected,ini,sizeof(ini)-1,&error));
+ CHECK(!p4_storage_save_network(&expected,P4_SETTINGS_STATION,"old","pipnc.local",NULL,&commit,&error));
+ CHECK(!mutations&&!commit.committed&&!strcmp(expected.hostname,"espnc"));
+ CHECK(!p4_storage_save_network(&expected,P4_SETTINGS_STATION,"a\nb","pipnc",NULL,&commit,&error));
+ CHECK(!mutations&&!commit.committed&&file_equals("Network.ini",ini));
+ rename_fail_mask=1U<<2;
+ CHECK(!p4_storage_save_network(&expected,P4_SETTINGS_AP,"test","pipnc",NULL,&commit,&error));
+ CHECK(!commit.committed&&file_equals("Network.ini",ini)&&!strcmp(expected.hostname,"espnc"));
+ rename_fail_mask=0;
+ CHECK(p4_storage_save_network(&expected,P4_SETTINGS_STATION," spaced \"name\" ","pipnc",NULL,&commit,&error));
+ CHECK(commit.committed&&!commit.cleanup_required&&!strcmp(expected.hostname,"pipnc")&&
+       !strcmp(expected.ssid," spaced \"name\" ")&&!strcmp(expected.password,"synthetic-password")&&
+       !strcmp(expected.admin_key,"0123456789abcdef0123456789abcdef0123456789abcdef"));
+ CHECK(read_configuration(&after,P4_SD_PATH,false,NULL,&error)&&!memcmp(&expected,&after,sizeof(expected)));
+ CHECK(p4_storage_save_network(&expected,P4_SETTINGS_AP,"Hotspot","pipnc","",&commit,&error));
+ CHECK(commit.committed&&expected.mode==P4_SETTINGS_AP&&!expected.password[0]);
+ unsigned prior=mutations;
+ CHECK(!p4_storage_save_network(&after,P4_SETTINGS_AP,"Other","pipnc",NULL,&commit,&error));
+ CHECK(error.id==PIPNC_DIAG_STORAGE_NETWORK_REVISION&&!commit.committed&&mutations==prior);
+ CHECK(file_equals("Machine.ini",machine_split)&&file_equals("POS.ini",pos_empty));
+ remove_known_files();CHECK(!rmdir(save_root));save_mode=false;
+}
 static void status_recovery_tests(void){
  char pattern[]="/tmp/pipnc-p4-status-XXXXXX";char *dir=mkdtemp(pattern);CHECK(dir);snprintf(save_root,sizeof(save_root),"%s",dir);
  PipNcDiagnostic error={0};P4StorageMachineStatus status;P4MachineSettings out,before;memset(&before,0x5a,sizeof(before));
@@ -394,4 +424,4 @@ static void pos_split_tests(void){
  CHECK(!p4_storage_save_machine(legacy,strlen(legacy),&out,&error)&&mutations==prior&&!file_exists("Machine.ini")&&!file_exists("POS.ini"));
  remove_known_files();CHECK(!rmdir(save_root));save_mode=false;
 }
-int main(void){load_tests();save_tests();status_recovery_tests();pos_split_tests();for(unsigned i=0;i<16;i++)CHECK(!allocated[i].pointer);printf("p4_storage: %u checks passed (host SDK/volume mocks; no devices)\n",checks);return 0;}
+int main(void){load_tests();save_tests();network_save_tests();status_recovery_tests();pos_split_tests();for(unsigned i=0;i<16;i++)CHECK(!allocated[i].pointer);printf("p4_storage: %u checks passed (host SDK/volume mocks; no devices)\n",checks);return 0;}

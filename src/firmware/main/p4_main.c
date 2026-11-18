@@ -2,11 +2,10 @@
 #include "p4_runtime.h"
 #include "p4_ethernet.h"
 #include "p4_web.h"
-#include "p4_storage.h"
+#include "p4_file_service.h"
 #include "p4_config.h"
 #include "p4_program.h"
 #include "p4_shadow.h"
-#include "p4_files.h"
 #include "../../backend/programs.h"
 #include <stdatomic.h>
 #include <stdio.h>
@@ -20,6 +19,7 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
+#include "esp_app_desc.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "esp_random.h"
@@ -546,7 +546,7 @@ bool p4_runtime_save_nc_config_checked_result(const char *token,uint64_t epoch,c
     pipnc_diagnostic_clear(error);
     p4_storage_commit_reset(commit);
     if(!token||!epoch||!expected||!candidate){pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21119);return false;}
-    typedef struct {P4MachineSettings next,base;P4ControlConfig config;P4MasterMotionCaps caps;char ini[P4_SETTINGS_MAX_BYTES+1];} Preparation;
+    typedef struct {P4MachineSettings next,base;P4ControlConfig config;P4MasterMotionCaps caps;} Preparation;
     Preparation *p=calloc(1,sizeof(*p));if(!p){pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21118);return false;}
     p->next=*candidate;p->base=*candidate;
     bool preserve=true;
@@ -560,8 +560,7 @@ bool p4_runtime_save_nc_config_checked_result(const char *token,uint64_t epoch,c
     }
     bool valid=p4_machine_settings_valid(expected)&&p4_machine_settings_rederive(&p->base,error)&&
         !memcmp(&p->base,expected,sizeof(*expected))&&p4_machine_settings_rederive(&p->next,error)&&
-        p4_config_control(&p->next,&p->config)&&p4_master_prepare_motion_caps(&p->next,&p->caps)&&
-        p4_machine_settings_serialize(&p->next,p->ini,sizeof(p->ini),error);
+        p4_config_control(&p->next,&p->config)&&p4_master_prepare_motion_caps(&p->next,&p->caps);
     if(!valid){if(error&&!error->id)pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21117);free(p);return false;}
     uint64_t generation=0,revision=0;bool allowed=false,unchanged=false;
     portENTER_CRITICAL(&state_lock);
@@ -587,7 +586,7 @@ bool p4_runtime_save_nc_config_checked_result(const char *token,uint64_t epoch,c
     if(!allowed){pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21116);free(p);return false;}
     if(unchanged){free(p);return true;}
     xSemaphoreTake(files_lock,portMAX_DELAY);
-    bool saved=p4_storage_save_machine_result(p->ini,strlen(p->ini),&p->next,commit,error);
+    bool saved=p4_file_service_save_settings(&p->next,commit,error);
     xSemaphoreGive(files_lock);
     portENTER_CRITICAL(&state_lock);
     bool current=saved&&preparation_generation==generation&&nc_config_quiet_locked(token,epoch,(uint64_t)esp_timer_get_time(),true)&&
@@ -688,6 +687,10 @@ static bool files_begin(const char *token,uint64_t epoch,bool checked,bool mutat
 }
 bool p4_runtime_files_begin(bool mutating,PipNcDiagnostic *error){
     pipnc_diagnostic_clear(error);return files_begin(NULL,0,false,mutating,false,error);}
+bool p4_runtime_files_try_read(PipNcDiagnostic *error){
+    pipnc_diagnostic_clear(error);
+    return xSemaphoreTake(files_lock,0)==pdTRUE||pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21105);
+}
 bool p4_runtime_files_begin_checked(const char *token,uint64_t epoch,bool mutating,PipNcDiagnostic *error){
     pipnc_diagnostic_clear(error);
     return files_begin(token,epoch,true,mutating,false,error);
@@ -701,7 +704,7 @@ bool p4_runtime_save_machine_result(const void *data,size_t length,P4StorageComm
     p4_storage_commit_reset(commit);
     if(!files_begin(NULL,0,false,true,true,error)){pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21113);return false;}
     P4MachineSettings next;
-    bool saved=p4_storage_save_machine_result(data,length,&next,commit,error);
+    bool saved=p4_file_service_save_machine(data,length,&next,commit,error);
     if(!saved){p4_runtime_files_end(true);return false;}
     portENTER_CRITICAL(&state_lock);machine=next;state.machine_config_valid=true;pipnc_diagnostic_clear(&state.machine_error);
     state.mode=P4_CONFIGURING;reconfigure_pending=true;state.shadow_passed=false;portEXIT_CRITICAL(&state_lock);p4_runtime_files_end(true);return true;
@@ -712,7 +715,7 @@ bool p4_runtime_recover_machine(bool restore_backup,PipNcDiagnostic *error){
     pipnc_diagnostic_clear(error);
     if(!files_begin(NULL,0,false,true,true,error)){pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21112);return false;}
     P4MachineSettings next;
-    bool recovered=p4_storage_machine_recover(restore_backup,&next,error);
+    bool recovered=p4_file_service_recover_machine(restore_backup,&next,error);
     portENTER_CRITICAL(&state_lock);
     if(recovered){machine=next;state.machine_config_valid=true;state.shadow_passed=false;pipnc_diagnostic_clear(&state.machine_error);state.mode=P4_CONFIGURING;reconfigure_pending=true;}
     portEXIT_CRITICAL(&state_lock);p4_runtime_files_end(true);return recovered;
@@ -736,15 +739,10 @@ bool p4_runtime_save_workspace_checked_result(const char *token,const P4MachineS
     P4MachineSettings next=*candidate,current;
     if(!p4_machine_settings_rederive(&next,error))return false;
     p4_runtime_machine(&current);
-    P4MachineSettings base=next;
-    memcpy(base.position,current.position,sizeof(base.position));base.workspace=current.workspace;
-    char before[P4_SETTINGS_MAX_BYTES+1],after[P4_SETTINGS_MAX_BYTES+1];
-    if(!p4_machine_settings_serialize(&current,before,sizeof(before),error)||
-       !p4_machine_settings_serialize(&base,after,sizeof(after),error)||strcmp(before,after)){
-        pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21109);return false;
-    }
+    if(!p4_machine_settings_core_equal(&current,&next))
+        return pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21109);
     P4ControlConfig cfg;
-    if(!p4_config_control(&next,&cfg)||!p4_machine_settings_serialize(&next,after,sizeof(after),error))return false;
+    if(!p4_config_control(&next,&cfg))return false;
     const uint64_t now=(uint64_t)esp_timer_get_time();bool allowed=false;uint64_t revision=0,epoch=0;
     portENTER_CRITICAL(&state_lock);
     bool held=state.control.reference_mask==7&&state.control.enable_mask==7&&state.control.mode==P4_CONTROL_HOLD&&!state.control.fault&&state.control.output.aux_mask==0;
@@ -758,7 +756,7 @@ bool p4_runtime_save_workspace_checked_result(const char *token,const P4MachineS
     portEXIT_CRITICAL(&state_lock);
     if(!allowed){pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21108);return false;}
     xSemaphoreTake(files_lock,portMAX_DELAY);
-    bool saved=p4_storage_save_pos_result(&next,&next,commit,error);
+    bool saved=p4_file_service_save_pos(&next,&next,commit,error);
     xSemaphoreGive(files_lock);
     portENTER_CRITICAL(&state_lock);
     if(saved){
@@ -787,6 +785,8 @@ bool p4_runtime_save_workspace(const char *token,const P4MachineSettings *candid
 typedef struct {
     char *source;cJSON *compile_context;char name[96];double percent;uint64_t id,generation;
     P4MachineSettings machine;P4ControlConfig config;P4ControlSnapshot snapshot;
+    cJSON *tools;
+    PipNcDiagnostic tools_error;
     bool admit;
 } ProgramPreparation;
 static uint64_t last_preparation_id;
@@ -841,14 +841,10 @@ static void program_produce(P4Program *producer,uint64_t generation,uint64_t epo
 }
 static void program_prepare_task(void *arg){
     ProgramPreparation *input=arg;P4Program next={0};
-    cJSON *tools=NULL;PipNcDiagnostic tools_error={0};
-    (void)p4_runtime_files_begin(false,&tools_error);
-    bool have_tools=p4_files_tools_read(&tools,&tools_error);
-    p4_runtime_files_end(false);
-    cJSON *selected=tools?cJSON_GetObjectItemCaseSensitive(tools,"selected_tool"):NULL;
-    bool success=have_tools&&p4_program_prepare_with_context(&next,input->source,input->name,input->id,&input->machine,&input->config,&input->snapshot,input->admit,input->percent,tools,cJSON_IsNumber(selected)?selected->valueint:0,input->compile_context);
-    if(!have_tools)next.error=tools_error;
-    cJSON_Delete(tools);
+    const cJSON *selected=cJSON_GetObjectItemCaseSensitive(input->tools,"selected_tool");
+    bool success=input->tools&&p4_program_prepare_with_context(&next,input->source,input->name,input->id,&input->machine,&input->config,&input->snapshot,input->admit,input->percent,input->tools,cJSON_IsNumber(selected)?selected->valueint:0,input->compile_context);
+    if(!input->tools)next.error=input->tools_error;
+    cJSON_Delete(input->tools);
     char *document=next.document?native_program_json_print(next.document):NULL;
     if(!document)success=next.ready=false;
     /* The immutable blob supplies source/CODE reads. The stream's stable IR
@@ -890,13 +886,15 @@ char *p4_runtime_program_document_bound(P4RuntimeSnapshot *snapshot){
     if(snapshot)p4_runtime_snapshot(snapshot);
     xSemaphoreGive(program_lock);return result;
 }
-bool p4_runtime_prepare_program_context(const char *token,const char *source,const char *name,double percent,const cJSON *context,PipNcDiagnostic *error){
+bool p4_runtime_prepare_program_snapshot(const char *token,const char *source,const char *name,double percent,
+    const cJSON *context,cJSON *tools,PipNcDiagnostic tools_error,PipNcDiagnostic *error){
     pipnc_diagnostic_clear(error);
     if(!source||!source[0]||strlen(source)>P4_PROGRAM_SOURCE_MAX||!isfinite(percent)||percent<1.||percent>100.||(context&&!cJSON_IsObject(context))){pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21107);return false;}
     ProgramPreparation *input=calloc(1,sizeof(*input));if(!input){pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21106);return false;}
     input->source=strdup(source);input->compile_context=context?cJSON_Duplicate(context,true):NULL;
     if(!input->source||(context&&!input->compile_context)){cJSON_Delete(input->compile_context);free(input->source);free(input);pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21106);return false;}
     snprintf(input->name,sizeof(input->name),"%s",name&&*name?name:"");input->percent=percent;
+    input->tools=tools;input->tools_error=tools_error;
     bool allowed=false;const uint64_t now=(uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&state_lock);
     if(token_matches(token)&&now<owner_until&&!(core_status_bits_locked(now)&P4_CORE_MOTION_INHIBIT_MASK)&&!state.files_saving&&!state.program_preparing&&!state.benchmark_active&&!state.shadow_active&&!program.handed_off&&!program_claim.active&&!program_producer_active&&!request_pending&&
@@ -912,10 +910,6 @@ bool p4_runtime_prepare_program_context(const char *token,const char *source,con
         portENTER_CRITICAL(&state_lock);if(program_preparation_generation==input->generation){state.program_preparing=false;program_preparation_generation=0;}portEXIT_CRITICAL(&state_lock);cJSON_Delete(input->compile_context);free(input->source);free(input);pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21104);return false;
     }
     return true;
-}
-bool p4_runtime_prepare_program(const char *token,const char *source,const char *name,double percent,PipNcDiagnostic *error){
-    pipnc_diagnostic_clear(error);
-    return p4_runtime_prepare_program_context(token,source,name,percent,NULL,error);
 }
 /* Override changes future immutable windows through the existing producer.
  * The CPU1 mailbox is revision-bound; it never allocates or clones a plan. */
@@ -960,7 +954,7 @@ static void benchmark_plan(P4PlanBenchmarkResult *out,bool *available){
         portENTER_CRITICAL(&state_lock);
         allowed=state.mode==P4_BENCHMARK&&state.master.state==P4_MASTER_STOPPED&&!atomic_load(&stop_requested);
         portEXIT_CRITICAL(&state_lock);
-        if(allowed)loaded=p4_files_gcode_read("haase-sphere-burnin-100mm-1mm.nc",&source,&length,&out->error);
+        if(allowed)loaded=p4_file_service_benchmark_source(&source,&length,&out->error);
         xSemaphoreGive(files_lock);
     }
     if(loaded){
@@ -1807,11 +1801,11 @@ static void preparation_yield(void){static _Thread_local PreparationCooperation 
  * read block. Unlike compiler cooperation, this is never batched/throttled. */
 static void files_cooperate(void){vTaskDelay(1);}
 void app_main(void) {
+    snprintf(state.firmware_version,sizeof(state.firmware_version),"%s",esp_app_get_description()->version);
     bootloader_random_enable();controller_epoch=((uint64_t)esp_random()<<16)^esp_random();if(!controller_epoch)controller_epoch=1;bootloader_random_disable();
     cJSON_Hooks hooks={.malloc_fn=json_allocate,.free_fn=json_release};cJSON_InitHooks(&hooks);
     p4_program_set_yield(preparation_yield);
     p4_program_set_clock(esp_timer_get_time);
-    p4_files_set_cooperate(files_cooperate);
     /* Shared JSON traversal cooperates only in bulk CPU0 tasks. State/ACK
      * formatting in the bounded HTTPD task never inserts a scheduler sleep. */
     native_program_set_yield(json_cooperate);
@@ -1821,8 +1815,10 @@ void app_main(void) {
     /* Configuration files are the only credential source; never copy secrets to
      * application NVS, firmware constants, public status or serial logs. */
     char source[48];PipNcDiagnostic error={0};
-    const bool configured=p4_storage_load(&network,source,sizeof(source),&error);
-    if(!configured && !p4_storage_network_missing()) {
+    bool missing=false;
+    const bool configured=p4_file_service_boot_network(&network,source,sizeof(source),&missing,
+                                                       (uint32_t)(controller_epoch&UINT32_C(0x7fffffff)),&error);
+    if(!configured && !missing) {
         ESP_LOGE(TAG,"Network.ini diagnostic=%u; WLAN and EtherCAT remain off.",error.id);return;
     }
     if(!configured) {
@@ -1836,9 +1832,8 @@ void app_main(void) {
     state.network_config_valid=configured;state.network_fallback=!configured;state.admin_configured=network.admin_key[0]!=0;
     snprintf(state.network_source,sizeof(state.network_source),"%s",source);
     snprintf(state.hostname,sizeof(state.hostname),"%s",network.hostname);
-    state.machine_config_valid=p4_storage_load_machine(&machine,state.machine_source,sizeof(state.machine_source),&state.machine_error);
-    if(state.machine_config_valid)
-        state.machine_config_valid=p4_storage_migrate_pos(&machine,&state.machine_error);
+    p4_file_service_set_cooperate(files_cooperate);
+    state.machine_config_valid=p4_file_service_boot_machine(&machine,state.machine_source,sizeof(state.machine_source),&state.machine_error);
     if(!state.machine_config_valid)ESP_LOGW(TAG,"Machine.ini diagnostic=%u; Master locked, WLAN available.",state.machine_error.id);
     if(!state.admin_configured)ESP_LOGW(TAG,"Network.ini: kein Admin-Schluessel; alle schreibenden Webaktionen gesperrt.");
     /* NVS is required by SDK components; Wi-Fi itself explicitly uses RAM. */

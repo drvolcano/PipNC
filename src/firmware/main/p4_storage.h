@@ -34,6 +34,12 @@ bool p4_storage_load(P4Settings *out, char *source, size_t source_size,
  * malformed input, read/close errors, allocation failure and bad API arguments
  * never count as missing. It grants no master or web-write permission. */
 bool p4_storage_network_missing(void);
+/* Replace the validated SD network file, preserving its admin key and an
+ * omitted WLAN password. On success update the shadow with the parsed result.
+ * Current Wi-Fi and credentials in use are untouched. */
+bool p4_storage_save_network(P4Settings *expected,P4SettingsMode mode,const char *ssid,
+                             const char *hostname,const char *password,
+                             P4StorageCommit *commit,PipNcDiagnostic *error);
 /* Selected mounted SD only; NULL for SPIFFS/unavailable. Never mounts itself. */
 const char *p4_storage_sd_root(void);
 

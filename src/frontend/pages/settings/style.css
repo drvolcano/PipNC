@@ -50,3 +50,13 @@ html[data-theme="system"] .page-back {background:transparent;border:0;box-shadow
   .settings-axes {grid-template-columns:1fr;gap:18px}
   .settings-general {grid-template-columns:1fr}
 }
+
+.network-settings {margin:0 14px 24px;border-top:1px solid var(--faint);border-bottom:1px solid var(--faint)}
+.network-settings summary {cursor:pointer;padding:12px 0;font-weight:600;color:var(--green)}
+.network-settings form {max-width:540px}
+.network-settings fieldset {min-width:0;margin:18px 0 0;padding:0;border:0}
+.network-settings .network-password-change {display:flex;align-items:center;gap:8px}
+.network-settings input[type="checkbox"] {width:22px;height:22px;min-height:0}
+.network-settings small {display:block;margin-top:6px;color:var(--dim)}
+.network-settings p {margin:10px 0 0}
+.network-settings p:empty {display:none}

@@ -18,7 +18,7 @@
 <symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></symbol>
 </defs></svg>
 <div class="machine-header">
-<header class="topbar" aria-label="Maschinenstatus"><div class="status-brand"><span>PipNC</span><small id="build" hidden></small></div>
+<header class="topbar" aria-label="Maschinenstatus"><div class="status-brand"><span>PipNC<span id="build"></span></span></div>
 <span class="connection" id="mode" data-connection="offline">Offline</span><span id="latency" class="sr-only"></span><span id="message" role="status" aria-live="polite"></span><span id="activity"></span></header>
 <button id="program-global" type="button" disabled aria-hidden="true" title="Programmlauf auf CODE ansehen"></button>
 <div class="readout-strip"><section class="position-band" aria-labelledby="position-title"><div class="card-head"><h2 id="position-title">Positionen</h2><span id="reference-label" class="minor">Referenz fehlt · mm</span></div><div class="coordinates">
@@ -50,6 +50,22 @@
 <section id="gcode-view" class="content-page" aria-label="G-Code" hidden></section>
 <section id="tools-view" class="content-page" aria-label="Werkzeuge" hidden></section>
 <section id="settings-view" class="content-page" aria-label="Maschinenparameter" hidden>
+<details id="network-settings" class="network-settings">
+<summary>Netzwerk</summary>
+<form id="network-form" class="settings-block">
+<label>Admin-Schlüssel<input id="network-key" type="password" autocomplete="off" autocapitalize="off" maxlength="48" spellcheck="false"></label>
+<div class="button-row"><button id="network-load" type="button">Netzwerkparameter laden</button></div>
+<fieldset id="network-fields" disabled hidden>
+<label>Hostname<input id="network-hostname" required maxlength="63" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+<label>WLAN-Modus<select id="network-mode"><option value="station">Mit WLAN verbinden</option><option value="ap">Eigener WLAN-Hotspot</option></select></label>
+<label>WLAN-Name (SSID)<input id="network-ssid" required maxlength="32" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+<label class="network-password-change"><input id="network-replace-password" type="checkbox">WLAN-Passwort ändern</label>
+<label id="network-password-row" hidden>Neues WLAN-Passwort<input id="network-password" type="password" autocomplete="new-password" maxlength="64"><small>Leer speichern entfernt das Passwort.</small></label>
+<div class="button-row"><button id="network-save" type="submit">Speichern</button></div>
+</fieldset>
+<p id="network-status" role="status"></p>
+</form>
+</details>
 <div class="card-head"><h2>Maschinenparameter</h2></div>
 <div class="page-toolbar"><div><p id="settings-status" role="status">Parameter werden geladen …</p></div><button id="settings-reload" type="button">Neu laden</button></div>
 <div id="settings-navigation-layout" class="page-master-detail" data-detail-open="false">

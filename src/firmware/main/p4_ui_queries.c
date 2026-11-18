@@ -251,11 +251,11 @@ static cJSON *tools(const P4UiSession *session,const char *action,const cJSON *d
     if(saving&&!receipt)return NULL;
     if(!p4_runtime_files_begin_checked(session->owner_token,session->epoch,saving,error)){cJSON_Delete(receipt);return NULL;}
     cJSON *result=NULL;P4StorageCommit commit={0};
-    if(!saving)(void)p4_files_tools_read(&result,error);
+    if(!saving)(void)p4_files_tools_snapshot(&result,error);
     else{
         const char *expected=string(data,"revision",64);
         if(!expected)fail(error,PIPNC_DIAG_UI_TOOLS_REVISION_REQUIRED);
-        else if(p4_files_tools_write_result(get(data,"tools"),get(data,"selected_tool"),expected,&result,&commit,error)){
+        else if(p4_files_tools_save(get(data,"tools"),get(data,"selected_tool"),expected,&result,&commit,error)){
             p4_storage_commit_json_finish(receipt,&commit);cJSON_AddItemToObjectCS(result,"commit",receipt);receipt=NULL;
         }
     }
@@ -291,7 +291,7 @@ static cJSON *compile(const cJSON *data,PipNcDiagnostic *error){
     cJSON *profile=p4_program_profile(machine);free(machine);if(!profile)return NULL;
     cJSON *table=NULL,*result=NULL;
     if(p4_runtime_files_begin(false,error)){
-        bool ok=p4_files_tools_read(&table,error);p4_runtime_files_end(false);
+        bool ok=p4_files_tools_snapshot(&table,error);p4_runtime_files_end(false);
         if(ok){
             NativeProgramIR *ir=native_program_ir_compile_diagnostic(data,table,profile,error);
             if(ir)result=native_program_ir_document(ir);

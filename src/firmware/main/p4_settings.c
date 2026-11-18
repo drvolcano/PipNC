@@ -197,6 +197,22 @@ static const AxisField axis_fields[]={
     {"home_seek_sign",offsetof(P4AxisSettings,home_seek_sign),1},{"home_debounce",offsetof(P4AxisSettings,home_debounce),2}
 };
 #undef AF
+bool p4_machine_settings_core_equal(const P4MachineSettings *a,const P4MachineSettings *b){
+    if(!p4_machine_settings_valid(a)||!p4_machine_settings_valid(b)||
+       a->motion_present!=b->motion_present||a->run_current_ma!=b->run_current_ma||
+       a->hold_current_ma!=b->hold_current_ma||a->supply_voltage_mv!=b->supply_voltage_mv||
+       a->full_steps_per_rev!=b->full_steps_per_rev)return false;
+    for(unsigned axis=0;axis<3;axis++){
+        if(!(a->motion_present&(1U<<axis)))continue;
+        const P4AxisSettings *x=&a->axis[axis],*y=&b->axis[axis];
+        if(x->home_seek_sign!=y->home_seek_sign||x->home_debounce!=y->home_debounce)return false;
+        for(unsigned i=0;i<20;i++){
+            size_t offset=axis_fields[i].offset;
+            if(memcmp((const char*)x+offset,(const char*)y+offset,sizeof(double)))return false;
+        }
+    }
+    return true;
+}
 static const char *const workspace_keys[]={"selected_x","selected_y","selected_z","min_slot_x","min_slot_y","min_slot_z",
     "max_slot_x","max_slot_y","max_slot_z","limits_enabled","z_guard"};
 static bool quantize(double mm,uint32_t scale,int direction,int64_t *out) {

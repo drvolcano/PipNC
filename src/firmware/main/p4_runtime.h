@@ -39,7 +39,7 @@ typedef struct {
     P4Mode mode;
     bool ethernet_ready,benchmark_available,benchmark_active,boot_verified;
     bool network_config_valid,network_fallback,machine_config_valid,wifi_connected,admin_configured;
-    char hostname[64],wifi_ip[16],network_source[48],machine_source[48];
+    char hostname[64],wifi_ip[16],network_source[48],machine_source[48],firmware_version[32];
     PipNcDiagnostic network_error,machine_error;
     /* Boot-lifetime WLAN event evidence, retained across reconnects. */
     uint64_t wifi_disconnect_count;
@@ -115,6 +115,7 @@ bool p4_runtime_save_workspace_checked_result(const char *token,const P4MachineS
 bool p4_runtime_save_workspace_checked(const char *token,const P4MachineSettings *candidate,
     const P4MachineSettings *expected,PipNcDiagnostic *error);
 bool p4_runtime_files_begin(bool mutating,PipNcDiagnostic *error);
+bool p4_runtime_files_try_read(PipNcDiagnostic *error);
 /* GUI mutation admission: exact live owner/epoch, atomically quiet/no-job. */
 bool p4_runtime_files_begin_checked(const char *token,uint64_t epoch,bool mutating,PipNcDiagnostic *error);
 void p4_runtime_files_end(bool mutating);
@@ -128,6 +129,10 @@ uint64_t p4_runtime_program_preparation_id(const char *token,uint64_t epoch);
  * the existing API behavior; a non-NULL empty object is explicitly no tool. */
 bool p4_runtime_prepare_program_context(const char *token,const char *source,const char *name,double percent,
     const cJSON *compile_context,PipNcDiagnostic *error);
+/* Native preparation receives only data. Takes the tool snapshot's ownership
+ * on success. The caller owns it if the admission fails. */
+bool p4_runtime_prepare_program_snapshot(const char *token,const char *source,const char *name,double percent,
+    const cJSON *compile_context,cJSON *tools,PipNcDiagnostic tools_error,PipNcDiagnostic *error);
 char *p4_runtime_program_document(void);
 /* CPU0-owned frozen JSON + matching metadata captured under one program lock.
  * NULL on missing data/copy failure; caller frees a successful text copy. */

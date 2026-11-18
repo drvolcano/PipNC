@@ -82,4 +82,12 @@ bool p4_files_gcode_recover(const char *name,bool restore_backup,PipNcDiagnostic
  * backup. Neither path promotes Tools.tmp or merges two sets. Unknown files
  * are preserved and block automatic cleanup. FAT multi-rename is NOT atomic. */
 bool p4_files_tools_recover(bool restore_backup,PipNcDiagnostic *error);
+
+/* File service, CPU0. Serialize through the file transaction lock.
+ * Refresh once after mount and upon explicit recovery. Read never touches SD. */
+bool p4_files_tools_refresh(PipNcDiagnostic *error);
+bool p4_files_tools_snapshot(cJSON **out,PipNcDiagnostic *error);
+bool p4_files_tools_save(const cJSON *tools,const cJSON *selection,const char *revision,
+                         cJSON **out,P4StorageCommit *commit,PipNcDiagnostic *error);
+bool p4_files_tools_restore(bool restore,PipNcDiagnostic *error);
 #endif

@@ -406,8 +406,39 @@ static void tools_oom(void){
  }
  cJSON_InitHooks(NULL);cJSON_Delete(rows);cJSON_Delete(before);printf("tools OOM: %u read + %u save allocation sites\n",reads,writes);
 }
+static void tools_ram_shadow(void){
+ cJSON *before=fresh_tools(),*out=NULL;
+ CHECK(p4_files_tools_refresh(&error));
+ raw_write("Tools.tmp","interrupted",11);
+ CHECK(!p4_files_tools_read(&out,&error)&&!out);
+ CHECK(p4_files_tools_snapshot(&out,&error)&&cJSON_Compare(out,before,true));
+ cJSON_Delete(out);out=NULL;
+ remove_file("Tools.tmp");
+ cJSON *rows=input_tools(before);
+ for(unsigned i=3;i<=101;i++){
+  cJSON *row=cJSON_CreateObject();CHECK(row);
+  CHECK(cJSON_AddNumberToObject(row,"number",i)&&cJSON_AddStringToObject(row,"name","Tool")&&
+        cJSON_AddNumberToObject(row,"diameter",1)&&cJSON_AddNumberToObject(row,"diameter_correction",0)&&
+        cJSON_AddItemToArray(rows,row));
+ }
+ const cJSON *selection=field(before,"selected_tool");
+ const char *revision=field(before,"revision")->valuestring;
+ P4StorageCommit commit;
+ CHECK(!p4_files_tools_save(rows,selection,revision,&out,&commit,&error));
+ CHECK(error.id==PIPNC_DIAG_FILES_TOOL_CAPACITY&&!commit.committed&&!out);
+ cJSON_DeleteItemFromArray(rows,100);
+ CHECK(p4_files_tools_save(rows,selection,revision,&out,&commit,&error)&&commit.committed);
+ CHECK(cJSON_GetArraySize(field(out,"tools"))==100);
+ cJSON *copy=NULL;CHECK(p4_files_tools_snapshot(&copy,&error)&&cJSON_Compare(copy,out,true));
+ cJSON_DeleteItemFromArray(field(out,"tools"),0);
+ CHECK(cJSON_GetArraySize(field(copy,"tools"))==100);
+ cJSON_Delete(copy);cJSON_Delete(out);cJSON_Delete(rows);cJSON_Delete(before);
+ reset_tools();
+ CHECK(p4_files_tools_refresh(NULL));
+ cJSON_Delete(tools_shadow);tools_shadow=NULL;
+}
 static void cleanup(void){
  char dir[512];path(dir,sizeof(dir),"GCODE");DIR *d=opendir(dir);CHECK(d);struct dirent *e;while((e=readdir(d)))if(strcmp(e->d_name,".")&&strcmp(e->d_name,"..")){char p[640];snprintf(p,sizeof(p),"%s/%s",dir,e->d_name);CHECK(!unlink(p));}CHECK(!closedir(d));CHECK(!rmdir(dir));
  reset_tools();remove_file("Network.ini");remove_file("Machine.ini");CHECK(!rmdir(volume));
 }
-int main(void){char name[]="/tmp/p4-files-XXXXXX";char *dir=mkdtemp(name);assert(dir);snprintf(volume,sizeof(volume),"%s",dir);basics();cooperative_reads();cooperative_writes();transactions();links_and_limits();tools_table();tools_transactions();tools_directory_validation();tools_unknown_stat();tools_late_current_probe();tools_system_oom();tools_oom();tools_examples();cleanup();printf("p4_files: %u checks passed (temp volume; no device)\n",checks);return 0;}
+int main(void){char name[]="/tmp/p4-files-XXXXXX";char *dir=mkdtemp(name);assert(dir);snprintf(volume,sizeof(volume),"%s",dir);basics();cooperative_reads();cooperative_writes();transactions();links_and_limits();tools_table();tools_transactions();tools_directory_validation();tools_unknown_stat();tools_late_current_probe();tools_system_oom();tools_oom();tools_examples();tools_ram_shadow();cleanup();printf("p4_files: %u checks passed (temp volume; no device)\n",checks);return 0;}

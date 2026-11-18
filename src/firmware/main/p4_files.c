@@ -434,12 +434,45 @@ static bool rollback_tools(const Paths *directory,bool had_current,PipNcDiagnost
     }
     return false;
 }
-bool p4_files_tools_write_result(const cJSON *tools,const cJSON *selection,const char *revision,cJSON **out,P4StorageCommit *commit,PipNcDiagnostic *error){
+/* File-service snapshots are accessed under the CPU0 file transaction lock.
+ * Every caller receives its own immutable-for-the-caller copy. */
+static cJSON *tools_shadow;
+static PipNcDiagnostic tools_shadow_error;
+
+bool p4_files_tools_refresh(PipNcDiagnostic *error){
+    PipNcDiagnostic read_error={0};
+    cJSON *next=NULL;
+    bool ok=p4_files_tools_read(&next,&read_error);
+    cJSON_Delete(tools_shadow);
+    tools_shadow=next;
+    tools_shadow_error=read_error;
+    if(error)*error=read_error;
+    return ok;
+}
+
+bool p4_files_tools_snapshot(cJSON **out,PipNcDiagnostic *error){
+    if(!begin(error,PIPNC_RESOURCE_TOOLS)||!out)return fail(error,PIPNC_DIAG_FILES_TOOL_READ_ARGUMENTS);
+    *out=NULL;
+    if(!tools_shadow){
+        if(error&&tools_shadow_error.id)*error=tools_shadow_error;
+        return fail(error,PIPNC_DIAG_FILES_TOOL_READ_ARGUMENTS);
+    }
+    *out=cJSON_Duplicate(tools_shadow,true);
+    return *out!=NULL||fail(error,PIPNC_DIAG_FILES_TOOL_RESULT_MEMORY);
+}
+
+static bool tools_write(const cJSON *tools,const cJSON *selection,const char *revision,cJSON **out,
+                        P4StorageCommit *commit,PipNcDiagnostic *error,bool publish){
     p4_storage_commit_reset(commit);
     if(out)*out=NULL;
     if(!begin(error,PIPNC_RESOURCE_TOOLS)||!out||!revision||strlen(revision)!=64)return fail(error,PIPNC_DIAG_FILES_TOOL_WRITE_ARGUMENTS);
-    cJSON *doc=table_document(tools,selection,error),*previous=NULL,*index=NULL,*result=NULL;bool ok=false;
+    cJSON *doc=table_document(tools,selection,error),*previous=NULL,*index=NULL,*result=NULL,*shadow=NULL;bool ok=false;
     if(!doc||!p4_files_tools_read(&previous,error))goto done;
+    /* Preserve existing stores of up to 200 rows. They can be edited or
+     * reduced, but cannot grow while above the new 100-row limit. */
+    if(publish&&cJSON_GetArraySize(tools)>100&&cJSON_GetArraySize(tools)>cJSON_GetArraySize(get(previous,"tools"))){
+        fail(error,PIPNC_DIAG_FILES_TOOL_CAPACITY);goto done;
+    }
     char old_revision[65];snprintf(old_revision,sizeof(old_revision),"%s",get(previous,"revision")->valuestring);
     if(strcmp(old_revision,revision)){fail(error,PIPNC_DIAG_FILES_TOOL_REVISION_CONFLICT);goto done;}
     for(cJSON *row=get(previous,"tools")->child;row;row=row->next)cJSON_DeleteItemFromObjectCaseSensitive(row,"effective_diameter");
@@ -452,6 +485,7 @@ bool p4_files_tools_write_result(const cJSON *tools,const cJSON *selection,const
     if(!cJSON_AddStringToObject(index,"revision",next_revision)||!cJSON_AddStringToObject(index,"content_sha256",content)){fail(error,PIPNC_DIAG_FILES_TOOL_REVISION_RESULT_MEMORY);goto done;}
     cJSON *copy=cJSON_Duplicate(doc,true);result=copy?table_result_revision(copy,next_revision,error):NULL;
     if(!result){fail(error,PIPNC_DIAG_FILES_TOOL_RESULT_MEMORY);goto done;}
+    if(publish&&!(shadow=cJSON_Duplicate(result,true))){fail(error,PIPNC_DIAG_FILES_TOOL_RESULT_MEMORY);goto done;}
     Paths directory,legacy;if(!tool_paths(&directory,&legacy,error))goto done;
     if(mkdir(directory.temporary,0700)){fail(error,PIPNC_DIAG_FILES_TOOL_STAGE_MKDIR);goto done;}
     bool staged=true;
@@ -477,8 +511,26 @@ bool p4_files_tools_write_result(const cJSON *tools,const cJSON *selection,const
     if(old<0||(old&&unlink(legacy.current))||!remove_tool_directory(directory.backup,error)){
         p4_storage_commit_cleanup(commit,false,0);pipnc_diagnostic_clear(error);
     }
+    if(publish){cJSON_Delete(tools_shadow);tools_shadow=shadow;shadow=NULL;pipnc_diagnostic_clear(&tools_shadow_error);}
     *out=result;result=NULL;ok=true;
-done:cJSON_Delete(doc);cJSON_Delete(previous);cJSON_Delete(index);cJSON_Delete(result);return ok;
+done:cJSON_Delete(doc);cJSON_Delete(previous);cJSON_Delete(index);cJSON_Delete(result);cJSON_Delete(shadow);return ok;
+}
+bool p4_files_tools_write_result(const cJSON *tools,const cJSON *selection,const char *revision,cJSON **out,P4StorageCommit *commit,PipNcDiagnostic *error){
+    return tools_write(tools,selection,revision,out,commit,error,false);
+}
+bool p4_files_tools_save(const cJSON *tools,const cJSON *selection,const char *revision,cJSON **out,P4StorageCommit *commit,PipNcDiagnostic *error){
+    PipNcDiagnostic cause={0};
+    bool ok=tools_write(tools,selection,revision,out,commit,&cause,true);
+    const cJSON *cached_revision=get(tools_shadow,"revision");
+    if(!ok&&(cause.id==PIPNC_DIAG_FILES_TOOL_EXCHANGE_ROLLBACK_FAILED||
+             cause.id==PIPNC_DIAG_FILES_TOOL_READBACK_ROLLBACK_FAILED||
+             cause.id==PIPNC_DIAG_FILES_TRANSACTION_ARTIFACTS||
+             cause.id==PIPNC_DIAG_FILES_TOOL_STORES_CONFLICT||
+             (cause.id==PIPNC_DIAG_FILES_TOOL_REVISION_CONFLICT&&
+              (!cJSON_IsString(cached_revision)||!strcmp(revision,cached_revision->valuestring)))))
+        (void)p4_files_tools_refresh(NULL);
+    if(error)*error=cause;
+    return ok;
 }
 bool p4_files_tools_write(const cJSON *tools,const cJSON *selection,const char *revision,cJSON **out,PipNcDiagnostic *error){
     P4StorageCommit commit;bool ok=p4_files_tools_write_result(tools,selection,revision,out,&commit,error);
@@ -523,4 +575,13 @@ bool p4_files_tools_recover(bool restore,PipNcDiagnostic *error){
     if((old_tmp&&unlink(legacy.temporary))||(old_bak&&!restored_legacy&&unlink(legacy.backup))||
        (keep_directory&&old&&unlink(legacy.current)))return fail(error,PIPNC_DIAG_FILES_TOOL_RECOVERY_CLEANUP);
     return true;
+}
+
+
+bool p4_files_tools_restore(bool restore,PipNcDiagnostic *error){
+    PipNcDiagnostic cause={0};
+    bool ok=p4_files_tools_recover(restore,&cause);
+    (void)p4_files_tools_refresh(NULL);
+    if(error)*error=cause;
+    return ok;
 }
