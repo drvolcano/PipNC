@@ -6,6 +6,13 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.37 ist per WLAN-OTA auf dem Rev3-ESP32 am Mac installiert.**
+Die Statuszeile zeigt weiterhin die Verbindung und den Maschinenzustand.
+Im Browser blieb beim Wechsel zwischen MAN, CORE und PAR die Kabelstörung
+sichtbar. Die Seitenwechsel selbst erzeugten keine Meldung.
+Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.37.json`.
+
 **0.3.36 ist per WLAN-OTA auf dem Rev3-ESP32 am Mac installiert.**
 Nach dem Neuladen zeigte der Browser „Online“ und als einzige Meldung
 „EtherCAT-Kabelverbindung fehlt.“ Die Meldung behält die Einstufung als
