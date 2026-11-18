@@ -42,8 +42,9 @@ Solange das Startereignis auf Bestätigung wartet, verweist die Statuszeile auf 
 
 ## Bediensperre und STOP
 
-Die Bediensperre verhindert neue Bewegungsstarts. Sie erhält die native
-Bedienhoheit und deren Heartbeat. Bereits akzeptierte Programmvorbereitung,
+Die Bediensperre gehört zur einzelnen Browser-Sitzung und verhindert ihre
+neuen Bewegungsstarts. Sie erhält die native Bedienhoheit und deren Heartbeat.
+Bereits akzeptierte Programmvorbereitung,
 Programmlauf und Referenzfahrt laufen weiter. Menüs und Bearbeitung bleiben
 mit ihren jeweiligen bisherigen Voraussetzungen verfügbar. Pause, STOP und
 Ausschalten bleiben möglich; Fortsetzen ist ein neuer Bewegungsstart.

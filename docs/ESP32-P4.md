@@ -6,6 +6,14 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.28/UI12 ist per WLAN-OTA an der Maschine bereitgestellt.** Der Rev3 lief
+in sechs Statusabfragen über 22,17 s mit Working Counter 12, 22.171 weiteren
+Buszyklen und null Terminfehlern oder Linkverlusten. Das Ausgangsabbild enthielt
+Alive und null Aktorausgänge. Alle 32 Browser-Routen entsprachen dem Paket
+bytegenau. Im Hosttest behalten der Abbruch der Bedienverbindung nach dem
+Timeralarm und der Ablauf des Heartbeats ihren fälligen EtherCAT-Zyklus.
+Der Gerätebeleg liegt unter `Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.28.json`.
+
 **0.3.27/UI12 lief nach WLAN-OTA an der Maschine.** EtherCAT startete ohne
 automatische virtuelle Fahrt und ohne pauschale Wartezeit. Der Wartungstest
 bleibt separat verfügbar. Beim ersten per WLAN erfassten OP-Status nach 8,323 s
