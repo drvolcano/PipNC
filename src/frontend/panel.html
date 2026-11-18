@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="de"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PipNc</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="theme-color" content="#000000"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black"><meta name="apple-mobile-web-app-title" content="PipNc"><meta name="application-name" content="PipNc">
+<link rel="stylesheet" href="/panel.css"><link rel="stylesheet" href="/settings-page.css"><link rel="stylesheet" href="/pages.css"><link rel="stylesheet" href="/program-pages.css"><link rel="stylesheet" href="/tool-page.css"><link rel="stylesheet" href="/help-page.css"><link rel="stylesheet" href="/touch-page.css"><link rel="stylesheet" href="/memory-page.css"><link rel="stylesheet" href="/ethercat-page.css"><link rel="stylesheet" href="/core-page.css"><script src="/core-page.js" defer></script><script src="/ethercat-page.js" defer></script><script src="/touch-page.js" defer></script><script src="/memory-page.js" defer></script><script src="/controller-page.js" defer></script><script src="/panel.js" defer></script><script src="/settings-page.js" defer></script><script src="/program-generator.js" defer></script><script src="/program-files.js" defer></script><script src="/program-preview.js" defer></script><script src="/program-pages.js" defer></script><script src="/tool-page.js" defer></script><script src="/help-page.js" defer></script>
+</head><body>
+<div id="panel" class="pip-app" data-view="manual">
+<div id="connection-toast" class="connection-toast" role="status" aria-live="polite" hidden>Verbinde…</div>
+<svg class="icon-definitions" aria-hidden="true"><defs>
+<symbol id="i-spindle" viewBox="0 0 24 24"><path d="M7 3h10v7H7ZM9 10v4l3 3 3-3v-4M12 17v5M10 19l4 1"/></symbol>
+<symbol id="i-coolant" viewBox="0 0 24 24"><path d="M12 2C10 6 5 11 5 15a7 7 0 0 0 14 0c0-4-5-9-7-13ZM8 15a4 4 0 0 0 4 4"/></symbol>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5M5 9v12h5v-7h4v7h5V9"/></symbol>
+<symbol id="i-park" viewBox="0 0 24 24"><path d="M8 21V3h6a5 5 0 0 1 0 10H8"/></symbol>
+<symbol id="i-probe" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 21h16"/></symbol>
+<symbol id="i-ruler" viewBox="0 0 24 24"><path d="m3 7 4-4 14 14-4 4ZM7 7l2-2M10 10l2-2M13 13l2-2M16 16l2-2"/></symbol>
+<symbol id="i-zero" viewBox="0 0 16 16"><path d="M8 1v14M1 8h14M5 5h6v6H5z"/></symbol>
+<symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></symbol>
+</defs></svg>
+<div class="machine-header">
+<header class="topbar" aria-label="Maschinenstatus"><div class="status-brand"><span>PipNC</span><small id="build" hidden></small></div>
+<div class="connection"><span id="mode">Verbinde …</span><span class="link"><i id="link-dot"></i><strong id="link-label">Getrennt</strong></span><span id="latency" class="sr-only"></span></div><span id="message" role="status" aria-live="polite"></span><span id="activity"></span></header>
+<button id="program-global" type="button" disabled aria-hidden="true" title="Programmlauf auf CODE ansehen"></button>
+<div class="readout-strip"><section class="position-band" aria-labelledby="position-title"><div class="card-head"><h2 id="position-title">Positionen</h2><span id="reference-label" class="minor">Referenz fehlt · mm</span></div><div class="coordinates">
+<div class="coord"><span id="axis-X" class="axis-label" data-readout-axis="X">X<small class="axis-zero-source" hidden></small></span><output id="rel-X" class="relative">—</output><span id="travel-X" class="axis-travel" aria-hidden="true" hidden><i class="travel-allowed"></i><i class="travel-min" hidden></i><i class="travel-max" hidden></i><i class="travel-position"></i></span></div>
+<div class="coord"><span id="axis-Y" class="axis-label" data-readout-axis="Y">Y<small class="axis-zero-source" hidden></small></span><output id="rel-Y" class="relative">—</output><span id="travel-Y" class="axis-travel" aria-hidden="true" hidden><i class="travel-allowed"></i><i class="travel-min" hidden></i><i class="travel-max" hidden></i><i class="travel-position"></i></span></div>
+<div class="coord"><span id="axis-Z" class="axis-label" data-readout-axis="Z">Z<small class="axis-zero-source" hidden></small></span><output id="rel-Z" class="relative">—</output><span id="travel-Z" class="axis-travel" aria-hidden="true" hidden><i class="travel-allowed"></i><i class="travel-min" hidden></i><i class="travel-max" hidden></i><i class="travel-position"></i></span></div>
+</div></section>
+<button id="home" class="shell-home" type="button" data-action="home" disabled hidden aria-label="Referenzieren" title="Referenzieren"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><small>Ref.</small></button>
+<button id="stop" class="stop shell-stop" disabled aria-label="Alle Fahrten stoppen, Spindel und Kühlung ausschalten">STOP</button></div>
+</div>
+<main id="manual-view" class="machine-layout">
+<section class="axes-section"><div class="card-head"><h2>Achsen</h2></div><div class="pip-stage"><svg id="machine-graphic" role="img" aria-label="Maschinendraufsicht: gelber Punkt Werkzeug, gelbe Linien Werkstücknullpunkt"><g visibility="hidden"><circle class="signal unknown" data-input-function="RefX"/><circle class="signal unknown" data-input-function="RefY"/><circle class="signal unknown" data-input-function="RefZ"/><circle class="signal unknown" data-input-function="Taster"/></g></svg>
+<button class="pip-dir" data-drive="X" data-axis="X" data-sign="-1" disabled aria-label="X negativ fahren"><b>−</b></button><button class="pip-dir" data-drive="X" data-axis="X" data-sign="1" disabled aria-label="X positiv fahren"><b>+</b></button><span class="pip-axis-tag" data-axis-tag="X">X</span>
+<button class="pip-dir" data-drive="Y" data-axis="Y" data-sign="-1" disabled aria-label="Y negativ fahren"><b>−</b></button><button class="pip-dir" data-drive="Y" data-axis="Y" data-sign="1" disabled aria-label="Y positiv fahren"><b>+</b></button><span class="pip-axis-tag" data-axis-tag="Y">Y</span>
+<button class="pip-dir" data-drive="Z" data-axis="Z" data-sign="-1" disabled aria-label="Z negativ fahren"><b>−</b></button><button class="pip-dir" data-drive="Z" data-axis="Z" data-sign="1" disabled aria-label="Z positiv fahren"><b>+</b></button><span class="pip-axis-tag" data-axis-tag="Z">Z</span></div>
+<div class="mobile-drive"><div><button data-drive="X" data-axis="X" data-sign="-1" disabled aria-label="X negativ fahren">−</button><span>X</span><button data-drive="X" data-axis="X" data-sign="1" disabled aria-label="X positiv fahren">+</button></div><div><button data-drive="Y" data-axis="Y" data-sign="-1" disabled aria-label="Y negativ fahren">−</button><span>Y</span><button data-drive="Y" data-axis="Y" data-sign="1" disabled aria-label="Y positiv fahren">+</button></div><div><button data-drive="Z" data-axis="Z" data-sign="-1" disabled aria-label="Z negativ fahren">−</button><span>Z</span><button data-drive="Z" data-axis="Z" data-sign="1" disabled aria-label="Z positiv fahren">+</button></div></div></section>
+<section class="drive-section"><div class="card-head"><h2>Fahren</h2></div><div class="drive-modes" role="group" aria-label="Fahrart"><div class="tile"><button data-drive-mode="endless" class="selected" aria-pressed="true" aria-label="Endlos – gedrückt halten"><span class="infinity" aria-hidden="true">∞</span></button><small>Endlos<br>halten</small></div><div class="tile"><button data-drive-mode="distance" aria-pressed="false" aria-label="Distanz – tippen"><svg class="icon" aria-hidden="true"><use href="#i-ruler"/></svg></button><small>Distanz<br>tippen</small></div></div><div class="drive-fields"><label>Tempo · mm/s<input id="speed" inputmode="decimal" autocomplete="off" value="10" aria-label="Geschwindigkeit in Millimetern pro Sekunde"></label><label id="distance-field" hidden>Distanz · mm<input id="distance" inputmode="decimal" autocomplete="off" value="1" aria-label="Distanz in Millimetern"></label><small id="manual-axis-speed-limits" class="axis-speed-limits" aria-label="Achsgrenzen" hidden></small></div></section>
+<section class="actions-section"><div class="card-head"><h2>Aktionen</h2></div><div class="action-grid">
+<div class="tile"><button id="spindle" disabled aria-pressed="false" aria-label="Spindel"><svg class="icon" aria-hidden="true"><use href="#i-spindle"/></svg></button><small>Spindel</small></div>
+<div class="tile"><button id="coolant" disabled aria-pressed="false" aria-label="Kühlung"><svg class="icon" aria-hidden="true"><use href="#i-coolant"/></svg></button><small>Kühlung</small></div>
+<div class="tile"><button id="park" data-action="park" disabled aria-label="Parken"><svg class="icon" aria-hidden="true"><use href="#i-park"/></svg></button><small>Parken</small></div>
+<div class="tile"><button id="probe" data-action="probe" disabled aria-label="Antasten"><svg class="icon" aria-hidden="true"><use href="#i-probe"/></svg></button><small>Antasten</small></div>
+
+</div></section></main>
+<section class="signals" id="diagnostic-view" aria-label="Diagnose: alle Ein- und Ausgangssignale" hidden><div class="signals-head" hidden><span>LPT / SIGNALMONITOR</span><span id="signal-raw">Keine Boxdaten</span></div><div id="signal-groups" hidden>__SIGNAL_MARKUP__</div><p class="signal-note" hidden>Eingänge: Box-Rückmeldung. RefX/Y/Z und Taster zeigen Betätigung; „roh“ und UK zeigen das empfangene Bit. Ausgänge: zuletzt gesendetes Abbild. Step/Dir: aus Zähleränderungen abgeleitet, keine Pegelmessung.</p><button id="probe-check" hidden>Taster prüfen · ohne Bewegung</button></section>
+<section id="core-view" class="content-page" aria-label="Steuerungswerte" hidden></section>
+<section id="memory-view" class="content-page" aria-label="Positionen" hidden></section>
+<section id="programs-view" class="content-page" aria-label="Generator" hidden></section>
+<section id="gcode-view" class="content-page" aria-label="G-Code" hidden></section>
+<section id="tools-view" class="content-page" aria-label="Werkzeuge" hidden></section>
+<section id="settings-view" class="content-page" aria-label="Maschinenparameter" hidden>
+<div class="card-head"><h2>Maschinenparameter</h2></div>
+<div class="page-toolbar"><div><p id="settings-status" role="status">Parameter werden geladen …</p></div><button id="settings-reload" type="button">Neu laden</button></div>
+<div id="settings-navigation-layout" class="page-master-detail" data-detail-open="false">
+<nav class="page-master page-navigation" aria-label="Parametergruppen">
+<button type="button" data-settings-tab="axes" class="page-nav-row selected" aria-current="true" aria-controls="settings-group-axes"><span><strong>Achsen</strong><small>Skalierung, Wege und Rampen</small></span></button>
+<button type="button" data-settings-tab="homing" class="page-nav-row" aria-controls="settings-group-homing"><span><strong>Referenz</strong><small>Reihenfolge und Geschwindigkeiten</small></span></button>
+<button type="button" data-settings-tab="probing" class="page-nav-row" aria-controls="settings-group-probing"><span><strong>Antasten</strong><small>Taster und Kontaktfahrt</small></span></button>
+<button type="button" data-settings-tab="positions" class="page-nav-row" aria-controls="settings-group-positions"><span><strong>Positionen</strong><small>Parken und Werkzeugwechsel</small></span></button>
+<button type="button" data-settings-tab="touch" class="page-nav-row" aria-controls="settings-group-touch"><span><strong>Touch</strong><small>Bewegung und Nachlauf</small></span></button>
+</nav>
+<form id="settings-form" class="page-detail"><div class="page-detail-head"><button id="settings-back" type="button" class="page-back">‹ Parameter</button><h3 id="settings-detail-title" class="page-detail-title">Achsen</h3></div><div id="settings-fields"></div><div class="page-toolbar settings-footer"><span id="settings-feedback" role="status" aria-live="polite"></span><div class="button-row"><button id="settings-revert" type="button" disabled>Verwerfen</button><button id="settings-save" type="submit" disabled>Speichern</button></div></div></form>
+</div>
+</section>
+<section id="help-view" class="content-page" aria-label="Befehlsreferenz" hidden></section>
+<div class="bottom-navigation"><nav class="primary-navigation" aria-label="Bedienseiten">
+<button id="manual-tab" data-page="manual" class="nav-button selected" aria-controls="manual-view" aria-current="page">Manuell</button>
+<button data-page="memory" class="nav-button" aria-controls="memory-view">POS</button>
+<button data-page="programs" class="nav-button" aria-controls="programs-view">GEN</button>
+<button data-page="gcode" class="nav-button" aria-controls="gcode-view">G-Code</button>
+<button data-page="tools" class="nav-button" aria-controls="tools-view">Werkzeuge</button>
+<button id="view-switch" data-page="diagnostic" class="nav-button" aria-controls="diagnostic-view" aria-expanded="false">Diagnose</button>
+<button data-page="core" class="nav-button" aria-controls="core-view">CORE</button>
+<button data-page="settings" class="nav-button" aria-controls="settings-view">Parameter</button>
+<button data-page="help" class="nav-button" aria-controls="help-view">Hilfe</button>
+</nav><div class="nav-tools"><button id="claim" hidden>Bedienen</button><button id="recover" hidden>Quittieren</button><button id="fullscreen" class="small-control" hidden aria-label="Vollbild"><svg class="icon" aria-hidden="true"><use href="#i-fullscreen"/></svg></button></div></div>
+</div></body></html>

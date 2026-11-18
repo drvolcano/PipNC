@@ -1,0 +1,30 @@
+.tools-layout {display:grid;grid-template-columns:minmax(230px,.8fr) minmax(0,1.2fr);gap:28px;align-items:start}
+.tools-layout>section {min-width:0;padding:0 12px}
+.tools-layout>section>.card-head {margin-left:-12px;margin-right:-12px;margin-bottom:14px}
+.tool-list {display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+.tool-list-item {display:grid;grid-template-columns:4ch minmax(0,1fr) auto 12px;align-items:center;gap:10px;min-height:60px;text-align:left;font-size:14px;padding:10px 12px}
+.tool-list-item span:not(.tool-selection-marker) {overflow-wrap:anywhere}
+.tool-list-item small {font-size:12px;color:var(--amber);white-space:nowrap}
+.tool-list-item.selected small {color:var(--bg)}
+.tool-selection-marker {font-size:14px;color:var(--amber)}
+.tool-list-item.selected .tool-selection-marker {color:var(--bg)}
+.tool-empty,.tool-help {color:var(--dim);font-size:12px;line-height:1.6}
+.tool-empty {min-height:50px;margin:0 0 16px;padding:14px;background:#080e08}
+.tool-fields {display:grid;grid-template-columns:minmax(110px,1fr) minmax(0,2fr);gap:18px;background:#080e08;padding:16px}
+.tool-fields label {font-size:12px;color:var(--green)}
+.tool-fields input {min-height:50px;font-size:20px;background:var(--control);color:var(--amber)}
+.tool-fields input:disabled {opacity:.65}
+.tool-effective {grid-column:1/-1;display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--dim);padding-top:4px}
+.tool-effective output {font-size:24px;color:var(--amber)}
+.tool-actions {margin:16px 0}
+.tool-actions button,#tools-add,#tool-free {min-height:50px;font-size:13px}
+.tool-footer {margin-top:24px;padding-top:16px;border-top:2px solid var(--faint);align-items:flex-start}
+.tool-footer .button-row {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(4px,2vw,12px);width:min(100%,332px);margin-inline-start:auto}
+.tool-footer .button-row button {padding-inline:clamp(4px,2vw,12px);font-size:13px;overflow-wrap:anywhere}
+#tools-status {font-size:12px;line-height:1.6}
+#tools-status:empty {margin:0}
+#tools-feedback {font-size:12px;color:var(--dim);line-height:1.6;min-height:20px;margin:0 0 4px}
+#tools-feedback.tool-error {color:var(--amber)}
+#tools-readonly {display:block;max-width:650px;font-size:11px;color:var(--dim);line-height:1.5}
+@media(max-width:760px){.tools-layout {grid-template-columns:minmax(0,1fr);gap:24px}.tool-fields {grid-template-columns:minmax(110px,1fr) minmax(0,2fr)}}
+@media(max-width:460px){.tool-fields {grid-template-columns:minmax(0,1fr)}.tool-name,.tool-effective {grid-column:1}.tool-list-item {grid-template-columns:3ch minmax(0,1fr) auto 10px;gap:6px}}

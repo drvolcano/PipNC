@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -eu
+p4_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+p4_variant=${1:-all}
+case "$p4_variant" in legacy|rev3|all) :;; *) echo 'Usage: build.sh [legacy|rev3|all]' >&2; exit 2;; esac
+export IDF_TOOLS_PATH="$p4_root/.local/tools"
+export IDF_PATH="$p4_root/.local/esp-idf"
+. "$IDF_PATH/export.sh" >/dev/null
+if [ "$p4_variant" = all ]; then p4_variants='legacy rev3'; else p4_variants=$p4_variant; fi
+for p4_item in $p4_variants; do
+    idf.py -C "$p4_root/src/firmware" -B "$p4_root/build/esp32-p4-$p4_item" \
+      -D IDF_TARGET=esp32p4 -D SDKCONFIG="$p4_root/.local/sdkconfig-$p4_item" \
+      -D "SDKCONFIG_DEFAULTS=$p4_root/src/firmware/sdkconfig.defaults;$p4_root/src/firmware/sdkconfig.defaults.$p4_item" build
+    python "$p4_root/tools/esp32-p4/package.py" --build "$p4_root/build/esp32-p4-$p4_item" \
+      --output "$p4_root/build/ESP32-P4-release/$p4_item" --variant "$p4_item"
+done

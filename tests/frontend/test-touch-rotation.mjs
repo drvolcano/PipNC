@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+const source=readFileSync(new URL('../../src/frontend/pages/touch/page.js',import.meta.url),'utf8');
+const context={window:{}};runInNewContext(source,context);
+const Model=context.window.PipNcTouchModel.RotationFactor;
+const origin={x:0,y:0},point=(angle,r=100)=>({x:r*Math.cos(angle),y:r*Math.sin(angle)});
+const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
+let count=0;const test=(name,run)=>{try{run();count++;}catch(e){e.message=name+': '+e.message;throw e;}};
+test('clockwise quarter turn spans the full gain range',()=>{const m=new Model(1);m.begin(origin,point(0));close(m.move(origin,point(Math.PI/2)),100);});
+test('a 45 degree turn changes the gain by tenfold',()=>{const m=new Model(1);m.begin(origin,point(0));close(m.move(origin,point(Math.PI/4)),10);});
+test('counterclockwise twist reduces gain',()=>{const m=new Model(100);m.begin(origin,point(Math.PI/2));close(m.move(origin,point(0)),1);});
+test('pinching without rotating does not change the gain',()=>{const m=new Model(10);m.begin(origin,point(.5));close(m.move(origin,point(.5,40)),10);});
+test('the atan2 wrap does not cause a factor jump',()=>{const m=new Model(10);m.begin(origin,point(Math.PI-.01));close(m.move(origin,point(-Math.PI+.01)),10*Math.exp(.02/(Math.PI/2)*Math.log(100)));});
+test('upper saturation discards extra rotation and reverses immediately',()=>{const m=new Model(100);m.begin(origin,point(0));m.move(origin,point(.3));assert.ok(m.move(origin,point(.29))<100);});
+test('lower saturation reverses immediately',()=>{const m=new Model(1);m.begin(origin,point(0));m.move(origin,point(-.3));assert.ok(m.move(origin,point(-.29))>1);});
+test('near-coincident fingers rebase instead of creating an angular jump',()=>{const m=new Model(10);m.begin(origin,point(0));close(m.move(origin,point(1,10)),10);close(m.move(origin,point(1,100)),10);});
+test('gain arc is empty at one and reaches the exact track endpoint at one hundred',()=>{const arc=context.window.PipNcTouchModel.gainArc;assert.equal(arc(1),'');assert.equal(arc(100),'M200 28A172 172 0 0 1 372.000000 200.000000');});
+test('small gains fill continuously from the same start without dash wrapping',()=>{const arc=context.window.PipNcTouchModel.gainArc;let oldX=200,oldY=28;for(const value of [1.01,1.1,2,3.2,3.3,10,50,100]){const d=arc(value);assert.ok(d.startsWith('M200 28A172'));const [,x,y]=d.match(/1 ([\d.]+) ([\d.]+)$/).map(Number);assert.ok(x>=oldX&&y>=oldY);assert.ok(x<=372&&y<=200);oldX=x;oldY=y;}assert.ok(!source.includes('stroke-dashoffset'));});
+const wheel=context.window.PipNcTouchModel.wheelFactor;
+test('vertical wheel increases upward and decreases downward',()=>{close(wheel(10,-100,0),12);close(wheel(12,100,0),10);});
+test('fractional trackpad deltas accumulate and line mode is normalized',()=>{
+  close(wheel(wheel(10,-30,0),-70,0),12);
+  close(wheel(10,-3,1),wheel(10,-48,0));
+});
+test('wheel shares the twist range and large events cannot cause an abrupt gain jump',()=>{
+  assert.equal(wheel(99,-100,0),100);assert.equal(wheel(1.01,100,0),1);
+  assert.ok(wheel(10,-10000,0)<14);
+});
+console.log(`${count} touch factor model tests passed.`);

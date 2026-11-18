@@ -1,0 +1,9 @@
+{
+  "shape": {"length": 40, "width": 20, "corner_radius": 5, "angle": 20},
+  "cut": {
+    "tool_diameter": 4, "depth": 5, "stepdown": 1, "stepover": 1,
+    "feed": 300, "entry_feed": 80, "surface_z": 0, "safe_z": 5,
+    "mode": "contour"
+  },
+  "repeat": {}
+}

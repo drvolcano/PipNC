@@ -1,0 +1,48 @@
+#memory-view > .card-head {max-width:calc(var(--readout-width) + 233px)}
+#mem-instruction,.mem-note,.mem-guard {margin-inline:14px}
+#mem-instruction,.mem-note {font-size:13px;color:var(--dim)}
+.mem-row {position:relative;display:grid;grid-template-columns:minmax(0,var(--readout-width)) 56px 177px;align-items:center;min-height:54px}
+.mem-axes {grid-column:1;grid-row:1}
+.mem-axis {min-width:0}
+.mem-slot {grid-column:1;grid-row:1;z-index:1;justify-self:start;width:var(--coord-label-width);margin-inline-start:14px;text-align:center;font-size:var(--coord-label-size);font-weight:650;pointer-events:none}
+.mem-slot.mem-frame {min-width:0;max-width:100%;min-height:44px;padding:0;border:1px solid var(--faint);pointer-events:auto}
+.mem-slot.mem-frame.selected {background:var(--green);color:var(--bg);border-color:var(--green)}
+.mem-pick {--mem-value-inset:var(--coord-label-width);position:relative;display:block;width:100%;min-height:48px;padding:0;background:transparent;border-bottom:1px solid var(--faint);text-align:center}
+.mem-axis:first-child .mem-pick {--mem-value-inset:0px;margin-inline-start:var(--coord-label-width);width:calc(100% - var(--coord-label-width))}
+.mem-value {margin-inline-start:var(--mem-value-inset);color:var(--amber);font-size:16px}
+.mem-value:not(:has(.decimal)) {display:block}
+.mem-pick:disabled {background:transparent;border-color:var(--faint)}
+.mem-pick:disabled .mem-value {color:var(--dim)}
+.mem-pick[aria-pressed="true"] {background:var(--control);border-color:var(--green)}
+.mem-pick:active:not(:disabled) .mem-value {color:inherit}
+.mem-zero-marker {position:absolute;inset-inline-start:6px;top:50%;transform:translateY(-50%);width:12px;height:12px;fill:none;stroke:var(--amber);stroke-width:1.5;pointer-events:none}
+.mem-flags {position:absolute;inset-inline-start:calc(50% + var(--mem-value-inset) / 2 + 32px);top:50%;transform:translateY(-50%);display:grid;grid-template-rows:repeat(2,1em);color:var(--dim);font-size:.5em;line-height:1;text-align:start;pointer-events:none}
+.mem-max {grid-row:1}
+.mem-min {grid-row:2}
+.mem-actions {grid-column:3;grid-row:1;display:flex;align-items:center;gap:5px;margin-inline:4px;justify-self:start;white-space:nowrap}
+.mem-actions strong {font-size:15px;margin-inline:4px}
+.mem-actions button {min-width:44px;min-height:44px;padding:2px 5px;font-size:12px}
+.mem-save {grid-column:2;grid-row:1;justify-self:start;margin-inline-start:4px}
+.mem-save button {position:relative;width:48px;min-height:44px;padding:0}
+.mem-save button.mem-holding::after {content:"";position:absolute;left:0;bottom:0;width:var(--store-progress,0%);height:4px;background:var(--amber);pointer-events:none}
+.mem-save .icon {width:22px;height:22px;vertical-align:middle}
+.mem-note {margin-top:10px;margin-bottom:0}
+.mem-guard {display:flex;flex-direction:row;align-items:center;gap:12px;min-height:48px;width:fit-content;margin-top:8px;font-size:14px}
+.mem-guard input[type=checkbox] {width:22px;height:22px;min-height:0;margin:0;padding:0;accent-color:var(--green)}
+#mem-z-blocked {color:var(--amber)}
+@media(max-width:760px){
+  .mem-row {grid-template-columns:62px 54px minmax(0,1fr);grid-template-rows:44px auto;padding-bottom:4px}
+  .mem-slot {grid-row:1}
+  .mem-axes {grid-column:1/-1;grid-row:2}
+}
+@media(max-width:600px){
+  .mem-axis {margin-inline:4px}
+  .mem-slot {margin-inline-start:0}
+  .mem-row {grid-template-columns:34px 54px minmax(0,1fr)}
+}
+@media(max-width:600px), (min-width:761px) and (max-width:880px){
+  .mem-zero-marker {top:3px;width:10px;height:10px;transform:none}
+}
+@media(max-width:375px){
+  .mem-flags {inset-inline-start:auto;inset-inline-end:0;top:1px;font-size:7px;transform:none}
+}

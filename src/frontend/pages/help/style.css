@@ -1,0 +1,24 @@
+.help-layout {grid-template-columns:minmax(210px,280px) minmax(0,1fr)}
+.help-layout>.page-navigation {position:sticky;top:18px;max-height:70vh;max-height:70svh;overflow-y:auto;overscroll-behavior:contain}
+.help-layout .page-nav-row {min-height:60px;padding-block:12px;font-size:14px;font-weight:600}
+.help-layout .page-detail {position:static}
+.help-topic-head h2 {min-width:0;overflow-wrap:anywhere}
+.help-back-row {display:none}
+/* Keep every entry inside both ends of the shared card-head brackets. */
+.help-article {max-width:780px;min-width:0;padding:0 12px;font-size:14px;line-height:1.7;color:var(--dim)}
+.help-entry {min-width:0;padding:20px 0;border-bottom:1px solid var(--faint)}
+.help-entry:first-child {padding-top:16px}
+.help-entry:last-child {border-bottom:0}
+.help-entry-head {display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin:0 0 8px;color:var(--green);font-size:15px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
+.help-entry p {margin:0;overflow-wrap:anywhere}
+.help-command {font:600 16px/1.5 Consolas,"SFMono-Regular","Liberation Mono",monospace;color:var(--amber);white-space:normal;overflow-wrap:anywhere}
+.help-example {max-width:100%;margin:12px 0 0;padding:10px 12px;background:#000;color:var(--green);font:13px/1.6 Consolas,"SFMono-Regular","Liberation Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.help-example code {font:inherit;white-space:inherit;overflow-wrap:inherit}
+html[data-theme="system"] .help-article {color:#465368}
+html[data-theme="system"] .help-entry {border-color:#d7dde6}
+html[data-theme="system"] .help-command {color:var(--green)}
+html[data-theme="system"] .help-example {background:#f3f5f8;color:#334155}
+@media(max-width:700px){
+  .help-layout>.page-navigation {position:static;max-height:none;overflow:visible}
+  .help-back-row {display:block;margin-bottom:16px}
+}

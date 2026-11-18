@@ -1,0 +1,32 @@
+.core-diagnostics{padding:0}
+.core-diagnostics>.cat-summary{margin:0 12px 16px}
+.core-overview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-bottom:24px}
+.core-block{min-width:0;padding:0 12px}
+.core-block>.card-head{margin:0 -12px 12px}
+.core-diagnostics .card-head h2{font-size:15px;margin:0;padding:0 8px}
+.core-readouts{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 18px}
+.core-connections{margin-bottom:24px}
+.core-messages{margin-bottom:24px}
+.core-event-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;block-size:25rem;overflow:auto;align-content:start;scrollbar-gutter:stable}
+.core-event h3{font-size:13px;font-weight:500;color:var(--amber);margin:0 0 8px}
+.core-event{block-size:19rem;overflow:auto}
+.core-event .core-readouts{grid-template-columns:minmax(0,1fr)}
+.core-event .cat-row{height:2.5em;min-height:2.5em;overflow:hidden}
+.core-event .cat-value{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.core-event-ack{min-height:44px;margin:12px 0 6px}
+.core-event>.cat-note{display:block;block-size:3em;overflow:auto}
+.core-connections>.cat-note{margin:0 0 12px;block-size:3em;overflow:auto}
+.core-connection-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;block-size:20rem;overflow:auto;align-content:start;scrollbar-gutter:stable}
+.core-connection{block-size:17rem;grid-template-rows:3em 6em 4.5em 4.5em;align-content:start;overflow:hidden}
+.core-connection>*{min-height:0;overflow:auto}
+.core-columns{grid-template-columns:repeat(3,minmax(230px,1fr));gap:24px}
+.core-columns .cat-row,.core-overview .cat-row{block-size:3.5em;min-block-size:3.5em;max-block-size:3.5em;grid-template-columns:minmax(0,1fr) minmax(0,1fr);overflow:hidden}
+.core-columns .cat-label,.core-columns .cat-value,.core-overview .cat-label,.core-overview .cat-value{min-width:0;overflow:auto}
+.core-columns .cat-value,.core-overview .cat-value{white-space:nowrap}
+.core-values h3{font-size:12px;font-weight:500;color:var(--dim);margin:12px 0 8px}
+.cat-maintenance{padding:0;margin-top:24px}
+.cat-maintenance-block{padding:0 12px;background:transparent}
+.cat-maintenance-block>.card-head{margin:0 -12px 12px}
+#maintenance-status,#maintenance-feedback{line-height:1.5;block-size:3em;min-block-size:3em;max-block-size:3em;overflow:auto;overflow-wrap:anywhere}
+@media(max-width:700px){.core-overview,.core-connection-list,.core-event-list{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.core-diagnostics{padding:0}.core-columns{grid-template-columns:repeat(3,230px)}}
