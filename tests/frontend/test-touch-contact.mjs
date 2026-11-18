@@ -183,11 +183,12 @@ test('handwheel uses the adjustable gains for a whole grip and sends cumulative 
  h.dial('v','pointerup',{pointerType:'touch',pointerId:2});
  h.dial('v','pointerup',{pointerType:'touch',pointerId:1});
  h.dial('d','keydown',{key:'PageUp'});
+ h.dial('f','keydown',{key:'PageUp'});
  assert.equal(h.get('touch-regulator-p').style.getPropertyValue('--dial-fill'),'360deg');
  assert.equal(h.count('touch_begin'),0);
  h.down('z');h.at(20);h.move(500,199);
  const begin=h.last('touch_begin').data;
- assert.equal(begin.p,30);assert.equal(begin.v,1.5);assert.equal(begin.d,.5);assert.equal(begin.drive_mode,'handwheel');
+ assert.equal(begin.p,30);assert.equal(begin.v,1.5);assert.equal(begin.d,.5);assert.equal(begin.f,10);assert.equal(begin.drive_mode,'handwheel');
  assert.equal(h.get('touch-regulator-p').attributes['aria-disabled'],'true');
  h.dial('p','keydown',{key:'Home'});
  assert.equal(h.get('touch-regulator-p').attributes['aria-valuenow'],'30');

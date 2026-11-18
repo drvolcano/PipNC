@@ -130,6 +130,22 @@ static void handwheel(void){
     CHECK(f.c.motion[0].wheel_reference_velocity==0.&&f.c.motion[0].output_velocity==0.);
     wheel_update(&f,P4_WHEEL_BRAKE,1,0.,0.);finish(&f);
 
+    wheel_setup(&f,3.,1.5);f.r.wheel_d=1.;f.r.wheel_filter_ms=25.;
+    wheel_update(&f,P4_WHEEL_TRACK,1,.4,4.);CHECK(tick(&f)==0);
+    MotionAxis *axis=&f.c.motion[0];
+    CHECK(fabs(axis->wheel_reference_velocity-4./26.)<1e-10);
+    CHECK(fabs(axis->target_velocity-6./26.)<1e-10);
+    CHECK(fabs(f.c.wheel.target_mm-(axis->final_mm))<1e-10);
+    CHECK(fabs(f.c.wheel.target_mm-(double)f.c.raw_count[0]/1280.-.4)<1e-10);
+    wheel_ticks(&f,25);
+    CHECK(axis->wheel_reference_velocity>2.&&axis->wheel_reference_velocity<4.);
+    wheel_update(&f,P4_WHEEL_TRACK,1,.3,-4.);CHECK(tick(&f)==0);
+    CHECK(fabs(axis->wheel_reference_velocity+4./26.)<1e-10);
+    wheel_ticks(&f,100);
+    CHECK(axis->wheel_reference_velocity==0.&&axis->target_velocity==0.);
+    CHECK(request(&f,P4_CONTROL_STOP,0,-1,0.)==0);
+    CHECK(!f.c.wheel.action);
+
     wheel_setup(&f,3.,1.);
     for(unsigned i=1;i<=8;i++){wheel_update(&f,P4_WHEEL_TRACK,1,.15*i,3.);wheel_ticks(&f,50);}
     wheel_update(&f,P4_WHEEL_COAST,1,1.2,3.);

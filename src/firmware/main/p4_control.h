@@ -18,6 +18,7 @@
 #define P4_WHEEL_P_MAX 30.
 #define P4_WHEEL_V_MAX 2.
 #define P4_WHEEL_D_MAX 2.
+#define P4_WHEEL_FILTER_MAX_MS 50.
 enum { P4_CONTROL_STOP, P4_CONTROL_VELOCITY, P4_CONTROL_ABSOLUTE,
        P4_CONTROL_HOME, P4_CONTROL_HOLD, P4_CONTROL_RECOVER, P4_CONTROL_AUX,
        P4_CONTROL_PROGRAM, P4_CONTROL_EVENT_ACK };
@@ -55,7 +56,7 @@ typedef struct {
     unsigned event_index; uint64_t event_nonce;
     unsigned wheel_action;
     uint64_t wheel_grip,wheel_update,wheel_input_until_us;
-    double wheel_displacement_mm,wheel_p,wheel_v,wheel_d;
+    double wheel_displacement_mm,wheel_p,wheel_v,wheel_d,wheel_filter_ms;
 } P4ControlRequest;
 static inline bool p4_wheel_armed(const P4ControlRequest *r){
     return r->wheel_action==P4_WHEEL_TRACK||r->wheel_action==P4_WHEEL_COAST;
@@ -63,7 +64,7 @@ static inline bool p4_wheel_armed(const P4ControlRequest *r){
 typedef struct {
     unsigned action;
     uint64_t grip,update,input_until_us,coast_started_us;
-    double target_mm,displacement_mm,feedforward_mm_s,coast_initial_mm_s,velocity_gain;
+    double target_mm,displacement_mm,feedforward_mm_s,coast_initial_mm_s,velocity_gain,filter_ms;
 } P4Wheel;
 typedef struct {uint64_t revision;int64_t min_count[3],max_count[3];bool z_guard;} P4ControlLimits;
 typedef struct {

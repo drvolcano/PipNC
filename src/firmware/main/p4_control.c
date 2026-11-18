@@ -174,22 +174,25 @@ static int wheel_request(P4Control *c,const P4ControlRequest *r,MotionAxis *moti
        !isfinite(r->wheel_p)||r->wheel_p<0.||r->wheel_p>P4_WHEEL_P_MAX||
        !isfinite(r->wheel_v)||r->wheel_v<0.||r->wheel_v>P4_WHEEL_V_MAX||
        !isfinite(r->wheel_d)||r->wheel_d<0.||r->wheel_d>P4_WHEEL_D_MAX||
+       !isfinite(r->wheel_filter_ms)||r->wheel_filter_ms<0.||r->wheel_filter_ms>P4_WHEEL_FILTER_MAX_MS||
        fabs(r->velocity_mm_s)>1e9)return -1;
     if(r->id!=c->command_id){
         if(r->wheel_action!=P4_WHEEL_TRACK||
            motion_velocity(motion,r->id,0.,actual,r->acceleration,r->deceleration)<0)return -1;
-        *wheel=(P4Wheel){.target_mm=actual};
+        *wheel=(P4Wheel){.target_mm=actual,.filter_ms=r->wheel_filter_ms};
         motion->mode=MOTION_HANDWHEEL;
         motion->wheel_gain=r->wheel_p;wheel->velocity_gain=r->wheel_v;
         motion->wheel_damping=r->wheel_d;
     }else if(motion->mode!=MOTION_HANDWHEEL||!wheel->action)return -1;
-    if(r->wheel_p!=motion->wheel_gain||r->wheel_v!=wheel->velocity_gain||r->wheel_d!=motion->wheel_damping)return -1;
+    if(r->wheel_p!=motion->wheel_gain||r->wheel_v!=wheel->velocity_gain||
+       r->wheel_d!=motion->wheel_damping||r->wheel_filter_ms!=wheel->filter_ms)return -1;
     if(r->wheel_update==wheel->update)return 0;
     if(r->wheel_update<wheel->update||r->wheel_grip<wheel->grip)return -1;
     if(r->wheel_grip!=wheel->grip){
         if(r->wheel_action!=P4_WHEEL_TRACK)return -1;
         wheel->grip=r->wheel_grip;
         wheel->displacement_mm=0.;
+        motion->wheel_reference_velocity=motion->target_velocity=0.;
     }else if(wheel->action==P4_WHEEL_COAST)return -1;
     wheel->update=r->wheel_update;
     if(r->wheel_action==P4_WHEEL_TRACK){
@@ -212,6 +215,11 @@ static int wheel_request(P4Control *c,const P4ControlRequest *r,MotionAxis *moti
     wheel->action=r->wheel_action;
     return 0;
 }
+static double filter_wheel_velocity(double previous,double target,double alpha){
+    /* Discard old-direction history when the operator reverses. */
+    if(previous*target<=0.)return alpha*target;
+    return previous+alpha*(target-previous);
+}
 static void wheel_sample(P4Control *c,MotionAxis *motion,uint64_t previous_us){
     P4Wheel *wheel=&c->wheel;
     double speed=0.;
@@ -226,8 +234,17 @@ static void wheel_sample(P4Control *c,MotionAxis *motion,uint64_t previous_us){
         speed=wheel->coast_initial_mm_s*(1.-last);
     }
     motion->final_mm=wheel->target_mm;
-    motion->wheel_reference_velocity=motion_clamp(speed,-motion->config.max_speed,motion->config.max_speed);
-    motion->target_velocity=motion_clamp(speed*wheel->velocity_gain,-motion->config.max_speed,motion->config.max_speed);
+    double reference=motion_clamp(speed,-motion->config.max_speed,motion->config.max_speed);
+    double feedforward=motion_clamp(speed*wheel->velocity_gain,-motion->config.max_speed,motion->config.max_speed);
+    /* Zero/expired input and runout follow the existing, unfiltered path. */
+    if(wheel->action==P4_WHEEL_TRACK&&speed!=0.&&wheel->filter_ms>0.){
+        const double dt_us=(double)(c->sample_us-previous_us);
+        const double alpha=dt_us/(wheel->filter_ms*1000.+dt_us);
+        reference=filter_wheel_velocity(motion->wheel_reference_velocity,reference,alpha);
+        feedforward=filter_wheel_velocity(motion->target_velocity,feedforward,alpha);
+    }
+    motion->wheel_reference_velocity=reference;
+    motion->target_velocity=feedforward;
 }
 static bool program_start_position(const P4Control *c,const P4Stream *p){
     if(!p)return true;

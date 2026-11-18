@@ -107,11 +107,12 @@ window.PipNcTouch=(()=>{
   const G=window.PipNcTouchGeometry,NS='http://www.w3.org/2000/svg';
   const el=id=>document.getElementById(id),surfaces=()=>[el('touch-xy'),el('touch-z')].filter(Boolean);
   let api=null,state=null,fresh=false,page=null,contact=null,released=null,multiplier=10,ticketAt=0,lastTicket=null,timer=null,blockedClick=false,lastScale=null;
-  const gains={p:0,v:1,d:0};
+  const gains={p:0,v:1,d:0,f:0};
   const gainDials={
     p:{max:30,step:.1,label:'P Positionskorrektur pro Sekunde'},
     v:{max:2,step:.05,label:'V Faktor der Geschwindigkeitsvorsteuerung'},
-    d:{max:2,step:.05,label:'D Faktor der Geschwindigkeitskorrektur'}
+    d:{max:2,step:.05,label:'D Faktor der Geschwindigkeitskorrektur'},
+    f:{max:50,step:1,label:'F Filterzeit in Millisekunden',unit:'ms'}
   };
   let activeDial=null;
   const visual={orientations:{X:[1,0,0,0],Y:[1,0,0,0]},painted:{},phase:0,lastFrame:null,paths:{X:[],Y:[]}};
@@ -363,10 +364,10 @@ window.PipNcTouch=(()=>{
     renderGain();
   }
   function gainMarkup(){
-    return Object.entries(gainDials).map(([name,{max,label}])=>`
+    return Object.entries(gainDials).map(([name,{max,label,unit}])=>`
       <div class="touch-dial" id="touch-regulator-${name}" tabindex="0" role="slider" aria-label="${label}"
         aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${gains[name]}">
-        <span class="touch-dial-name" aria-hidden="true">${name.toUpperCase()}</span>
+        <span class="touch-dial-name" aria-hidden="true">${name.toUpperCase()}${unit?' · '+unit:''}</span>
         <span class="touch-dial-value" id="touch-dial-value-${name}" aria-hidden="true"></span>
       </div>`).join('');
   }
@@ -491,7 +492,7 @@ window.PipNcTouch=(()=>{
   }
   function mount(){
     const section=document.createElement('section');section.id='touch-view';section.className='content-page touch-page';section.setAttribute('aria-label','Touchachsen');section.hidden=true;
-    section.innerHTML=`<div class="touch-layout"><div class="touch-surfaces"><div class="touch-surface touch-sphere" id="touch-xy" tabindex="0" role="group" aria-label="X und Y Touchfläche. Faktor mit Mausrad oder durch Drehen mit zwei Fingern ändern." aria-disabled="true"><svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><circle class="outline" cx="200" cy="200" r="156"/><g id="touch-globe-X"></g><g id="touch-globe-Y"></g><g class="touch-gain" aria-hidden="true"><path class="gain-track" d="M200 28A172 172 0 0 1 372 200"/><path id="touch-gain-progress" class="gain-progress" d="M200 28A172 172 0 0 1 372 200"/><text id="touch-gain-value" x="365" y="32">×10</text></g><path class="axis-stub stub-X" d="M25 200H39 M361 200H375"/><path class="axis-stub stub-Y" d="M200 25V39 M200 361V375"/><text class="label-X" x="12" y="200">X−</text><text class="label-X" x="388" y="200">X+</text><text class="label-Y" x="200" y="12">Y+</text><text class="label-Y" x="200" y="388">Y−</text></svg></div><div class="touch-surface touch-z" id="touch-z" tabindex="0" role="group" aria-label="Z Touchfläche" aria-disabled="true"><svg viewBox="0 0 160 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><defs><clipPath id="touch-z-rib-clip" clipPathUnits="userSpaceOnUse"><rect x="0" y="44" width="160" height="312"/></clipPath></defs><path class="z-rail" d="M80 44V356 M73 51L80 44L87 51 M73 349L80 356L87 349"/><g clip-path="url(#touch-z-rib-clip)"><g class="z-ribs" id="touch-ticks-Z"></g></g><text class="label-Z" x="80" y="12">Z+</text><text class="label-Z" x="80" y="388">Z−</text></svg></div><div id="touch-regulator" role="group" aria-label="Handrad-Regelparameter" hidden>${gainMarkup()}</div></div><div class="touch-toolbar"><small id="touch-axis-speed-limits" class="axis-speed-limits" aria-label="Achsgrenzen" hidden></small></div></div>`;
+    section.innerHTML=`<div class="touch-layout"><div class="touch-surfaces"><div class="touch-surface touch-sphere" id="touch-xy" tabindex="0" role="group" aria-label="X und Y Touchfläche. Faktor mit Mausrad oder durch Drehen mit zwei Fingern ändern." aria-disabled="true"><svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><circle class="outline" cx="200" cy="200" r="156"/><g id="touch-globe-X"></g><g id="touch-globe-Y"></g><g class="touch-gain" aria-hidden="true"><path class="gain-track" d="M200 28A172 172 0 0 1 372 200"/><path id="touch-gain-progress" class="gain-progress" d="M200 28A172 172 0 0 1 372 200"/><text id="touch-gain-value" x="365" y="32">×10</text></g><path class="axis-stub stub-X" d="M25 200H39 M361 200H375"/><path class="axis-stub stub-Y" d="M200 25V39 M200 361V375"/><text class="label-X" x="12" y="200">X−</text><text class="label-X" x="388" y="200">X+</text><text class="label-Y" x="200" y="12">Y+</text><text class="label-Y" x="200" y="388">Y−</text></svg></div><div class="touch-surface touch-z" id="touch-z" tabindex="0" role="group" aria-label="Z Touchfläche" aria-disabled="true"><svg viewBox="0 0 160 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><defs><clipPath id="touch-z-rib-clip" clipPathUnits="userSpaceOnUse"><rect x="0" y="44" width="160" height="312"/></clipPath></defs><path class="z-rail" d="M80 44V356 M73 51L80 44L87 51 M73 349L80 356L87 349"/><g clip-path="url(#touch-z-rib-clip)"><g class="z-ribs" id="touch-ticks-Z"></g></g><text class="label-Z" x="80" y="12">Z+</text><text class="label-Z" x="80" y="388">Z−</text></svg></div></div><div id="touch-regulator" role="group" aria-label="Handrad-Regelparameter" hidden>${gainMarkup()}</div><div class="touch-toolbar"><small id="touch-axis-speed-limits" class="axis-speed-limits" aria-label="Achsgrenzen" hidden></small></div></div>`;
     el('manual-view').after(section);
     for(const axis of ['X','Y'])for(const points of G.gridCurves[axis]){const path=document.createElementNS(NS,'path');path.setAttribute('class','ring');el('touch-globe-'+axis).append(path);visual.paths[axis].push(path);}
     for(let i=-12;i<=12;i++){const line=document.createElementNS(NS,'line');line.setAttribute('x1',64);line.setAttribute('x2',96);line.setAttribute('y1',200+i*16);line.setAttribute('y2',200+i*16);el('touch-ticks-Z').append(line);}

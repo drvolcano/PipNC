@@ -425,7 +425,7 @@ cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSe
     const bool wheel=touching&&session&&session->manual.handwheel&&pose&&
         session->manual.native_id==c->command_id&&c->mode==P4_CONTROL_VELOCITY;
     number(&j,touch,"target",wheel?c->wheel_target_mm:NAN);
-    string(&j,touch,"drive_mode","handwheel");number(&j,touch,"filter_ms",0);
+    string(&j,touch,"drive_mode","handwheel");number(&j,touch,"filter_ms",wheel?session->manual.wheel_filter_ms:0.);
     boolean(&j,touch,"inertia_enabled",true);boolean(&j,touch,"coasting",wheel&&c->wheel_coasting);
     const double wheel_time=(double)P4_WHEEL_COAST_US/1e6;
     number(&j,touch,"coast_seconds",wheel_time);
