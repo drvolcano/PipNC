@@ -6,7 +6,18 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.3.44 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
+**0.3.45 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
+Die Statuszeile übernimmt den aktuellen CORE-Schritt mit Achse. Wiederholtes
+Referenzieren zeigt Z, Y und X in der jeweiligen Phase. Tippen, Bremsen,
+Fahrgrenze, G-Code-Pause und Störung sind eigene Schritte. Der G-Code-Fortschritt
+wird separat aus der ausgeführten Planzeit berechnet. Abgewiesene Tipps an
+einer Softwaregrenze erscheinen vier Sekunden lang.
+Der ESP32 nahm das Update aus dem bestätigten HOLD mit laufendem Bus an.
+Nach dem Neustart erreichte EtherCAT automatisch OP mit WKC 12. Die
+Bewegungsanzeige wurde mit simulierten Zuständen geprüft. Der Gerätebeleg
+liegt unter `Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.45.json`.
+
+**0.3.44 war zuvor auf dem Rev3-ESP32 an der Maschine installiert.**
 Eine veraltete GUI zeigt das rote Badge „Veraltet“ und einen anklickbaren
 Neuladehinweis in der Statuszeile. Während OTA steht dort „Firmware wird
 aktualisiert …“ in Amber. Der ESP32 nahm das Update aus dem laufenden
