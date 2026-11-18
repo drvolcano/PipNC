@@ -19,7 +19,7 @@ function harness(controller=metadata){
   const c=createContext({state:{controller:structuredClone(controller),can_control:true},socket,controllerEpoch:'A',commandId:0,
     lastStateAt:1000,pending:new Map(),queries:new Map(),httpCommands:new Map(),activeJog:null,
     WebSocket:{OPEN:1},AbortController,TextDecoder,performance:{now:()=>time},stateDisplay:{syncing:()=>sync},
-    connectionNotice:{set(){}},diagnosticViews:{reset(){}},syncDiagnosticView(){},diagnosticViewMatches:()=>false,
+    diagnosticViews:{reset(){}},syncDiagnosticView(){},diagnosticViewMatches:()=>false,
     $:id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);},
     setTimeout:(fn,ms)=>{timers.set(++timerId,{fn,ms});return timerId;},clearTimeout:id=>timers.delete(id),
     window:{PipNcTouch:{commandSent:(...args)=>ack.push(['sent',...args]),acknowledged:(...args)=>ack.push(['ack',...args]),end:()=>ack.push(['end'])},

@@ -31,6 +31,9 @@ Verdrahtung und Schrittmotortreiber nur bei einem ausdrücklichen Bezug laden.
   zeigt Maschinenzustand, Abläufe und die Verbindung zur Maschine in
   Bedienersprache. Ein Seitenwechsel erzeugt dort keine Meldung.
   Dafür gibt es ausschließlich das vorhandene Meldungsfeld neben Online/Offline.
+  Ein empfangener, aktueller Maschinenstatus ergibt „Online“ und
+  Maschinenstatus. Beim Verbindungsaufbau und bei fehlenden aktuellen Daten
+  stehen „Offline“ und „Verbinde …“.
   „Kein Ablauf aktiv“ ist der neutrale Leerlauftext für das sonst leere Feld.
   Layout und Brackets bleiben auch bei wechselndem Status stabil. HLP ist eine Befehlsreferenz.
 - Bedienereingaben exakt übernehmen oder begründet ablehnen. Referenzschutz,

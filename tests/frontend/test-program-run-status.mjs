@@ -32,7 +32,7 @@ function fixture({matches=false,readOnly=true,status='running'}={}){
   runInContext(source.slice(source.indexOf('  async function controlProgram('),source.indexOf('  async function park(')),c);
   runInContext(source.slice(source.indexOf('  async function park('),source.indexOf('  async function loadProgram(')),c);
   runInContext(panel.slice(panel.indexOf('function programRunStatus('),panel.indexOf('function renderStatus(')),c);
-  const statusText=()=>c.programRunStatus({program:c.execution},true,c.lastStatus?.submittedTempo);
+  const statusText=()=>c.programRunStatus({program:c.execution},c.lastStatus?.submittedTempo);
   return {c,node,statusText,requests,renders,fail:reject,reply:(changes={})=>resolve({program:{...program},preview_result:structuredClone(preview),can_control:false,...changes})};
 }
 function installStateUpdates(f){

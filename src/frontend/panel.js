@@ -894,35 +894,6 @@ const queries=new Map();
 const httpCommands=new Map();
 const observerOnly=new URLSearchParams(location.search).get('observe')==='1';
 const pending = new Map();
-function createConnectionNotice({timer,clearTimer,visible,paint,recovered=()=>{}}){
-  let waiting=false,pending=null,phase=null,generation=0,shown=false;
-  let transportStable=true,transportRecovery=null,transportGeneration=0;
-  function cancel(){generation++;if(pending!==null)clearTimer(pending);pending=null;phase=null;}
-  function refresh(){
-    if(!visible()){cancel();shown=false;paint(false);return;}
-    const next=waiting?'show':'hide';
-    if((next==='show'&&shown)||(next==='hide'&&!shown)){cancel();return;}
-    if(phase===next)return;
-    cancel();phase=next;const token=generation;
-    pending=timer(()=>{if(token!==generation)return;pending=null;phase=null;
-      if(visible()&&waiting===(next==='show')){shown=next==='show';paint(shown);}
-    },next==='show'?100:500);
-  }
-  return {set(next){
-    if(next){transportStable=false;transportGeneration++;if(transportRecovery!==null)clearTimer(transportRecovery);transportRecovery=null;}
-    else if(!transportStable&&transportRecovery===null){
-      const token=transportGeneration;
-      transportRecovery=timer(()=>{if(token!==transportGeneration)return;transportRecovery=null;transportStable=true;recovered();},500);
-    }
-    if(waiting===next)return;
-    waiting=next;refresh();
-  },refresh,transportFresh:()=>transportStable,
-  text:()=>shown&&!transportStable?'Verbinde …':'',
-  reset(){
-    waiting=false;cancel();transportGeneration++;if(transportRecovery!==null)clearTimer(transportRecovery);transportRecovery=null;
-    shown=false;paint(false);
-  }};
-}
 function createDiagnosticViews({send}){
   let current=null,serial=0;
   function matches(page,next,attempt){
@@ -937,8 +908,6 @@ function createDiagnosticViews({send}){
     send(attempt,{type:'view',page,view_id:current.id,controller_epoch:epoch});
   },matches,reset(){current=null;}};
 }
-const connectionNotice=createConnectionNotice({timer:(fn,ms)=>setTimeout(fn,ms),clearTimer:id=>clearTimeout(id),
-  visible:()=>!document.hidden,paint:()=>renderStatus(),recovered:()=>{paintConnectionLabels();renderStatus();}});
 const diagnosticViews=createDiagnosticViews({send:(attempt,message)=>attempt.send(JSON.stringify(message))});
 function syncDiagnosticView(){
   const views={memory:'pos',gcode:'code',tools:'tools',settings:'par',diagnostic:'cat',core:'core'};
@@ -1194,19 +1163,15 @@ document.addEventListener('fullscreenchange',syncFullscreen);
 standalone.addEventListener?.('change',syncFullscreen);fullMode.addEventListener?.('change',syncFullscreen);syncFullscreen();
 // One severity scale for every source. At equal severity, global conditions win.
 // Reference is a downstream prerequisite: do not report it before connection/control.
-function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='manual',receipt=null,connection=''}) {
-  if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)return [{text:'Seite neu laden.',level:'error',scope:'global',code:'reload',rank:3}];
+function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='manual',receipt=null}) {
+  if(!fresh)return [{text:'Verbinde …',level:'info',scope:'global',code:'connecting',rank:1}];
   const ranks={critical:4,error:3,warning:2,info:1,ready:0};
   const candidates=[];
   const add=(text,level='info',scope='global',code='',tone=null,extra={})=>{if(text)candidates.push({text,level,scope,code,tone,rank:ranks[level]??1,...extra});};
-  if((!state||!fresh)&&connection){
-    add(connection,'info','global','connecting');return candidates;
-  }
   const native=PipNcPermissions.native(state);
-  if(fresh&&!native&&state?.controller?.core_state==='STOP'&&state.controller.events_pending===true)add('CORE STOP · Meldungen','warning','global','core-event');
+  if(!native&&state?.controller?.core_state==='STOP'&&state.controller.events_pending===true)add('CORE STOP · Meldungen','warning','global','core-event');
   if(toolsDirty)add('TOOL nicht gespeichert','warning','global','tools-dirty');
-  if(!state||!fresh)add('Verbindung unterbrochen.','error','global','server');
-  else if(native){
+  if(native){
     const primary=state.controller.diagnostics?.primary;
     if(!primary||!Object.hasOwn(ranks,primary.severity))add('Maschinenstatus nicht verfügbar.','warning','global','status');
     else add(PipNcStatusText.message(primary.message),primary.severity,'global','machine-primary',null,
@@ -1329,10 +1294,9 @@ function showError(message,level='error') {
   statusError={text:message,level,code:'request'};
   renderStatus();renderDiagnostics();
 }
-function programRunStatus(state,fresh,submittedTempo=null){
+function programRunStatus(state,submittedTempo=null){
   const program=state?.program;
   if(!program?.run_id)return '';
-  if(!fresh)return 'G-Code · Laufstatus nicht aktuell';
   const labels={running:'läuft',pausing:'wird pausiert',paused:'pausiert',waiting_tool:'wartet auf Werkzeugwechsel',completed:'fertig',aborted:'abgebrochen',error:'mit Fehler beendet'};
   const label=program.wait_reason==='m0'?'wartet bei M0':program.wait_reason==='dwell'?(program.status==='paused'?'Verweilzeit pausiert':'Verweilzeit G4'):labels[program.status];if(!label)return '';
   const preparing=program.status==='running'&&[12,28,'loading','preparing'].includes(program.native_phase);
@@ -1356,16 +1320,17 @@ function programRunStatus(state,fresh,submittedTempo=null){
   return text;
 }
 function renderStatus() {
-  const fresh=isFresh(),connection=typeof connectionNotice==='undefined'?'':(connectionNotice.text?.()??'');
-  const list=chooseStatus({state,fresh,page:activePage,connection,
+  const fresh=isFresh();
+  paintConnectionLabels(fresh);
+  const list=chooseStatus({state,fresh,page:activePage,
     motion:motionNotice&&performance.now()<motionNotice.expires?motionNotice:null,
     receipt:typeof window!=='undefined'?window.PipNcCommitReceipt?.notice():null,
     toolsDirty:typeof window!=='undefined'&&!!window.PipNcTools?.hasChanges(),
     local:[statusError,activePage==='touch'?touchStatus:activePage==='gcode'?programStatus:null]});
-  if(!list.some(item=>item.code==='reload'||item.code==='connecting')){
-    const run=programRunStatus(state,fresh&&!stateDisplay.syncing(),programStatus?.submittedTempo);
+  if(fresh){
+    const run=programRunStatus(state,programStatus?.submittedTempo);
     if(run)list.push({text:run,code:'program',navigate:activePage==='gcode'?null:'gcode'});
-    else if(fresh&&!stateDisplay.syncing()&&!list.length)list.push({text:'Kein Ablauf aktiv',code:'program-idle'});
+    else if(!list.length)list.push({text:'Kein Ablauf aktiv',code:'program-idle'});
   }
   const text=list.map(item=>item.text).join(' | ');
   if($('message').textContent!==text)$('message').textContent=text;
@@ -1449,11 +1414,9 @@ function updateProgramStatus(notice) {
   programStatus=notice;renderStatus();
 }
 function isConnected() { return socket?.readyState === WebSocket.OPEN; }
-function isFresh() { return !(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)&&isConnected() && performance.now() - lastStateAt < freshnessWindow(state); }
+function isFresh() { return !!state&&!(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)&&isConnected() && performance.now() - lastStateAt < freshnessWindow(state); }
 function controls() {
   const connected = isFresh(), control = connected && !stateDisplay.syncing() && state?.can_control && !window.PipNcControlGate?.busy();
-  connectionNotice.set(!(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)&&(!connected||stateDisplay.syncing()));
-  paintConnectionLabels(connected);
   const limitsReady=state?.motion_limits_ready!==false;
   const displayFresh=connected&&!stateDisplay.syncing();
   const native=PipNcPermissions.native(state),localPending=!!window.PipNcControlGate?.busy();
@@ -1788,20 +1751,18 @@ function render(next) {
   // state. Expensive position/SVG painting uses only the latest state below.
   renderStatus();controls();
 }
-function paintConnectionLabels(fresh=isFresh()) {
-  const stable=typeof connectionNotice==='undefined'||connectionNotice.transportFresh();
-  const online=fresh&&state&&!stateDisplay.syncing()&&stable&&!(typeof uiReloadRequired!=='undefined'&&uiReloadRequired);
+function paintConnectionLabels(online) {
   const indicator=$('mode');
   const text=online?'Online':'Offline';
   if(indicator.textContent!==text)indicator.textContent=text;
   indicator.dataset.connection=online?'online':'offline';
   if(online)indicator.title='';
+  else if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)indicator.title='Seite neu laden.';
 }
 function paintState() {
   if(!state)return;
   $('panel').dataset.displayStale='false';
   $('build').textContent=typeof state.firmware_version==='string'?' '+state.firmware_version:'';
-  paintConnectionLabels();
   renderSignals(state.monitor);
   renderDiagnostics();
   renderPositions();
@@ -1907,7 +1868,7 @@ function connect() {
     socket = new WebSocket(`${scheme}://${location.host}/ws${observerOnly?'?observe=1':''}`);
   } catch (error) {
     $("mode").title = `Verbindung blockiert: ${error}`;
-    controls();
+    controls();renderStatus();
     setTimeout(connect,3000);
     return;
   }
@@ -1930,7 +1891,7 @@ function connect() {
         for(const query of queries.values()){clearTimeout(query.timer);query.abort?.();query.reject(new Error('Seite neu laden.'));}queries.clear();
         abortHttpCommands();pending.clear();window.PipNcTouch?.end(false);
         if(activeJog){activeJog.button.classList.remove('held');activeJog=null;}
-        stateDisplay.reset();diagnosticViews.reset();connectionNotice.reset();
+        stateDisplay.reset();diagnosticViews.reset();
         window.PipNcPrograms?.updateState(null,{details:false});controls();renderStatus();return;
       }
       if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)return;
@@ -1951,7 +1912,7 @@ function connect() {
     if(attempt!==socket)return;
     clearTimeout(connectTimeout);
     readyMode = null;
-    diagnosticViews.reset();if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)connectionNotice.reset();else connectionNotice.set(true);
+    diagnosticViews.reset();
     for(const query of queries.values()){clearTimeout(query.timer);query.abort?.();query.reject(new Error('Verbindung getrennt. Bitte erneut versuchen.'));}queries.clear();
     abortHttpCommands();
     window.PipNcTouch?.end(false);
@@ -2073,7 +2034,7 @@ window.addEventListener("blur", () => {endJog();window.PipNcTouch?.end();usbRese
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { if (state?.can_control) stopAll('manual'); }
   else if(socket?.readyState===WebSocket.OPEN)stateDisplay.resume();
-  syncDiagnosticView();connectionNotice.refresh();
+  syncDiagnosticView();
 });
 window.addEventListener("pagehide", () => {
   if (socket?.readyState === WebSocket.OPEN) { if (state?.can_control) stopAll('manual'); socket.close(); }

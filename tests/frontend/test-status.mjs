@@ -14,7 +14,10 @@ const resolve=(changes={},local=[],fresh=true)=>JSON.parse(JSON.stringify(contex
 let count=0;
 function test(name,run){try{run();count++;}catch(error){error.message=name+': '+error.message;throw error;}}
 test('offline USB masks the downstream reference warning',()=>{const list=resolve({hardware_connected:false});assert.equal(list[0].code,'usb');assert.ok(!list.some(x=>x.code==='reference'));});
-test('stale browser connection outranks local tempo feedback',()=>{const list=resolve({},[{text:'Tempo begrenzt.',level:'warning'}],false);assert.equal(list[0].code,'server');assert.ok(!list.some(x=>x.code==='reference'));});
+test('without a current machine state the only message is the neutral connection notice',()=>{
+  const list=resolve({},[{text:'Tempo begrenzt.',level:'warning'}],false);
+  assert.deepEqual(list.map(item=>[item.text,item.level]),[['Verbinde …','info']]);
+});
 test('the pending boot event directs the operator to CORE',()=>{
   const controller={runtime:'esp32-p4',ui_version:12,diagnostics:{primary:{message:{id:6001,params:{}},severity:'warning',source:'core'}}};
   const [status]=resolve({controller});
@@ -33,19 +36,15 @@ test('two distinct relevant notices remain available for concatenation',()=>{con
 test('historical machine message does not take the second slot from useful feedback',()=>{const list=resolve({message:'Gestoppt · Bedienkontakt unterbrochen.'},[{text:'Tempo begrenzt.',level:'warning'}]);assert.deepEqual(list.map(x=>x.code),['reference','local']);});
 test('identical errors are displayed once',()=>{const text='Anfrage fehlgeschlagen';assert.equal(resolve({},[{text,level:'error'},{text,level:'error'}]).filter(x=>x.text===text).length,1);});
 test('no notices leak an HTML interpretation',()=>{assert.equal(resolve({},[{text:'<img src=x>',level:'critical'}])[0].text,'<img src=x>');});
-test('protocol reload remains stable ahead of stale transport and old local failures',()=>{
-  context.uiReloadRequired=true;
-  for(const fresh of [true,false,true,false])assert.deepEqual(resolve({},[{text:'Verbindung veraltet.',level:'critical'}],fresh).map(item=>[item.code,item.text]),[['reload','Seite neu laden.']]);
-  context.uiReloadRequired=false;
-});
 let statusNow=0;
 const nodes=new Map();const node=()=>{const classes=new Set();return {textContent:'',title:'',dataset:{},classes,setAttribute(name,value){this[name]=value;},classList:{toggle(name,on){on?classes.add(name):classes.delete(name);}}};};
-Object.assign(context,{state,motionNotice:null,limitSuppression:null,performance:{now:()=>statusNow},statusError:null,activePage:'manual',touchStatus:null,programStatus:null,isFresh:()=>true,stateDisplay:{syncing:()=>false},renderDiagnostics(){},$:id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}});
+Object.assign(context,{state,motionNotice:null,limitSuppression:null,performance:{now:()=>statusNow},statusError:null,activePage:'manual',touchStatus:null,programStatus:null,isFresh:()=>true,renderDiagnostics(){},$:id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}});
 runInContext(source.slice(source.indexOf('function showError('),source.indexOf('function mountDiagnostics(')),context);
-test('the first fresh machine report replaces the neutral connection notice before the badge settles',()=>{
+runInContext(source.slice(source.indexOf('function paintConnectionLabels('),source.indexOf('function paintState(')),context);
+test('one connection state updates the badge and message together immediately',()=>{
   const previous=context.state,previousFresh=context.isFresh;
   let fresh=false;
-  context.isFresh=()=>fresh;context.connectionNotice={text:()=>'Verbinde …'};
+  context.isFresh=()=>fresh;
   const cable={id:1014,params:{}};
   context.state={...state,program:{run_id:'old',status:'running'},controller:{runtime:'esp32-p4',ui_version:12,
     diagnostics:{primary:{message:cable,severity:'critical',source:'runtime'}}}};
@@ -53,12 +52,20 @@ test('the first fresh machine report replaces the neutral connection notice befo
   const message=nodes.get('message');
   assert.equal(message.textContent,'Verbinde …');
   assert.equal(message.dataset.level,'info');assert.ok(!message.classes.has('error'));
-  fresh=true;delete context.state.program;context.renderStatus();
+  assert.equal(nodes.get('mode').textContent,'Offline');
+  context.state=null;context.renderStatus();
+  assert.equal(message.textContent,'Verbinde …');
+  context.state={...state,controller:{runtime:'esp32-p4',ui_version:12,
+    diagnostics:{primary:{message:cable,severity:'critical',source:'runtime'}}}};
+  fresh=true;context.renderStatus();
+  assert.equal(nodes.get('mode').textContent,'Online');
   assert.equal(message.textContent,'EtherCAT-Kabelverbindung fehlt.');
   assert.equal(message.dataset.level,'critical');assert.ok(message.classes.has('error'));
   context.state.controller.diagnostics.primary={message:null,severity:'ready',source:'none'};
   context.renderStatus();assert.equal(message.textContent,'Kein Ablauf aktiv');
-  context.state=previous;context.isFresh=previousFresh;delete context.connectionNotice;
+  fresh=false;context.renderStatus();
+  assert.equal(nodes.get('mode').textContent,'Offline');assert.equal(message.textContent,'Verbinde …');
+  context.state=previous;context.isFresh=previousFresh;
 });
 test('request errors do not vanish on subsequent state renders',()=>{context.showError('Verbindungstest fehlgeschlagen.');for(let i=0;i<100;i++)context.renderStatus();assert.match(nodes.get('message').textContent,/Verbindungstest fehlgeschlagen/);});
 test('reference prerequisites are scoped to motion pages and do not appear in CAT or other editors',()=>{context.statusError=null;for(const page of ['manual','touch','gcode','memory','programs','settings','diagnostic','core','tools','help']){context.activePage=page;context.renderStatus();assert.equal(nodes.get('message').textContent.includes('Referenz fehlt'),['manual','touch','gcode','memory'].includes(page));}});
@@ -83,7 +90,7 @@ test('a fresh intentionally stopped P4 is not a lost connection or a fabricated 
       controller:{id:'ethercat',runtime:'esp32-p4',runtime_mode:0,motion_ready:false,diagnostics:{connected:false,state:'stopped',detail:''}}};
     const list=resolve(changes);assert.ok(!list.some(item=>['usb','fault','reference','server'].includes(item.code)));assert.ok(list.every(item=>item.rank<3));
     assert.equal(list.some(item=>item.code==='owner'),!can_control);assert.ok(!JSON.stringify(list).includes('Verbindung zur Maschine'));
-    const stale=resolve(changes,[],false);assert.equal(stale[0].code,'server');assert.equal(stale[0].text,'Verbindung unterbrochen.');
+    const stale=resolve(changes,[],false);assert.equal(stale[0].text,'Verbinde …');
   }
 });
 test('P4 busy diagnostics show the actual transition instead of mistaking temporarily absent PDOs for a connection failure',()=>{
@@ -127,15 +134,14 @@ test('external program stays globally visible on every page without hiding owner
   for(const page of ['manual','touch','gcode','programs','settings','diagnostic']){context.activePage=page;context.renderStatus();assert.match(nodes.get('message').textContent,/G-Code läuft · Zeile 123 · Rest ca. 2 min/);assert.match(nodes.get('message').textContent,/Bedienfreigabe/);}
   context.state.controller={diagnostics:{state:'fault',detail:'Gespeicherter Fehler'}};context.renderStatus();assert.match(nodes.get('message').textContent,/Gespeicherter Fehler/);assert.match(nodes.get('message').textContent,/G-Code läuft/);
 });
-test('global status follows pause, completion and abort without asserting stale execution',()=>{
+test('global status follows pause, completion and abort',()=>{
   const p={run_id:'foreign',status:'pausing'};
-  assert.match(context.programRunStatus({program:p},true),/wird pausiert/);
-  for(const [status,label] of [['paused','pausiert'],['waiting_tool','Werkzeugwechsel'],['completed','fertig'],['aborted','abgebrochen'],['error','Fehler']])assert.match(context.programRunStatus({program:{...p,status}},true),new RegExp(label));
-  assert.equal(context.programRunStatus({program:{...p,status:'running'}},false),'G-Code · Laufstatus nicht aktuell');
-  assert.equal(context.programRunStatus({program:{status:'running'}},true),'');
+  assert.match(context.programRunStatus({program:p}),/wird pausiert/);
+  for(const [status,label] of [['paused','pausiert'],['waiting_tool','Werkzeugwechsel'],['completed','fertig'],['aborted','abgebrochen'],['error','Fehler']])assert.match(context.programRunStatus({program:{...p,status}}),new RegExp(label));
+  assert.equal(context.programRunStatus({program:{status:'running'}}),'');
 });
 test('loading is called preparation and malformed remaining time is never displayed as a valid estimate',()=>{
-  assert.match(context.programRunStatus({program:{run_id:'run',status:'running',native_phase:'loading',remaining_seconds:NaN}},true),/^G-Code wird vorbereitet$/);
+  assert.match(context.programRunStatus({program:{run_id:'run',status:'running',native_phase:'loading',remaining_seconds:NaN}}),/^G-Code wird vorbereitet$/);
 });
 test('unsaved tools use the existing status line on every page behind faults but ahead of owner info',()=>{
   let changed=true;context.window={PipNcTools:{hasChanges:()=>changed}};
@@ -187,12 +193,12 @@ test('fixed EtherCAT removes the generic NC diagnosis block and never rebuilds i
 });
 test('global status distinguishes M0 and G4, including a paused dwell timer',()=>{
   for(const [status,wait_reason,label] of [['paused','m0','wartet bei M0'],['running','dwell','Verweilzeit G4'],['paused','dwell','Verweilzeit pausiert']]){
-    const text=context.programRunStatus({program:{run_id:'run',status,wait_reason,remaining_seconds:2}},true);
+    const text=context.programRunStatus({program:{run_id:'run',status,wait_reason,remaining_seconds:2}});
     assert.ok(text.includes(label));assert.equal(text.includes('Bedienpause'),wait_reason==='m0');
   }
 });
 test('pending override is visible globally without presenting the old forecast as current',()=>{
-  const text=context.programRunStatus({program:{run_id:'run',status:'paused',override_preparing:true,override_requested_percent:25,remaining_seconds:100}},true);
+  const text=context.programRunStatus({program:{run_id:'run',status:'paused',override_preparing:true,override_requested_percent:25,remaining_seconds:100}});
   assert.match(text,/Tempo 25 % wird bestätigt/);assert.ok(!text.includes('Rest ca.'));
 });
 test('the existing status line opens CODE for an active run and describes idle without a second row',()=>{

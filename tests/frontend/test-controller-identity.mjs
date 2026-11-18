@@ -13,11 +13,15 @@ test('the PipNC header adds no controller badge or adapter-selection surface',()
   assert.equal(nav.programs.short,'GEN');assert.equal(nav.programs.name,'Generator');assert.equal(nav.generator,undefined,'only the label changes; the programs page identity remains');
 });
 test('actual header painting uses only transport status without hardware identity or commands',()=>{
-  let fresh=true,syncing=false;const nodes=new Map(),context=createContext({state:null,isFresh:()=>fresh,stateDisplay:{syncing:()=>syncing},
+  let now=1;const nodes=new Map(),context=createContext({state:null,socket:{readyState:1},WebSocket:{OPEN:1},
+    performance:{now:()=>now},lastStateAt:1,freshnessWindow:()=>250,stateDisplay:{syncing:()=>true},
     $:id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',style:{},dataset:{},classList:{add(){},toggle(){}},setAttribute(){}});return nodes.get(id);},
-    renderSignals(){},renderDiagnostics(){},renderPositions(){},renderMachine(){},renderStatus(){},
+    renderSignals(){},renderDiagnostics(){},renderPositions(){},renderMachine(){},
+    renderStatus(){context.paintConnectionLabels(context.isFresh());},
     request(){throw Error('Painting must not request anything');},command(){throw Error('Painting must not command anything');}});
-  runInContext(source.slice(source.indexOf('function paintConnectionLabels('),source.indexOf('function createStateDisplay(')),context);
+  runInContext(source.slice(source.indexOf('function isConnected()'),source.indexOf('function controls()'))+
+    source.slice(source.indexOf('function paintConnectionLabels('),source.indexOf('function createStateDisplay(')),context);
+  context.renderStatus();assert.equal(nodes.get('mode').textContent,'Offline');
   for(const [mode,hardware,fault,owned] of [
     ['live',true,false,true],['live',true,false,false],['live',false,true,false],['simulation',false,false,true]]){
     context.state={mode,hardware_connected:hardware,can_control:owned,build:'native-C ESP32-P4',firmware_version:'0.3.31',busy:false,controller:{runtime:'esp32-p4',diagnostics:{state:fault?'fault':'ready'}}};
@@ -36,12 +40,12 @@ test('actual header painting uses only transport status without hardware identit
     assert.equal(nodes.get('mode').textContent,'Offline');
     assert.equal(nodes.get('mode').dataset.connection,'offline');
   };
-  fresh=false;assertOffline();
-  fresh=true;syncing=true;assertOffline();
-  syncing=false;let stable=false;context.connectionNotice={transportFresh:()=>stable};
-  assertOffline();
-  stable=true;context.paintState();assert.equal(nodes.get('mode').textContent,'Online');
+  now=251;assertOffline();
+  context.lastStateAt=now;context.paintState();assert.equal(nodes.get('mode').textContent,'Online');
+  context.socket.readyState=3;assertOffline();
+  context.socket.readyState=1;context.paintState();assert.equal(nodes.get('mode').textContent,'Online');
   context.uiReloadRequired=true;assertOffline();
+  assert.equal(nodes.get('mode').title,'Seite neu laden.');
   assert.equal(nodes.has('link-label'),false);
   const markup=readFileSync(new URL('../../src/frontend/panel.html',import.meta.url),'utf8');
   const css=readFileSync(new URL('../../src/frontend/panel.css',import.meta.url),'utf8');
