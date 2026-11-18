@@ -6,6 +6,17 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.31/UI12 ist per WLAN-OTA auf dem Rev3-ESP32 bereitgestellt.** Der
+ESP32 stand dabei im Büro mit USB und WLAN. Der Boot-Selbsttest bestand.
+Der Hostname wurde über den neuen Netzwerk-Endpunkt auf `pipnc` gespeichert
+und nach einem kontrollierten Neustart unter `http://pipnc.local/` geprüft.
+Chrome zeigte „PipNC 0.3.31“ und das Netzwerkmenü. Die RAM-Stände ließen sich
+zurücklesen. Die sechs POS-Slots und die Grenzzuordnung stimmten mit der
+Laufzeit überein, der Werkzeugbestand enthielt einen Eintrag. EtherCAT war
+physisch abgesteckt. Die Busprüfung sowie Pause und NC-STOP an der Maschine
+stehen für diesen Stand aus. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.31.json`.
+
 **0.3.29/UI12 ist per WLAN-OTA an der Maschine bereitgestellt.** Bei Maschine
 aus wurden Bedienhoheit, Sitzungssperre und Browserabbruch in dieser Reihenfolge
 geprüft. CORE-Bits und Controller-Epoch blieben gleich. Über 6.728 weitere
