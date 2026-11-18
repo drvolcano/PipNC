@@ -4,7 +4,7 @@
 #include "p4_web.h"
 #include "p4_runtime.h"
 #include "p4_files.h"
-#include "p4_file_service.h"
+#include "p4_network_json.h"
 #include "p4_storage.h"
 #include "p4_ui.h"
 #include "p4_ui_http.h"
@@ -658,15 +658,8 @@ static esp_err_t network_api(httpd_req_t *req){
         bool available=p4_file_service_network_view(&view);
         p4_runtime_files_end(false);
         if(!available)return error_response(req,"409 Conflict",pipnc_diagnostic(PIPNC_DIAG_STORAGE_NETWORK_UNAVAILABLE));
-        cJSON *out=cJSON_CreateObject();
-        if(!out||!cJSON_AddBoolToObject(out,"ok",true)||
-           !cJSON_AddStringToObject(out,"mode",view.mode==P4_SETTINGS_STATION?"station":"ap")||
-           !cJSON_AddStringToObject(out,"hostname",view.hostname)||
-           !cJSON_AddStringToObject(out,"ssid",view.ssid)||
-           !cJSON_AddNumberToObject(out,"revision",view.revision)||
-           !cJSON_AddBoolToObject(out,"password_set",view.password_set)||
-           !cJSON_AddBoolToObject(out,"editable",view.editable)||
-           !cJSON_AddBoolToObject(out,"restart_required",view.restart_required)){
+        cJSON *out=p4_network_json_view(&view);
+        if(!out||!cJSON_AddBoolToObject(out,"ok",true)){
             cJSON_Delete(out);
             return error_response(req,"503 Service Unavailable",pipnc_diagnostic(PIPNC_DIAG_WEB_22022));
         }
@@ -675,13 +668,8 @@ static esp_err_t network_api(httpd_req_t *req){
 
     cJSON *data=read_json(req,2048,&error);
     if(!data)return error_response(req,"400 Bad Request",error);
-    const char *hostname=string_field(data,"hostname",63),*ssid=string_field(data,"ssid",32);
-    const char *mode=string_field(data,"mode",7),*password=string_field(data,"password",64);
-    P4SettingsMode wifi_mode=!mode?P4_SETTINGS_MODE_UNSET:
-        !strcmp(mode,"station")?P4_SETTINGS_STATION:!strcmp(mode,"ap")?P4_SETTINGS_AP:P4_SETTINGS_MODE_UNSET;
-    uint64_t revision;
-    if(!keys(data,"hostname,mode,ssid,password,revision")||!hostname||!ssid||!wifi_mode||
-       (field(data,"password")&&!password)||!uint_field(data,"revision",UINT32_MAX,&revision)){
+    P4NetworkEdit edit;
+    if(!keys(data,"hostname,mode,ssid,password,revision")||!p4_network_json_edit(data,&edit)){
         cJSON_Delete(data);
         return error_response(req,"400 Bad Request",pipnc_diagnostic(PIPNC_DIAG_WEB_22005));
     }
@@ -690,7 +678,7 @@ static esp_err_t network_api(httpd_req_t *req){
     /* Independent persistence. No CORE reservation or live network restart. */
     bool locked=p4_runtime_files_begin(false,&error);
     P4StorageCommit commit={0};
-    bool saved=locked&&p4_file_service_save_network((uint32_t)revision,wifi_mode,ssid,hostname,password,&commit,&error);
+    bool saved=locked&&p4_file_service_save_network(edit.revision,edit.mode,edit.ssid,edit.hostname,edit.password,&commit,&error);
     if(locked)p4_runtime_files_end(false);
     cJSON_Delete(data);
     if(!saved){cJSON_Delete(out);return error_response(req,"409 Conflict",error);}

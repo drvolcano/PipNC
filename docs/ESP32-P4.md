@@ -1005,12 +1005,16 @@ Generierung oder Speicherung dieser Schlüssel in NVS und keine Ausgabe im
 Bootprotokoll. Die WLAN-Konfiguration wird nur im RAM angewendet. NVS kann für
 SDK-interne Aufgaben initialisiert bleiben; dies ist kein Zugangsdatenarchiv.
 
-Unter **Parameter → Netzwerk** lassen sich Hostname, Modus und SSID
-nach Eingabe des vorhandenen Admin-Schlüssels laden und bearbeiten.
+Unter **Parameter → Netzwerk** lassen sich Hostname, Modus und SSID in
+der normalen GUI-Sitzung laden und bearbeiten. Die Bewegungsfreigabe
+„Bedienen“ und der Admin-Schlüssel sind dafür nicht erforderlich.
 Das WLAN-Passwort bleibt beim Speichern erhalten, bis es ausdrücklich
 ersetzt oder geleert wird. Der Dateidienst speichert auf SD und meldet,
-ob die Übernahme beim Neustart noch aussteht. `GET /api/network` liefert
-die sichtbaren Felder und die Revision. `POST /api/network` erwartet
+ob die Übernahme beim Neustart noch aussteht. Die GUI nutzt `network_read`
+und `network_save` im sitzungsgebundenen GUI-Kanal. Die technische
+Wartungsschnittstelle bleibt mit dem Admin-Schlüssel geschützt.
+`GET /api/network` liefert die sichtbaren Felder und die Revision.
+`POST /api/network` erwartet
 dieselbe Revision und ersetzt die Einstellungen. Der authentifizierte
 `POST /api/network/restart` ohne Body übernimmt eine gespeicherte
 Änderung bei vollständig geschlossenem Master durch Neustart.

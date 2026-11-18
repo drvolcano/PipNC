@@ -1,5 +1,6 @@
 #include "p4_ui_queries.h"
 #include "p4_files.h"
+#include "p4_network_json.h"
 #include "p4_program.h"
 #include "p4_storage_commit_json.h"
 #include "../../backend/programs.h"
@@ -75,7 +76,7 @@ static bool number(cJSON *o,const char *key,double value){return add(o,key,cJSON
 static bool empty(const cJSON *data){return keys(data,"")&&!data->child;}
 static bool mutation(const char *action){return !strcmp(action,"settings_save")||!strcmp(action,"tools_save")||!strcmp(action,"program_save")||!strcmp(action,"program_delete")||!strcmp(action,"controller_start")||!strcmp(action,"controller_shadow");}
 bool p4_ui_query_handles(const char *action){
-    static const char *const actions[]={"settings_read","settings_save","tools_read","tools_save","program_list","program_load","program_save","program_delete","program_compile","controller_start","controller_shadow"};
+    static const char *const actions[]={"settings_read","settings_save","network_read","network_save","tools_read","tools_save","program_list","program_load","program_save","program_delete","program_compile","controller_start","controller_shadow"};
     for(unsigned i=0;action&&i<sizeof(actions)/sizeof(*actions);i++)if(!strcmp(action,actions[i]))return true;
     return false;
 }
@@ -244,6 +245,44 @@ static cJSON *settings(const P4UiSession *session,const char *action,const cJSON
 failed:cJSON_Delete(result);result=NULL;
 done:free(snapshot);free(before);free(machine);return result;
 }
+static cJSON *network(const P4UiSession *session,const char *action,const cJSON *data,PipNcDiagnostic *error){
+    const bool saving=!strcmp(action,"network_save");
+    P4NetworkEdit edit={0};
+    if(saving?(!keys(data,"hostname,mode,ssid,revision,password")||!p4_network_json_edit(data,&edit)):!empty(data))
+        return fail(error,PIPNC_DIAG_UI_QUERY_SCHEMA),NULL;
+    if(!session||!session->ready||session->ui_version_mismatch||!session->epoch)
+        return fail(error,PIPNC_DIAG_UI_QUERY_OWNER_REQUIRED),NULL;
+    if(saving&&(!session->authenticated||session->observer))
+        return fail(error,PIPNC_DIAG_UI_OBSERVER),NULL;
+    cJSON *result=NULL;
+    if(saving){
+        result=cJSON_CreateObject();
+        if(!result||!add(result,"commit",p4_storage_commit_json_prepare())){
+            cJSON_Delete(result);
+            return NULL;
+        }
+    }
+    /* Changing the next-boot network configuration needs the normal GUI
+     * role, independently of control ownership and the machine's state. */
+    if(!p4_runtime_files_begin(false,error)){
+        cJSON_Delete(result);
+        return NULL;
+    }
+    bool ok;
+    if(saving){
+        P4StorageCommit commit={0};
+        ok=p4_file_service_save_network(edit.revision,edit.mode,edit.ssid,edit.hostname,edit.password,&commit,error);
+        if(ok)p4_storage_commit_json_finish(cJSON_GetObjectItemCaseSensitive(result,"commit"),&commit);
+    }else{
+        P4NetworkView view;
+        ok=p4_file_service_network_view(&view);
+        if(ok)result=p4_network_json_view(&view);
+        else fail(error,PIPNC_DIAG_STORAGE_NETWORK_UNAVAILABLE);
+    }
+    p4_runtime_files_end(false);
+    if(!ok){cJSON_Delete(result);return NULL;}
+    return result;
+}
 static cJSON *tools(const P4UiSession *session,const char *action,const cJSON *data,PipNcDiagnostic *error){
     bool saving=!strcmp(action,"tools_save");
     if((saving&&(!keys(data,"tools,selected_tool,revision")||cJSON_GetArraySize(data)!=3))||(!saving&&!empty(data)))return fail(error,PIPNC_DIAG_UI_TOOLS_SCHEMA),NULL;
@@ -317,6 +356,7 @@ cJSON *p4_ui_query(const P4UiSession *session,const char *action,const cJSON *da
     cJSON *result;
     if(!strncmp(action,"controller_",11))result=controller(session,action,data,error);
     else if(!strncmp(action,"settings_",9))result=settings(session,action,data,error);
+    else if(!strncmp(action,"network_",8))result=network(session,action,data,error);
     else if(!strncmp(action,"tools_",6))result=tools(session,action,data,error);
     else if(!strcmp(action,"program_compile"))result=compile(data,error);
     else result=program_file(session,action,data,error);

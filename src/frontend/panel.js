@@ -1484,7 +1484,8 @@ function controls() {
     canSave:!!control&&!touchActive&&!state?.busy&&!programActive&&!state?.spindle&&!state?.coolant,simulation:state?.mode!=='live',controllerEpoch:state?.controller?.epoch,controllerId:state?.controller?.id,page:activePage,
     changeToken:displayFresh&&diagnosticViewMatches('par')?state?.par?.change_token:undefined};
   const legacyReads=state?.controller?.runtime!=='esp32-p4'||state?.controller?.ui_version<7;
-  window.PipNcSettings?.update({...editing,canSave:native?commitReady&&PipNcPermissions.allowed(state,'settings_save'):editing.canSave,readReady:legacyReads||(displayFresh&&activePage==='settings'&&diagnosticViewMatches('par'))});
+  window.PipNcSettings?.update({...editing,canSave:native?commitReady&&PipNcPermissions.allowed(state,'settings_save'):editing.canSave,
+    canSaveNetwork:displayFresh&&!channelBusy&&!observerOnly&&PipNcPermissions.allowed(state,'network_save'),readReady:legacyReads||(displayFresh&&activePage==='settings'&&diagnosticViewMatches('par'))});
   window.PipNcTools?.update({...editing,canSave:native?commitReady&&PipNcPermissions.allowed(state,'tools_save'):editing.canSave,readReady:legacyReads||(displayFresh&&activePage==='tools'&&diagnosticViewMatches('tools'))});
   window.PipNcProgramFiles?.update({...editing,canSave:native?displayFresh&&!localPending&&PipNcPermissions.allowed(state,'file_save'):editing.canSave,commitBlocked:native&&channelBusy,connection:socket});
   window.PipNcMaintenance?.update(displayFresh?state:null);
@@ -1529,7 +1530,7 @@ function command(action, data = {}) {
 // originating socket, epoch and page; obsolete navigation cannot become work.
 let bulkChannelActive=null;
 const bulkReadQueue=[];
-const bulkViewReads=new Set(['settings_read','tools_read','program_read','program_list']);
+const bulkViewReads=new Set(['settings_read','network_read','tools_read','program_read','program_list']);
 function bulkReadContext(){return {attempt:socket,epoch:controllerEpoch,page:typeof activePage==='string'?activePage:null};}
 function bulkReadCurrent(context){return context.attempt===socket&&context.epoch===controllerEpoch&&context.page===(typeof activePage==='string'?activePage:null)&&isFresh();}
 function obsoleteBulkRead(){const error=new Error('Leseansicht wurde gewechselt.');error.name='AbortError';return error;}
@@ -1576,7 +1577,7 @@ function requestNow(action,data={}) {
   if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)return Promise.reject(new Error('Seite neu laden.'));
   if(!isFresh())return Promise.reject(new Error('Keine aktuelle Verbindung.'));
   if(state?.controller?.motion_locked===true&&['program_start','program_resume','program_park'].includes(action))return Promise.reject(new Error('Bewegungsstarts gesperrt.'));
-  if(stateDisplay.syncing()&&!['state_barrier','settings_read','tools_read','program_read','program_compile','program_pause','program_abort'].includes(action))return Promise.reject(new Error('Anzeige wird synchronisiert · keine neue Bedienaktion.'));
+  if(stateDisplay.syncing()&&!['state_barrier','settings_read','network_read','tools_read','program_read','program_compile','program_pause','program_abort'].includes(action))return Promise.reject(new Error('Anzeige wird synchronisiert · keine neue Bedienaktion.'));
   if(['program_start','program_park','program_resume','program_override'].includes(action)&&(!state?.can_control||window.PipNcControlGate?.busy()))return Promise.reject(new Error('Bedienung gesperrt · zuerst zum Bedienen schieben.'));
   const http=state?.controller?.runtime==='esp32-p4'&&action!=='state_barrier'&&!shortProgramRequest(action);
   const transport=http?httpRequestTransport():null;
@@ -1586,7 +1587,7 @@ function requestNow(action,data={}) {
   diagnosticViews.payload?.(action,id,attempt,epoch,true);
   return new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>failRequestTransport(id,attempt,epoch,new Error('Anfrage nicht bestätigt. Bitte erneut laden.')),http?transport.timeout:15000);
-    const receiptResource=action==='settings_save'?'machine':action==='tools_save'?'tools':['program_save','program_delete'].includes(action)?'program:'+data.name:null;
+    const receiptResource=action==='settings_save'?'machine':action==='network_save'?'network':action==='tools_save'?'tools':['program_save','program_delete'].includes(action)?'program:'+data.name:null;
     queries.set(id,{resolve,reject,timer,epoch,attempt,action,receiptResource,receiptStarted:false,abort:abort?()=>abort.abort():null,uncertainMotion:state?.controller?.runtime==='esp32-p4'&&['program_start','program_resume'].includes(action)});
     const message={type:'request',id,action,data,controller_epoch:epoch};
     if(http)sendHttpMessage(message,transport,attempt,epoch,abort.signal);
@@ -1617,7 +1618,7 @@ async function httpFailureMessage(response){
     return detail?`Dateikanal: ${detail} (HTTP ${response.status})`:fallback;
   }catch{return fallback;}finally{reader.releaseLock();}
 }
-function acceptedWriteReceipt(query,attempt){return ['settings_save','tools_save','program_save','program_delete'].includes(query?.action)&&query.receiptStarted===true&&query.attempt===attempt;}
+function acceptedWriteReceipt(query,attempt){return ['settings_save','network_save','tools_save','program_save','program_delete'].includes(query?.action)&&query.receiptStarted===true&&query.attempt===attempt;}
 function receiveReply(message,attempt,channel='WebSocket',boundEpoch=null){
   if(attempt!==socket)return;
   const currentQuery=queries.get(message.id),receipt=acceptedWriteReceipt(currentQuery,attempt);

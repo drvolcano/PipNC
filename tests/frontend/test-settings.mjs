@@ -41,9 +41,9 @@ function record(esp=false){
 }
 const settle=async()=>{for(let i=0;i<4;i++)await Promise.resolve();};
 async function harness(data,handler,connection={connected:true,canSave:true,controllerId:'ethercat'}){
-  const ids=Object.fromEntries(['settings-fields','settings-feedback','settings-save','settings-revert','settings-reload','settings-status','settings-form','settings-navigation-layout','settings-detail-title','settings-back'].map(id=>[id,new Element()]));
+  const ids=Object.fromEntries(['settings-fields','settings-feedback','settings-save','settings-revert','settings-reload','settings-status','settings-form','settings-navigation-layout','settings-detail-title','settings-back','settings-machine-toolbar','settings-group-network','settings-network-tab','network-fields','network-hostname','network-mode','network-ssid','network-password','network-replace-password','network-password-row','network-load','network-save','network-status'].map(id=>[id,new Element()]));
   ids['settings-navigation-layout'].dataset.detailOpen='false';
-  const tabs=['axes','homing','probing','positions','touch'].map((tab,i)=>{const node=new Element('button');node.dataset.settingsTab=tab;const label=new Element('strong');label.textContent=['Achsen','Referenz','Antasten','Positionen','Touch'][i];node.append(label);return node;});
+  const tabs=['axes','homing','probing','positions','touch','network'].map((tab,i)=>{const node=new Element('button');node.dataset.settingsTab=tab;const label=new Element('strong');label.textContent=['Achsen','Referenz','Antasten','Positionen','Touch','Netzwerk'][i];node.append(label);return node;});
   const calls=[];
   const context=createContext({window:{},document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag),querySelectorAll:()=>tabs},Option:function(text,value){const o=new Element('option');o.textContent=text;o.value=value;return o;}});
   runInContext(source,context);const ui=context.window.PipNcSettings;
@@ -282,4 +282,32 @@ test('UI12 commit receipts preserve actual save success/cleanup without duplicat
   h.edit('axis_max_speed.Z','22');await h.save();assert.equal(h.ui.hasChanges(),!committed);assert.equal(h.calls.filter(call=>call.action==='settings_save').length,1);
   if(committed)assert.equal(h.ids['settings-feedback'].textContent,'');else assert.match(h.ids['settings-feedback'].textContent,/nicht bestätigt/);
  }
+});
+
+
+test('PAR has a Netzwerk group that saves through the normal session with motion disabled',async()=>{
+  const settings=record(true),next={hostname:'pipnc',mode:'station',ssid:'Test',revision:2,editable:true};
+  const h=await harness(settings,(action,data)=>{
+    if(action==='settings_read')return settings;
+    if(action==='network_read')return {...next};
+    assert.equal(action,'network_save');
+    assert.deepEqual(JSON.parse(JSON.stringify(data)),{hostname:'pipnc-test',mode:'station',ssid:'Test',revision:2});
+    next.hostname=data.hostname;next.revision++;next.restart_required=true;
+    return {commit:{committed:true,cleanup_required:false}};
+  },{connected:true,nativePolicy:true,canEdit:false,canSave:false,canSaveNetwork:true,readReady:true,page:'settings'});
+  h.tabs[5].onclick();await settle();
+  assert.equal(h.ids['settings-detail-title'].textContent,'Netzwerk');
+  assert.equal(h.ids['settings-form'].hidden,true);
+  assert.equal(h.ids['settings-group-network'].hidden,false);
+  assert.equal(h.ids['network-fields'].disabled,false);
+  assert.equal(h.ids['network-hostname'].value,'pipnc');
+  h.ids['network-hostname'].value='pipnc-test';h.ids['network-hostname'].oninput();
+  assert.equal(h.ids['network-save'].disabled,false);
+  await h.ids['settings-group-network'].onsubmit({preventDefault(){}});
+  assert.match(h.ids['network-status'].textContent,/Aktiv nach Neustart/);
+  assert.deepEqual(h.calls.map(call=>call.action),['settings_read','network_read','network_save','network_read']);
+  h.tabs[0].onclick();assert.equal(h.ids['settings-group-network'].hidden,true);
+  const markup=readFileSync(new URL('../../src/frontend/panel.html',import.meta.url),'utf8');
+  assert.match(markup,/data-settings-tab="network"/);
+  assert.doesNotMatch(markup,/network-key|Admin-Schlüssel/);
 });

@@ -21,14 +21,14 @@ typedef enum {
     P4_UI_PROGRAM_START,P4_UI_PROGRAM_PAUSE,P4_UI_PROGRAM_RESUME,P4_UI_PROGRAM_OVERRIDE,P4_UI_PROGRAM_ABORT,
     P4_UI_SETTINGS_SAVE,P4_UI_TOOLS_SAVE,P4_UI_WORKSPACE_SAVE,P4_UI_FILE_SAVE,
     P4_UI_CONTROLLER_START,P4_UI_CONTROLLER_SHADOW,P4_UI_MASTER_STOP,P4_UI_RECOVER,P4_UI_EVENT_ACK,
-    P4_UI_TAKE_CONTROL,P4_UI_RELEASE_CONTROL,P4_UI_STOP,P4_UI_EDIT_MACHINE,P4_UI_PROGRAM_COMPILE,
+    P4_UI_TAKE_CONTROL,P4_UI_RELEASE_CONTROL,P4_UI_STOP,P4_UI_EDIT_MACHINE,P4_UI_PROGRAM_COMPILE,P4_UI_NETWORK_SAVE,
     P4_UI_PERMISSION_COUNT
 } P4UiOperation;
 static inline const char *p4_ui_permission_name(P4UiOperation operation){
     static const char *const names[]={"home","park","probe","probe_check","jog","move","touch",
         "spindle_on","spindle_off","coolant_on","coolant_off","program_start","program_pause","program_resume","program_override","program_abort",
         "settings_save","tools_save","workspace_save","file_save","controller_start","controller_shadow","master_stop","recover","event_ack",
-        "take_control","release_control","stop","edit_machine","program_compile"};
+        "take_control","release_control","stop","edit_machine","program_compile","network_save"};
     return (unsigned)operation<P4_UI_PERMISSION_COUNT?names[operation]:NULL;
 }
 static inline uint16_t p4_ui_word(const uint8_t *p){return (uint16_t)p[0]|(uint16_t)((uint16_t)p[1]<<8);}
@@ -95,6 +95,8 @@ static inline P4UiPermission p4_ui_permission(const P4UiFacts *f,P4UiAccess a,P4
     else if(op==P4_UI_PROGRAM_COMPILE)reason=f->transaction?P4_MSG_UI_BUSY:P4_MSG_NONE;
     else if(op==P4_UI_PARK||op==P4_UI_PROBE||op==P4_UI_PROBE_CHECK)reason=P4_MSG_UI_UNSUPPORTED;
     else if(op==P4_UI_TAKE_CONTROL)reason=!a.operator_session?P4_MSG_UI_NOT_OWNER:a.owned||r->maintenance_available?P4_MSG_NONE:P4_MSG_UI_NOT_READY;
+    else if(op==P4_UI_NETWORK_SAVE)reason=!a.operator_session?P4_MSG_UI_NOT_OWNER:
+        !r->boot_verified||!r->network_config_valid?P4_MSG_UI_NOT_READY:r->mode==P4_UPDATING?P4_MSG_UI_BUSY:P4_MSG_NONE;
     else if(!a.owned)reason=P4_MSG_UI_NOT_OWNER;
     else if(op==P4_UI_RELEASE_CONTROL||op==P4_UI_EDIT_MACHINE)reason=P4_MSG_NONE;
     else if(op==P4_UI_PROGRAM_ABORT)reason=f->job?P4_MSG_NONE:P4_MSG_UI_NOT_READY;

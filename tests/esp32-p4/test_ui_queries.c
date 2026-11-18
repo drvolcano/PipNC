@@ -6,6 +6,7 @@
 #define _DARWIN_C_SOURCE
 #include "../../src/firmware/main/p4_ui_queries.h"
 #include "fixture_machine.h"
+#include "../../src/firmware/main/p4_file_service.h"
 #include "../../src/firmware/main/p4_files.h"
 #include "../../src/firmware/main/p4_storage_commit_json.h"
 #include "../../src/firmware/main/p4_program.h"
@@ -73,6 +74,19 @@ bool p4_runtime_save_nc_config_checked_result(const char *token,uint64_t epoch,c
     if(ok){commit->committed=true;if(storage_cleanup)p4_storage_commit_cleanup(commit,true,EIO);}
     return ok;
 }
+static P4NetworkView saved_network;
+static unsigned network_saves;
+bool p4_file_service_network_view(P4NetworkView *out){
+    CHECK(locked&&!snapshot.files_saving);*out=saved_network;return true;
+}
+bool p4_file_service_save_network(uint32_t revision,P4SettingsMode mode,const char *ssid,const char *hostname,
+                                  const char *password,P4StorageCommit *commit,PipNcDiagnostic *err){
+    CHECK(locked&&!snapshot.files_saving&&mode==P4_SETTINGS_STATION&&!strcmp(ssid,"Workshop")&&!password);
+    if(revision!=saved_network.revision)return pipnc_diagnostic_fail(err,PIPNC_DIAG_STORAGE_NETWORK_REVISION);
+    snprintf(saved_network.hostname,sizeof(saved_network.hostname),"%s",hostname);
+    saved_network.revision++;saved_network.restart_required=true;
+    network_saves++;commit->committed=true;return true;
+}
 static void fixture(void){
     char fixture_error[128];CHECK(p4_test_machine_fixture(&machine,"src/firmware/Machine.example.ini",fixture_error,sizeof(fixture_error)));
     memset(&snapshot,0,sizeof(snapshot));snapshot.mode=P4_IDLE;snapshot.boot_verified=true;
@@ -88,6 +102,27 @@ static cJSON *read_settings(void){cJSON *out=request("settings_read","{}");CHECK
 static cJSON *edit_settings(cJSON *record){
     cJSON *data=cJSON_CreateObject();CHECK(data);CHECK(cJSON_AddItemToObject(data,"values",cJSON_Duplicate(field(record,"values"),true)));
     CHECK(cJSON_AddStringToObject(data,"revision",field(record,"revision")->valuestring));return data;
+}
+static void network_contract(void){
+    fixture();native_owned=false;snapshot.owner_active=false;session.owner_token[0]=0;
+    saved_network=(P4NetworkView){.mode=P4_SETTINGS_STATION,.hostname="pipnc",.ssid="Workshop",
+        .revision=10,.password_set=true,.editable=true};
+    cJSON *out=request("network_read","{}");CHECK(out&&cJSON_GetArraySize(out)==7&&cJSON_IsTrue(field(out,"password_set")));
+    CHECK(!field(out,"password")&&!field(out,"admin_key"));cJSON_Delete(out);
+    const char edit[]="{\"hostname\":\"pipnc-test\",\"mode\":\"station\",\"ssid\":\"Workshop\",\"revision\":10}";
+    session.observer=true;
+    CHECK(!request("network_save",edit)&&error.id==PIPNC_DIAG_UI_OBSERVER&&!network_saves);
+    session.observer=false;session.ready=false;
+    CHECK(!request("network_save",edit)&&!network_saves);
+    session.ready=true;
+    CHECK(!request("network_save","{\"hostname\":\"pipnc\",\"mode\":\"station\",\"ssid\":\"Workshop\",\"revision\":10,\"admin_key\":\"unexpected\"}"));
+    snapshot.mode=P4_RUNNING;snapshot.control.program_active=true;session.input_locked=true;
+    out=request("network_save",edit);CHECK(out&&cJSON_IsTrue(field(field(out,"commit"),"committed")));
+    CHECK(network_saves==1&&snapshot.mode==P4_RUNNING&&!commands&&!locked&&snapshot.control.program_active);
+    cJSON_Delete(out);
+    CHECK(!request("network_save",edit)&&error.id==PIPNC_DIAG_STORAGE_NETWORK_REVISION&&network_saves==1);
+    out=request("network_read","{}");CHECK(out&&cJSON_IsTrue(field(out,"restart_required"))&&
+        !strcmp(field(out,"hostname")->valuestring,"pipnc-test"));cJSON_Delete(out);
 }
 static void settings_contract(void){
     fixture();cJSON *record=read_settings(),*values=field(record,"values");
@@ -341,7 +376,7 @@ int main(void){
     CHECK(p4_files_tools_refresh(&error));
     CHECK(p4_ui_query_handles("program_compile")&&!p4_ui_query_handles("program_start")&&!p4_ui_query_handles(NULL));
     CHECK(!request("program_start","{}"));CHECK(!request("tools_read","{\"extra\":1}"));
-    settings_contract();commit_no_late_allocation();commit_receipts();settings_rejections();ownership();files();tools_and_compiler();generator_rejected();controller_contract();allocation_failures();
+    network_contract();settings_contract();commit_no_late_allocation();commit_receipts();settings_rejections();ownership();files();tools_and_compiler();generator_rejected();controller_contract();allocation_failures();
     char path[256];snprintf(path,sizeof(path),"%s/Tools/T0001.json",volume);CHECK(!unlink(path));snprintf(path,sizeof(path),"%s/Tools/index.json",volume);CHECK(!unlink(path));
     snprintf(path,sizeof(path),"%s/Tools",volume);CHECK(!rmdir(path));snprintf(path,sizeof(path),"%s/GCODE",volume);CHECK(!rmdir(path));CHECK(!rmdir(volume));
     printf("P4 original GUI queries: %u checks passed\n",checks);return 0;

@@ -22,12 +22,12 @@ CORE. Die [Dateigrenze](#dateigrenze) beschreibt die Übergaben.
 ## Fachliche Schnittstelle
 
 Die Tabellen vergleichen die gewünschte Schnittstelle mit dem implementierten
-Stand 0.3.31. „Bedienen“ schaltet die Eingabe des jeweiligen Endgeräts frei.
+Stand 0.3.32. „Bedienen“ gibt die Bewegungsbefehle des jeweiligen Endgeräts frei.
 Treffen gültige Befehle ein, übernimmt der CORE deren Ausführung und Überwachung.
 
 ### EIN
 
-| Befehl | Soll | Ist in 0.3.31 |
+| Befehl | Soll | Ist in 0.3.32 |
 | --- | --- | --- |
 | Jog | In beide Richtungen mit Geschwindigkeit oder Stop | X/Y/Z einzeln, mit Vorzeichen und Geschwindigkeit. Stop, Kontaktverlust oder fehlender Eingabenachweis bremsen denselben Jog auf null. |
 | Tippen um Distanz | Abgegrenzter Schritt mit Distanz | `move` übernimmt Achse, Richtung, Distanz und Geschwindigkeit und fährt das Ziel innerhalb der wirksamen Grenzen an. |
@@ -300,12 +300,14 @@ deshalb weiterhin die tatsächlichen HOLD-Wörter je Achse.
 
 ## Netzwerk
 
-Unter **Parameter → Netzwerk** können Hostname, WLAN-Modus und SSID
-gelesen und gespeichert werden. Das WLAN-Passwort lässt sich gezielt ändern
-oder leeren. Der vorhandene Admin-Schlüssel autorisiert diese Aktionen.
-Die GUI zeigt gespeicherte Passwörter und Schlüssel nicht an. Die Werte
-stehen in der privaten `Network.ini`. Der Eintrag `hostname=pipnc` im
-Abschnitt `[network]` ergibt nach dem Neustart `pipnc.local`.
+**Netzwerk** ist eine Gruppe unter **Parameter**, neben Achsen und Referenz.
+Sie zeigt Hostname, WLAN-Modus und SSID. Eine normale GUI-Sitzung kann diese
+Werte speichern und das WLAN-Passwort gezielt ändern oder leeren. Diese
+Aktionen sind unabhängig von der Bewegungsfreigabe „Bedienen“. Der
+Admin-Schlüssel autorisiert technische Wartungszugriffe wie WLAN-OTA.
+Die GUI überträgt beim Lesen weder Passwort noch Schlüssel. Die Werte stehen
+in der privaten `Network.ini`. Der Eintrag `hostname=pipnc` im Abschnitt
+`[network]` ergibt nach dem Neustart `pipnc.local`.
 
 ## GUI-Vertrag und Dateidienste
 

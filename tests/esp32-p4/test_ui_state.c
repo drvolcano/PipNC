@@ -553,7 +553,7 @@ static P4RuntimeSnapshot policy_runtime(const P4MachineSettings *m){
 }
 static void operation_policy(const P4MachineSettings *m){
     P4RuntimeSnapshot r=policy_runtime(m);P4UiSession s=session();actual_owned=true;r.shadow_passed=false;
-    cJSON *o=state(&r,m,&s);CHECK(cJSON_GetArraySize(get(o,"controller.permissions"))==30);
+    cJSON *o=state(&r,m,&s);CHECK(cJSON_GetArraySize(get(o,"controller.permissions"))==31);
     const char *allowed[]={"home","jog","move","touch","spindle_on","spindle_off","coolant_on","coolant_off","program_start","settings_save","tools_save","workspace_save","file_save","master_stop","stop","edit_machine","release_control","take_control","program_compile"};
     for(unsigned i=0;i<sizeof(allowed)/sizeof(*allowed);i++)permission(o,allowed[i],true,P4_MSG_NONE);
     permission(o,"park",false,P4_MSG_UI_UNSUPPORTED);permission(o,"probe",false,P4_MSG_UI_UNSUPPORTED);permission(o,"probe_check",false,P4_MSG_UI_UNSUPPORTED);
@@ -576,8 +576,8 @@ static void operation_policy(const P4MachineSettings *m){
      * not: its independent regression lives in the actual program manager. */
     r.master.sample_time_us=r.control.sample_us=980000;o=state(&r,m,&s);permission(o,"home",true,P4_MSG_NONE);cJSON_Delete(o);
     r.master.sample_time_us=r.control.sample_us=749999;o=state(&r,m,&s);permission(o,"home",false,P4_MSG_UI_NOT_READY);permission(o,"edit_machine",true,P4_MSG_NONE);permission(o,"settings_save",false,P4_MSG_UI_HOLD_REQUIRED);primary_aliases(o,"error","ethercat");cJSON_Delete(o);
-    r=policy_runtime(m);actual_owned=false;o=state(&r,m,&s);permission(o,"home",false,P4_MSG_UI_NOT_OWNER);permission(o,"edit_machine",false,P4_MSG_UI_NOT_OWNER);permission(o,"stop",true,P4_MSG_NONE);permission(o,"program_compile",true,P4_MSG_NONE);cJSON_Delete(o);
-    s.observer=true;s.authenticated=false;o=state(&r,m,&s);permission(o,"take_control",false,P4_MSG_UI_NOT_OWNER);permission(o,"master_stop",false,P4_MSG_UI_NOT_OWNER);permission(o,"program_compile",true,P4_MSG_NONE);cJSON_Delete(o);actual_owned=true;s=session();
+    r=policy_runtime(m);r.network_config_valid=true;actual_owned=false;o=state(&r,m,&s);permission(o,"network_save",true,P4_MSG_NONE);permission(o,"home",false,P4_MSG_UI_NOT_OWNER);permission(o,"edit_machine",false,P4_MSG_UI_NOT_OWNER);permission(o,"stop",true,P4_MSG_NONE);permission(o,"program_compile",true,P4_MSG_NONE);cJSON_Delete(o);
+    s.observer=true;s.authenticated=false;o=state(&r,m,&s);permission(o,"network_save",false,P4_MSG_UI_NOT_OWNER);permission(o,"take_control",false,P4_MSG_UI_NOT_OWNER);permission(o,"master_stop",false,P4_MSG_UI_NOT_OWNER);permission(o,"program_compile",true,P4_MSG_NONE);cJSON_Delete(o);actual_owned=true;s=session();
     /* The native policy bitmask, not raw pending booleans, inhibits starts. */
     r.core_state=P4_CORE_STOP;r.core_status_bits=P4_CORE_STATUS_BOOT;
     r.core_events[0]=(P4CoreEvent){.id=1,.kind=P4_CORE_EVENT_BOOT,.pending=true,.requires_ack=true,.cause=p4_message(P4_MSG_CORE_BOOT)};

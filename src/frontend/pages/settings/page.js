@@ -1,7 +1,7 @@
 "use strict";
 window.PipNcSettings=(()=>{
   let rpc, loaded=false, loading=false, attempted=false, opened=false, saving=false, dirty=false;
-  let record=null, connection={connected:false,canSave:false}, activeGroup='axes';
+  let record=null, connection={connected:false,canSave:false}, activeGroup='axes', network=null;
   let staleDraft=false,requestGeneration=0,changeToken=null,refreshPending=false,readError=null,feedbackError=false;
   let draftGeneration=0,connectionGeneration=0,saveSequence=0,pendingSave=null,saveReceipt=null;
   const root=()=>document.getElementById('settings-fields');
@@ -20,6 +20,14 @@ window.PipNcSettings=(()=>{
     const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(key=>Object.hasOwn(b,key)&&sameValues(a[key],b[key]));
   }
   const supported=path=>!explicitSchema()||record.supported_paths.includes(path);
+  const networkSelected=()=>activeGroup==='network';
+  function updateNetwork(){
+    const tab=el('settings-network-tab');
+    if(tab&&connection.nativePolicy)tab.hidden=false;
+    const visible=networkSelected()&&opened&&(connection.page===undefined||connection.page==='settings')&&
+      el('settings-navigation-layout').dataset.detailOpen==='true';
+    network?.update(connection,visible);
+  }
   function selectGroup(button,open=true){
     activeGroup=button.dataset.settingsTab;
     document.querySelectorAll('[data-settings-tab]').forEach(b=>{
@@ -29,6 +37,12 @@ window.PipNcSettings=(()=>{
     root().querySelectorAll('[data-group]').forEach(g=>g.hidden=g.dataset.group!==activeGroup);
     el('settings-detail-title').textContent=button.querySelector('strong').textContent;
     if(open)el('settings-navigation-layout').dataset.detailOpen='true';
+    el('settings-form').hidden=networkSelected();
+    const panel=el('settings-group-network'),toolbar=el('settings-machine-toolbar');
+    if(panel)panel.hidden=!networkSelected();
+    if(toolbar)toolbar.hidden=networkSelected();
+    updateNetwork();
+    if(!networkSelected()&&(!attempted||refreshPending))load();
   }
   function fixedNativeParameter(path){
     if(explicitSchema())return !supported(path)||record.readonly_paths?.includes(path);
@@ -103,7 +117,7 @@ window.PipNcSettings=(()=>{
     if(loaded&&!dirty&&!saving&&!loading&&!feedbackError)feedback(saveReceipt?.revision===record?.revision?savedText():canEdit()?'': 'Nur Anzeige · Speichern erfordert Bedienhoheit, Stillstand und ausgeschaltete Ausgänge.');
   }
   async function load(){
-    if(!canRead()||loading||saving||dirty||staleDraft)return;refreshPending=false;loading=true;attempted=true;const generation=++requestGeneration,draft=draftGeneration;updateButtons();
+    if(networkSelected()||!canRead()||loading||saving||dirty||staleDraft)return;refreshPending=false;loading=true;attempted=true;const generation=++requestGeneration,draft=draftGeneration;updateButtons();
     try{const next=await rpc('settings_read');if(generation!==requestGeneration||draft!==draftGeneration||dirty)return;record=next;loaded=true;dirty=false;readError=null;if(saveReceipt?.revision!==record.revision)saveReceipt=null;render();feedback(saveReceipt?savedText():'');}
     catch(error){if(generation===requestGeneration){readError=error.message||'Parameter konnten nicht geladen werden.';feedback(readError,true);}}
     finally{if(generation===requestGeneration){loading=false;updateButtons();if(refreshPending&&!dirty&&(connection.page===undefined||connection.page==='settings'))load();}}
@@ -142,17 +156,18 @@ window.PipNcSettings=(()=>{
   return {
     init({request}){
       rpc=request;
-      mountNetworkSettings();
+      network=mountNetworkSettings(request);
       el('settings-reload').onclick=()=>{if(dirty){feedback('Zuerst Änderungen speichern oder verwerfen.');return;}load();};
       el('settings-revert').onclick=()=>{draftGeneration++;saveReceipt=null;dirty=false;if(staleDraft){staleDraft=false;record=null;root().replaceChildren();load();}else{render();feedback('Änderungen verworfen.');}};
       el('settings-form').onsubmit=save;
       document.querySelectorAll('[data-settings-tab]').forEach(button=>button.onclick=()=>selectGroup(button));
       el('settings-back').onclick=()=>{
         el('settings-navigation-layout').dataset.detailOpen='false';
+        updateNetwork();
         document.querySelectorAll('[data-settings-tab]').forEach(button=>{if(button.dataset.settingsTab===activeGroup)button.focus();});
       };
     },
-    open(){opened=true;if(canRead()&&!loading&&!staleDraft&&!dirty)load();},
+    open(){opened=true;updateNetwork();if(canRead()&&!loading&&!staleDraft&&!dirty)load();},
     update(next){
       const reconnect=!connection.connected&&next.connected;if(connection.connected&&!next.connected)connectionGeneration++;connection=next;
       if(typeof next.changeToken==='string'&&next.changeToken!==changeToken){
@@ -162,10 +177,12 @@ window.PipNcSettings=(()=>{
           else refreshPending=true;
         }
       }
+      updateNetwork();
       if(opened&&canRead()&&(next.page===undefined||next.page==='settings')&&!loading&&!staleDraft&&(!attempted||refreshPending||(reconnect&&!dirty)))load();updateButtons();
     },
-    hasChanges(){return dirty||saving;},
+    hasChanges(){return dirty||saving||!!network?.hasChanges();},
     invalidateController(){
+      network?.invalidate();
       if(pendingSave)pendingSave.invalidated=true;
       requestGeneration++;loading=false;saving=!!pendingSave;loaded=false;attempted=false;changeToken=null;refreshPending=false;readError=null;staleDraft=dirty?'controller':false;
       if(!dirty){record=null;root().replaceChildren();feedback('Steuerung neu verbunden · Parameter werden neu geladen.');}
@@ -176,26 +193,24 @@ window.PipNcSettings=(()=>{
 })();
 
 
-// Independent of machine configuration and the motion-control connection.
-function mountNetworkSettings(){
+// Network persistence belongs to the current GUI session, outside motion control.
+function mountNetworkSettings(request){
   const el=id=>document.getElementById(id);
-  const panel=el('network-settings');
-  if(!panel)return;
-  const form=el('network-form'),key=el('network-key'),load=el('network-load');
+  const form=el('settings-group-network');
+  if(!form)return null;
+  const load=el('network-load'),save=el('network-save');
   const fields=el('network-fields'),hostname=el('network-hostname'),mode=el('network-mode'),ssid=el('network-ssid');
   const replace=el('network-replace-password'),password=el('network-password'),passwordRow=el('network-password-row');
   const status=el('network-status');
-  let view=null,pending=false,cleanup=false;
-  const observer=new URLSearchParams(window.location.search).get('observe')==='1';
-  const update=()=>{
-    load.disabled=pending;
-    key.disabled=pending;
+  let view=null,connection={},visible=false,pending=false,dirty=false,attempted=false,generation=0;
+  const ready=()=>visible&&connection.connected&&connection.readReady!==false;
+  function updateFields(){
+    load.disabled=pending||!ready();
     fields.hidden=!view;
-    fields.disabled=pending||!view?.editable||observer;
-    el('network-save').disabled=fields.disabled;
+    fields.disabled=pending||!ready()||!view?.editable||!connection.canSaveNetwork;
+    save.disabled=fields.disabled||!dirty;
     passwordRow.hidden=!replace.checked;
-    replace.parentElement.title=view?.password_set?'Ein WLAN-Passwort ist gesetzt.':'Das WLAN hat ein leeres Passwort.';
-  };
+  }
   function apply(next){
     view=next;
     hostname.value=next.hostname;
@@ -203,62 +218,67 @@ function mountNetworkSettings(){
     mode.value=next.mode;
     replace.checked=false;
     password.value='';
+    dirty=false;
   }
-  async function request(data){
-    if(!/^[0-9a-f]{48}$/.test(key.value))throw Error('Admin-Schlüssel eingeben.');
-    const headers={Authorization:'Bearer '+key.value};
-    if(data)headers['Content-Type']='application/json';
-    const controller=new AbortController();
-    const timer=setTimeout(()=>controller.abort(),10000);
-    let response;
-    try{
-      response=await fetch('/api/network',{
-        method:data?'POST':'GET',headers,body:data?JSON.stringify(data):undefined,
-        cache:'no-store',credentials:'same-origin',redirect:'error',signal:controller.signal
-      });
-    }finally{clearTimeout(timer);}
-    if(response.status===401)throw Error('Admin-Schlüssel ungültig oder fehlt.');
-    if(response.status===404)throw Error('Diese Firmware stellt keine Netzwerkparameter bereit.');
-    const result=await response.json();
-    if(!response.ok||!result.ok)
-      throw Error(window.PipNcStatusText?.text(result.message,true)||'Netzwerkparameter konnten nicht übernommen werden.');
-    return result;
-  }
-  function reportView(){
+  function report(cleanup=false,committed=false){
     if(cleanup){status.textContent='Gespeichert · eine Sicherungskopie blieb auf der SD-Karte.';return;}
-    if(view.restart_required)status.textContent='Aktiv nach Neustart. Danach erreichbar unter '+view.hostname+'.local, wenn das WLAN verbunden ist.';
-    else status.textContent=view.editable?'Netzwerkparameter geladen.':'Die Netzwerkeinstellungen sind nur lesbar.';
+    if(view.restart_required)status.textContent='Aktiv nach Neustart · '+view.hostname+'.local';
+    else if(committed)status.textContent='Netzwerkparameter gespeichert.';
+    else status.textContent=view.editable?'':'Die Netzwerkeinstellungen sind nur lesbar.';
   }
-  load.onclick=async()=>{
-    if(pending)return;
-    pending=true;update();
-    try{apply(await request());cleanup=false;reportView();}
-    catch(error){view=null;status.textContent=error.message;}
-    finally{pending=false;update();}
-  };
+  async function read(){
+    if(pending||!ready())return;
+    const current=generation;
+    pending=true;attempted=true;status.textContent='Netzwerkparameter werden geladen …';updateFields();
+    try{
+      const next=await request('network_read');
+      if(current===generation){apply(next);report();}
+    }catch(error){
+      if(current===generation){
+        status.textContent=error.message;
+        if(error.name==='AbortError')attempted=false;
+      }
+    }finally{pending=false;updateFields();}
+  }
+  load.onclick=()=>{void read();};
   form.onsubmit=async event=>{
     event.preventDefault();
-    if(!view){load.click();return;}
-    if(pending||!view.editable||observer)return;
+    if(save.disabled)return;
     const data={hostname:hostname.value,ssid:ssid.value,mode:mode.value,revision:view.revision};
     if(replace.checked)data.password=password.value;
+    const current=generation;
     let confirmed=false;
-    pending=true;status.textContent='Netzwerkparameter werden gespeichert …';update();
+    pending=true;status.textContent='Netzwerkparameter werden gespeichert …';updateFields();
     try{
-      const receipt=await request(data);
+      const receipt=await request('network_save',data);
       confirmed=receipt.commit?.committed===true;
       if(!confirmed)throw Error('Speichern wurde nicht bestätigt. Bitte neu laden.');
-      cleanup=receipt.commit.cleanup_required;
-      apply(await request());reportView();
+      if(current===generation){
+        view=null;dirty=false;replace.checked=false;password.value='';
+        if(ready()){
+          const next=await request('network_read');
+          if(current===generation){apply(next);report(receipt.commit.cleanup_required,true);}
+        }else {attempted=false;status.textContent='Netzwerkparameter gespeichert.';}
+      }
     }catch(error){
-      status.textContent=confirmed?'Gespeichert · aktuellen Stand bitte neu laden.':error.message;
-      view=null;
-      password.value='';
-      replace.checked=false;
-    }finally{pending=false;update();}
+      if(current===generation){
+        status.textContent=confirmed?'Gespeichert · aktuellen Stand bitte neu laden.':error.message;
+        if(confirmed)view=null;
+      }
+    }finally{pending=false;updateFields();}
   };
-  replace.onchange=()=>{if(!replace.checked)password.value='';update();};
-  key.oninput=()=>{view=null;password.value='';replace.checked=false;status.textContent='';update();};
-  window.addEventListener('pagehide',()=>{key.value='';password.value='';});
-  update();
+  function markEdited(){dirty=true;status.textContent='Ungespeicherte Änderungen';updateFields();}
+  for(const input of [hostname,mode,ssid,password])input.oninput=markEdited;
+  replace.onchange=()=>{if(!replace.checked)password.value='';markEdited();};
+  return {
+    update(next,shown){
+      const entered=!visible&&shown;
+      connection=next;visible=shown;updateFields();
+      if(ready()&&(!attempted||(entered&&!dirty)))void read();
+    },
+    invalidate(){
+      generation++;view=null;attempted=dirty=false;replace.checked=false;password.value='';updateFields();
+    },
+    hasChanges(){return dirty||pending;}
+  };
 }

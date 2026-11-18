@@ -50,24 +50,8 @@
 <section id="gcode-view" class="content-page" aria-label="G-Code" hidden></section>
 <section id="tools-view" class="content-page" aria-label="Werkzeuge" hidden></section>
 <section id="settings-view" class="content-page" aria-label="Maschinenparameter" hidden>
-<details id="network-settings" class="network-settings">
-<summary>Netzwerk</summary>
-<form id="network-form" class="settings-block">
-<label>Admin-Schlüssel<input id="network-key" type="password" autocomplete="off" autocapitalize="off" maxlength="48" spellcheck="false"></label>
-<div class="button-row"><button id="network-load" type="button">Netzwerkparameter laden</button></div>
-<fieldset id="network-fields" disabled hidden>
-<label>Hostname<input id="network-hostname" required maxlength="63" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
-<label>WLAN-Modus<select id="network-mode"><option value="station">Mit WLAN verbinden</option><option value="ap">Eigener WLAN-Hotspot</option></select></label>
-<label>WLAN-Name (SSID)<input id="network-ssid" required maxlength="32" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
-<label class="network-password-change"><input id="network-replace-password" type="checkbox">WLAN-Passwort ändern</label>
-<label id="network-password-row" hidden>Neues WLAN-Passwort<input id="network-password" type="password" autocomplete="new-password" maxlength="64"><small>Leer speichern entfernt das Passwort.</small></label>
-<div class="button-row"><button id="network-save" type="submit">Speichern</button></div>
-</fieldset>
-<p id="network-status" role="status"></p>
-</form>
-</details>
-<div class="card-head"><h2>Maschinenparameter</h2></div>
-<div class="page-toolbar"><div><p id="settings-status" role="status">Parameter werden geladen …</p></div><button id="settings-reload" type="button">Neu laden</button></div>
+<div class="card-head"><h2>Parameter</h2></div>
+<div id="settings-machine-toolbar" class="page-toolbar"><div><p id="settings-status" role="status">Parameter werden geladen …</p></div><button id="settings-reload" type="button">Neu laden</button></div>
 <div id="settings-navigation-layout" class="page-master-detail" data-detail-open="false">
 <nav class="page-master page-navigation" aria-label="Parametergruppen">
 <button type="button" data-settings-tab="axes" class="page-nav-row selected" aria-current="true" aria-controls="settings-group-axes"><span><strong>Achsen</strong><small>Skalierung, Wege und Rampen</small></span></button>
@@ -75,8 +59,22 @@
 <button type="button" data-settings-tab="probing" class="page-nav-row" aria-controls="settings-group-probing"><span><strong>Antasten</strong><small>Taster und Kontaktfahrt</small></span></button>
 <button type="button" data-settings-tab="positions" class="page-nav-row" aria-controls="settings-group-positions"><span><strong>Positionen</strong><small>Parken und Werkzeugwechsel</small></span></button>
 <button type="button" data-settings-tab="touch" class="page-nav-row" aria-controls="settings-group-touch"><span><strong>Touch</strong><small>Bewegung und Nachlauf</small></span></button>
+<button type="button" id="settings-network-tab" data-settings-tab="network" class="page-nav-row" aria-controls="settings-group-network" hidden><span><strong>Netzwerk</strong><small>Hostname und WLAN</small></span></button>
 </nav>
-<form id="settings-form" class="page-detail"><div class="page-detail-head"><button id="settings-back" type="button" class="page-back">‹ Parameter</button><h3 id="settings-detail-title" class="page-detail-title">Achsen</h3></div><div id="settings-fields"></div><div class="page-toolbar settings-footer"><span id="settings-feedback" role="status" aria-live="polite"></span><div class="button-row"><button id="settings-revert" type="button" disabled>Verwerfen</button><button id="settings-save" type="submit" disabled>Speichern</button></div></div></form>
+<div class="page-detail">
+<div class="page-detail-head"><button id="settings-back" type="button" class="page-back">‹ Parameter</button><h3 id="settings-detail-title" class="page-detail-title">Achsen</h3></div>
+<form id="settings-form"><div id="settings-fields"></div><div class="page-toolbar settings-footer"><span id="settings-feedback" role="status" aria-live="polite"></span><div class="button-row"><button id="settings-revert" type="button" disabled>Verwerfen</button><button id="settings-save" type="submit" disabled>Speichern</button></div></div></form>
+<form id="settings-group-network" class="network-settings" hidden>
+<fieldset id="network-fields" class="settings-block" disabled hidden>
+<label>Hostname<input id="network-hostname" required maxlength="63" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+<label>WLAN-Modus<select id="network-mode"><option value="station">Mit WLAN verbinden</option><option value="ap">Eigener WLAN-Hotspot</option></select></label>
+<label>WLAN-Name (SSID)<input id="network-ssid" required maxlength="32" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+<label class="network-password-change"><input id="network-replace-password" type="checkbox">WLAN-Passwort ändern</label>
+<label id="network-password-row" hidden>Neues WLAN-Passwort<input id="network-password" type="password" autocomplete="new-password" maxlength="64"><small>Leer speichern entfernt das Passwort.</small></label>
+</fieldset>
+<div class="page-toolbar settings-footer"><span id="network-status" role="status" aria-live="polite"></span><div class="button-row"><button id="network-load" type="button">Neu laden</button><button id="network-save" type="submit" disabled>Speichern</button></div></div>
+</form>
+</div>
 </div>
 </section>
 <section id="help-view" class="content-page" aria-label="Befehlsreferenz" hidden></section>
