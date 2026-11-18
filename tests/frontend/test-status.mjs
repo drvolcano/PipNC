@@ -60,6 +60,11 @@ test('the activity color is cleared when a program pauses and returns when it re
   }
   context.state=state;
 });
+test('an OTA reports firmware activity instead of a machine job',()=>{
+  const controller={runtime:'esp32-p4',ui_version:12,runtime_mode:5,diagnostics:{state:'busy',primary:{message:{id:9004},severity:'info',source:'runtime'}}};
+  const [status]=resolve({controller,busy:true});
+  assert.equal(status.text,'Firmware wird aktualisiert …');assert.equal(status.level,'active');
+});
 test('one connection state updates the badge and message together immediately',()=>{
   const previous=context.state,previousFresh=context.isFresh;
   let fresh=false;
@@ -86,7 +91,7 @@ test('one connection state updates the badge and message together immediately',(
   assert.equal(nodes.get('mode').textContent,'Offline');assert.equal(message.textContent,'Verbinde …');
   context.state=previous;context.isFresh=previousFresh;
 });
-test('a stale GUI reuses the status field to reload on demand',()=>{
+test('a stale GUI is shown as a fault in the status field and can reload on demand',()=>{
   const previousFresh=context.isFresh;
   let reloads=0;
   context.isFresh=()=>false;context.uiReloadRequired=true;context.location={reload(){reloads++;}};
@@ -94,6 +99,7 @@ test('a stale GUI reuses the status field to reload on demand',()=>{
   const message=nodes.get('message');
   assert.equal(nodes.get('mode').textContent,'Offline');
   assert.equal(message.textContent,'GUI veraltet · Seite neu laden');
+  assert.equal(message.dataset.level,'error');assert.ok(message.classes.has('error'));
   assert.equal(message.role,'button');assert.equal(message.tabIndex,0);assert.equal(reloads,0);
   message.onclick();message.onkeydown({key:'Enter',preventDefault(){}});assert.equal(reloads,2);
   delete context.uiReloadRequired;delete context.location;context.isFresh=previousFresh;context.renderStatus();

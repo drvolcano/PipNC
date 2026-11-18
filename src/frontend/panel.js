@@ -1187,6 +1187,7 @@ function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='m
     const diagnostics=state.controller.diagnostics;
     const primary=diagnostics?.primary;
     if(!primary||!Object.hasOwn(ranks,primary.severity))add('Maschinenstatus nicht verfügbar.','warning','global','status');
+    else if(state.controller.runtime_mode===5&&primary.severity==='info')add('Firmware wird aktualisiert …','active','global','update');
     else if(state.operation==='home'&&['info','ready'].includes(primary.severity))add(referenceStatus(state),'active','global','home');
     else {
       const paused=state.operation==='program'&&['paused','waiting_tool'].includes(state.program?.status);
@@ -1218,7 +1219,7 @@ function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='m
     else if(info?.usb_reset_waiting_ack)add(label+' · '+diagnosticSummary(state).headline,'warning','global','usb_reset_ack');
     else if(info?.state==='fault')add(diagnosis(),'critical','global','fault');
     else if(p4&&info?.state==='busy'){
-      const activity=({1:'Startet …',4:'Prüfen …',5:'Aktualisieren …',6:'Stoppt …',7:'Startet …',8:'Übernehmen …',9:'Quittieren …',10:'Prüfen …'})[controller.runtime_mode];
+      const activity=({1:'Startet …',4:'Prüfen …',5:'Firmware wird aktualisiert …',6:'Stoppt …',7:'Startet …',8:'Übernehmen …',9:'Quittieren …',10:'Prüfen …'})[controller.runtime_mode];
       add(state.operation==='home'?referenceStatus(state):activity||nativeMessage(info.detail)||'Auftrag läuft …','active','global','busy');
     }
     else if(!(p4&&info?.state==='stopped')&&(state.hardware_connected===false||info?.connected===false))add(controller?.id==='ethercat'?diagnosis():label+' · keine aktuelle USB-Rückmeldung.'+(info?.detail?' '+info.detail:''),'error','global','usb');
@@ -1347,7 +1348,7 @@ function renderStatus() {
   const fresh=isFresh();
   paintConnectionLabels(fresh);
   const reload=typeof uiReloadRequired!=='undefined'&&uiReloadRequired;
-  const list=reload?[{text:'GUI veraltet · Seite neu laden'}]:chooseStatus({state,fresh,page:activePage,
+  const list=reload?[{text:'GUI veraltet · Seite neu laden',level:'error',rank:3}]:chooseStatus({state,fresh,page:activePage,
     motion:motionNotice&&performance.now()<motionNotice.expires?motionNotice:null,
     receipt:typeof window!=='undefined'?window.PipNcCommitReceipt?.notice():null,
     toolsDirty:typeof window!=='undefined'&&!!window.PipNcTools?.hasChanges(),
