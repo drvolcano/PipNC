@@ -10,6 +10,35 @@ der GUI zur Steuerung. „Offline“ erscheint im gleichen Feld mit rotem Hinter
 Die Bedientaste zeigt die Bedienfreigabe. Ein gesperrtes Bedienfenster beendet
 keinen Basisdienst.
 
+## Fachliche Schnittstelle
+
+Die folgenden Befehle beschreiben, was der CORE von der Bedienung erhält.
+„Bedienen“ schaltet die Eingabe des jeweiligen Endgeräts frei. Treffen
+gültige Befehle ein, übernimmt der CORE deren Ausführung und Überwachung.
+
+### EIN
+
+| Befehl | Eingabe und Wirkung |
+| --- | --- |
+| Jog | Achse, Richtung und Geschwindigkeit. Der CORE fährt mit den konfigurierten Rampen, solange der Handkontakt gültig ist. Jog-STOP oder Kontaktverlust bremst den laufenden Jog auf null. |
+| Tippen um Distanz | Achse, Richtung, Distanz und Geschwindigkeit. Der CORE übernimmt einen einzelnen Zielauftrag mit den wirksamen Grenzen. Die Achse hält am Ziel. `move` setzt diese Variante bereits um. |
+| Programmstart | Gewünschte Eingabe ist der Pfad einer G-Code-Datei auf der SD-Karte. Daraus soll der CORE den Auftrag vorbereiten und starten. In 0.3.29 übergibt die Bedienung die geladene Quelle samt Werkzeugkontext und Dokument-Key. |
+| Programmstop, Pause und Fortsetzen | Stop beendet den Auftrag. Pause hält an und erhält den Programmpunkt. Fortsetzen hebt die Pause für den identifizierten Auftrag auf. Ein programmierter M0-Halt trägt eine eigene Ereigniskennung. |
+| Parken | Gewünschter Befehl für eine hinterlegte Parkposition. Im ESP32-Stand offen. |
+| Homen | Startet die Referenzfahrt. Der CORE ermittelt den Maschinenbezug für die Achsen. |
+| Tasten | Gewünschter Messbefehl für den physischen Taster. Im ESP32-Stand offen. |
+| Spindel und Kühlung | Jeweils ein eigener Ein-/Aus-Befehl. CORE prüft die Freigabe und hält den übernommenen Schaltzustand. |
+| Quittieren | Bestätigt anhand der Ereignis-ID eine offene Meldung, deren Ursache behoben ist. |
+| Parameter | Maschinenparameter und POS-Grenzen lesen und speichern. CORE übernimmt gültige Änderungen an der Zyklusgrenze. Änderungen der Referenzgeometrie erfordern einen neuen Bezug. |
+
+### AUS
+
+| Rückmeldung | Inhalt |
+| --- | --- |
+| Istposition und Referenz je Achse | X/Y/Z mit gemessener Position, Referenzstatus und Datenfrische. |
+| CORE-Status | `RUN` oder `STOP`, wirksame Sperrgründe, offene Quittierung und aktueller Auftragszustand. |
+| Spindel und Kühlung | Jeweils Ein/Aus aus dem ausgegebenen EtherCAT-Prozessabbild. Eine physische Rückmeldung des angeschlossenen Verbrauchers braucht einen eigenen Eingang. |
+
 ## CORE-Zustand und Statusbits
 
 Die native Laufzeit bildet den CORE-Zustand aus den aktiven Statusbits und
@@ -44,20 +73,103 @@ Solange das Startereignis auf Bestätigung wartet, verweist die Statuszeile auf 
 
 Die Bediensperre gehört zur einzelnen Browser-Sitzung und verhindert ihre
 neuen Bewegungsstarts. Sie erhält die native Bedienhoheit und deren Heartbeat.
-Bereits akzeptierte Programmvorbereitung,
-Programmlauf und Referenzfahrt laufen weiter. Menüs und Bearbeitung bleiben
+Bereits akzeptierte Programmvorbereitung, Programmlauf und Referenzfahrt laufen
+beim Sperren weiter. Menüs und Bearbeitung bleiben
 mit ihren jeweiligen bisherigen Voraussetzungen verfügbar. Pause, STOP und
 Ausschalten bleiben möglich; Fortsetzen ist ein neuer Bewegungsstart.
 Ein eigener Handkontakt wird beim Sperren gezielt losgelassen.
 
-NC-STOP verwirft Fahrt, Bezug und Bewegungs-/AUX-Anforderungen. Der gesunde EtherCAT-Zyklus und
-seine native Überwachung laufen weiter. Wenn die Bedienverbindung abbricht oder
-ihr Heartbeat abläuft, übernimmt der Worker den NC-STOP noch im fälligen Buszyklus.
+Bei Verbindungsabbruch oder Ablauf der Bedienhoheit darf diese Sitzung keine
+neuen Befehle einreichen. Der CORE bremst einen aktiven Jog-/Touch-Kontakt mit
+dem vorhandenen Befehl und seiner Verzögerung auf null. Ein für RUN noch nicht
+angenommenes Programm wird zurückgezogen. Angenommene NC-Befehle und der
+Maschinenbezug laufen unabhängig von der Sitzung weiter. Nach erneuter
+Bedienübernahme kann der laufende Auftrag anhand seiner Run-ID gesteuert werden.
+
+NC-STOP verwirft Fahrt, Bezug und Bewegungs-/AUX-Anforderungen. Der gesunde
+EtherCAT-Zyklus und seine native Überwachung laufen weiter.
 Erst der ausdrückliche Wartungsauftrag
 `master_stop` unter CAT beendet den Master und sperrt den automatischen
 Wiederanlauf bis zu einem ausdrücklichen Start. Raw `/api/stop` bleibt dieser
 Wartungsauftrag. Echte Bus-/Timing-/Counter-/Ausgangsinvarianten behalten ihre
 native Fehlerabschaltung.
+
+## Eingänge zum CORE
+
+UI12 übergibt Bewegungs- und Wartungsaktionen an die native Laufzeit. Die
+Bedien-Sitzung prüft dabei Version, Controller-Epoch und für normale Befehle die
+Bedienhoheit sowie die monoton steigende Befehlsfolge. Der CORE prüft zusätzlich
+frische Prozessdaten, gültige Konfiguration und Grenzrevision, Zustand und die
+Voraussetzungen der einzelnen Operation. Epoch, Befehls-ID und native Sequenz
+binden die Annahme an genau diesen Auftrag. Ein positives ACK bestätigt die
+Annahme. Die tatsächliche Ausführung ist an den nachfolgenden Zustandsdaten
+erkennbar.
+
+| Eingang vom Bedienfenster | Native Operation und Wirkung |
+| --- | --- |
+| `take_control`, `release_control`, `heartbeat` | Bedienen freigeben bzw. Eingabe der Sitzung sperren und Bedienhoheit erneuern. Das Ende der Bedienhoheit nimmt künftigen Befehlen die Berechtigung. Ein vorhandener Handkontakt wird gezielt gebremst. |
+| `home` | `P4_CONTROL_HOME` startet die native Referenzfahrt bei frischen, ruhigen Prozessdaten und abgeschalteten AUX-Ausgängen. Der CORE ermittelt den Maschinenbezug und meldet Phase und Ergebnis. |
+| `move` | `P4_CONTROL_ABSOLUTE` erhält Achse, Maschinenziel als Encoderzählwert, Geschwindigkeit und Rampen. Die GUI übergibt Richtung und Weg. Die native Annahme prüft Referenz, Haltezustand und Zielgrenzen. |
+| `jog_start`, `jog_stop`, `touch_begin`, `touch_delta`, `touch_release`, `touch_brake`, `touch_end` | `P4_CONTROL_VELOCITY` erhält einen Handkontakt mit Achse, Sollgeschwindigkeit und Rampen. TOUCH braucht zusätzlich einen frischen serverseitigen Eingabenachweis. Freigabe, Ablauf oder Verbindungsverlust erzeugen Sollgeschwindigkeit null auf derselben nativen ID. |
+| `output` mit `spindle` oder `coolant` und `value` | `P4_CONTROL_HOLD` bei referenzierten, gehaltenen Achsen oder `P4_CONTROL_AUX` bei bestätigten ausgeschalteten Antrieben. Einschalten braucht Bewegungsfreigabe, Ausschalten ist auch bei gesetzter Bediensperre möglich. |
+| `program_start` | Bindet Quelle, Werkzeugkontext und Dokument-Key. Nach bestätigter Vorbereitung, Startposition und HOLD nimmt der CORE `P4_CONTROL_PROGRAM` mit der Programm-ID an. Danach plant und fährt er autonom. |
+| `program_pause`, `program_resume`, `program_override` | Pause und Fortsetzen ändern den laufenden `P4_CONTROL_PROGRAM`-Auftrag. M0-Fortsetzen nutzt `P4_CONTROL_EVENT_ACK` mit Ereignisindex und Nonce. Override wird bei dafür freigegebenem Halt an die aktuelle Planbindung übergeben. |
+| `program_abort`, `stop` | Programmabbruch prüft den aktuellen Auftrag und die Bedienhoheit. Der ausdrückliche NC-STOP verwirft Auftrag, Referenz und Aktorausgänge und hält EtherCAT im Takt. `stop` mit `scope: manual` gibt ausschließlich den Handkontakt frei. |
+| `event_ack` mit `event_id` | Quittiert genau das offene, quittierbare Ereignis im aktuellen, wieder gesunden Controller. Meldungsquittierung startet keine Fahrt. |
+| CAT-Wartung `master_stop`, Bus-Start, `recover`, Shadow und Benchmark | Explizite Wartung. Master-STOP schließt den Bus, Bus-Start prüft Station und PDOs. Recovery ist ein begrenzter Reset in bestätigtem Stillstand. Shadow simuliert, Benchmark misst. |
+| NC-Parameter und POS-Grenzen übernehmen | Die Laufzeit prüft den bestätigten HOLD-/OFF-Zustand und übernimmt gespeicherte Werte an einer frischen Zyklusgrenze. Geänderte Referenzgeometrie bindet die Konfiguration an eine neue Epoch und verwirft den alten Maschinenbezug. |
+
+`ready`, `view`, `state_ack`, Statusabfragen, Vorschau und gewöhnlicher
+Dateizugriff gehören zum Transport bzw. zur Datenaufbereitung. Maschinensignale
+kommen zyklisch über EtherCAT. An der EL1018 sind Eingang 1 (Abschaltzweig OK)
+und Eingang 2 (Maschine eingeschaltet) aktiv high. Die EL7041 liefern je Achse
+Encoderstatus, Zähler, Latch und Antriebsstatus. Der Master prüft Link, WKC,
+AL-Zustand und Zeitgrenzen, bevor er Eingangsdaten als frisch freigibt.
+
+### Befehlsformat
+
+- Über `/ws` trägt ein `command` die Felder `type`, `id`, `action` und
+  `controller_epoch` sowie die Parameter der Aktion. Die Controller-Epoch
+  hat die Form `p4-` gefolgt von 16 Hexziffern. Die Sitzung und der Auftrag
+  führen eigene Zähler. Expliziter STOP bleibt auch vor der normalen
+  Bedienfreigabe möglich. Der Server antwortet mit `ack` oder `error` und
+  derselben `id`.
+- Programmstart und Datenanfragen verwenden `request` mit `id`, `action`,
+  `controller_epoch` und `data`. Der größere Transfer läuft über
+  `POST /api/ui-request` mit einem Ticket der aktuellen Sitzung. Die kleinen
+  Programmaktionen Pause, Fortsetzen, Abbrechen und Override laufen über
+  denselben WebSocket. `result` trägt die `id` der Anfrage.
+- Die direkte Wartungsschnittstelle verwendet Admin-Authentifizierung.
+  `POST /api/owner` nimmt `name` an und liefert `token` und die numerische
+  `epoch`. `/api/control` verlangt `token`, `epoch`, `sequence` und `mode`.
+  `home` braucht keine weiteren Werte. `hold` und `aux` akzeptieren
+  `aux_mask` von 0 bis 3. `jog` nutzt `axis`, `velocity_mm_s` und optional
+  die bestehende `id`. `absolute` nutzt `axis`, `target_count` und
+  `speed_mm_s`. Beide akzeptieren konfigurierte Rampen und `aux_mask`.
+  `program` nutzt `id` und `pause`, `ack` zusätzlich zum `id` die Werte
+  `event_index` und `event_nonce` für einen bestätigten M0-Halt.
+  `/api/renew` erneuert die Bedienhoheit und einen aktiven Jog.
+  `/api/release` bremst den Handkontakt, `/api/owner-release` gibt die
+  Bedienhoheit ab. Erfolgreiche Befehlsannahme ergibt HTTP `202`.
+
+## Ausgänge und Rückmeldungen des CORE
+
+| Richtung | Inhalt |
+| --- | --- |
+| CORE → EtherCAT-Master | Ein befristetes Ausgangsabbild mit Sequenz, Steuerwort und Sollgeschwindigkeit je Achse sowie logischer AUX-Maske. Ein gegebenenfalls erforderlicher Reset besitzt eine eigene Freigabe. Der native Zyklus überwacht auch ohne Browser Ablaufzeit, Position, Grenzen, Referenz, Antriebszustand und Prozessdaten. |
+| EtherCAT-Master → Klemmen | EL2008 Ausgang 1 Alive, Ausgang 2 Spindel, Ausgang 3 Kühlung. Die EL7041 erhalten die freigegebenen Steuerwörter und Geschwindigkeitssollwerte. Alive wird vom Master bei gesunder OP-Kommunikation gesetzt. |
+| CORE → Bedienfenster | UI12 `state` mit Controller-Epoch und `seq`, `controller.core_state`, Status- und Quittierbits, `diagnostics.primary` und operationsbezogenen `controller.permissions`. Referenz, Position, Antriebe, Ist-Ausgänge und Programmfortschritt kommen aus aktuellen Mess- und Laufzeitdaten. |
+| CORE/CAT-Details und Status-API | CORE liefert Ereignis-ID, Ursache, Quittierstatus und Laufzeitdiagnose. CAT liefert Buszustand, WKC, Zeitwerte und PDO-Abbild. `GET /api/status` liefert denselben Gerätebezug für Diagnose. `Online`/`Offline` bildet das Endgerät aus seiner Verbindung und der Frische der Zustandsdaten. |
+
+Das Prozessabbild umfasst je 25 Byte pro Richtung. Byte 0 enthält EL1018-DI
+bzw. EL2008-DO. Ab Byte 1 folgen X, Y und Z mit je 8 Byte. Im Eingangsblock
+lauten die lokalen Offsets 0 Encoderstatus, 2 Encoderzähler, 4 Latch und
+6 Antriebsstatus. Im Ausgangsblock stehen 0 und 2 für Encodersteuerung und
+Zählersollwert. Der reguläre CORE schreibt dort null. Offset 4 ist das
+Antriebssteuerwort und Offset 6 die vorzeichenbehaftete Sollgeschwindigkeit.
+Alle Wörter sind 16 Bit in Little Endian. Der Master gibt die Stellwerte nur
+mit gültigem Freigabezustand und einem frischen, einmalig verwendeten
+Ausgangsframe aus.
 
 ## Einschalten
 

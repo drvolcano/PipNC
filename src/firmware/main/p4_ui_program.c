@@ -79,13 +79,17 @@ static bool owned(const P4UiSession *session,const P4RuntimeSnapshot *s){
 }
 static bool owner_bound(const UiProgram *p,const P4UiSession *session){
     return session&&session->authenticated&&!session->observer&&session->ready&&session->epoch==p->epoch&&
-        p->owner[0]&&equal(p->owner,session->owner_token)&&p4_ui_commands_owned(session);
+        (p->sent||(p->owner[0]&&equal(p->owner,session->owner_token)))&&p4_ui_commands_owned(session);
+}
+static bool run_client(const UiProgram *p,const P4UiSession *session,const char *client){
+    return token(client)&&(equal(client,p->client)||(p->sent&&!equal(p->owner,session->owner_token)));
 }
 static void run_label(uint64_t id,char out[40]){snprintf(out,40,"p4-%"PRIu64,id);}
 static void abort_job(const UiProgram *p,P4Message reason,bool release){
     bool changed=false;
     portENTER_CRITICAL(&lock);
-    if(job.generation==p->generation&&job.bound&&!job.completed&&!job.aborted){
+    if(job.generation==p->generation&&job.bound&&!job.completed&&!job.aborted&&
+       (!release||(!job.submitting&&!job.sent))){
         job.pending=job.reserving=job.submitting=job.awaiting_reply=false;job.aborted=true;
         job.message=reason;changed=true;
     }
@@ -155,7 +159,7 @@ static cJSON *reply(const P4UiSession *session,const char *client,bool preview,P
     cJSON *program=p4_ui_state_program(s,m,session,(uint64_t)esp_timer_get_time());free(s);free(m);
     if(!program||!p4_ui_program_project(program,session)){cJSON_Delete(program);return NULL;}
     UiProgram p=copied();char label[40];run_label(p.id,label);
-    const bool can=p.bound&&client&&equal(client,p.client)&&owner_bound(&p,session)&&
+    const bool can=p.bound&&owner_bound(&p,session)&&run_client(&p,session,client)&&
         equal(string(program,"run_id",40),label)&&!p.aborted;
     cJSON *out=cJSON_CreateObject();if(!out){cJSON_Delete(program);return NULL;}
     if(!cJSON_AddItemToObject(out,"program",program)){cJSON_Delete(program);cJSON_Delete(out);return NULL;}
@@ -227,7 +231,8 @@ static bool start(const P4UiSession *session,const cJSON *data,PipNcDiagnostic *
 }
 static bool bound_request(const P4UiSession *session,const cJSON *data,UiProgram *p,P4RuntimeSnapshot *s,PipNcDiagnostic *error){
     *p=copied();p4_runtime_snapshot(s);char label[40];run_label(p->id,label);
-    if(!p->bound||!p->id||!owner_bound(p,session)||!owned(session,s)||!equal(string(data,"client_token",96),p->client)||
+    const char *client=string(data,"client_token",96);
+    if(!p->bound||!p->id||!owner_bound(p,session)||!owned(session,s)||!run_client(p,session,client)||
        !equal(string(data,"run_id",40),label)||s->controller_epoch!=p->epoch)
         return fail(error,PIPNC_DIAG_UI_PROGRAM_RUN_IDENTITY);
     return true;
@@ -257,7 +262,8 @@ cJSON *p4_ui_program_request(const P4UiSession *session,const char *action,const
     bool ok=bound_request(session,data,&p,s,error);
     if(ok&&aborting){
         if(p.completed||p.aborted){ok=false;fail(error,PIPNC_DIAG_UI_PROGRAM_FINISHED);}
-        else abort_job(&p,p4_message(P4_MSG_RUNTIME_OPERATOR_STOP),true);
+        else if((ok=p4_runtime_abort_program(session->owner_token,p.epoch,p.id,error)))
+            abort_job(&p,p4_message(P4_MSG_RUNTIME_OPERATOR_STOP),false);
     }else if(ok){
         const P4ControlSnapshot *c=&s->control;uint64_t now=(uint64_t)esp_timer_get_time();
         ok=p.sent&&!p.aborted&&!p.completed&&healthy(s,now)&&s->program_id==p.id&&c->program_id==p.id&&
@@ -267,7 +273,7 @@ cJSON *p4_ui_program_request(const P4UiSession *session,const char *action,const
             double percent;
             ok=c->program_paused&&hold(s,false)&&c->can_override&&!c->override_preparing&&!s->program_preparing&&
                 number(data,"override_percent",1.,100.,&percent);
-            if(ok)ok=p4_runtime_override(p.owner,percent,error);
+            if(ok)ok=p4_runtime_override(session->owner_token,percent,error);
             else fail_percent(error,get(data,"override_percent"));
         }else{
             P4ControlRequest request={.epoch=p.epoch,.id=p.id,.mode=P4_CONTROL_PROGRAM,.axis=-1,.pause=!resume};
@@ -281,23 +287,23 @@ cJSON *p4_ui_program_request(const P4UiSession *session,const char *action,const
                 }else if(get(data,"wait_event_index")||get(data,"wait_nonce"))ok=false;
                 if(!ok)fail(error,PIPNC_DIAG_UI_PROGRAM_PAUSE_UNCONFIRMED);
             }else if(c->program_paused||c->program_phase==P4_PHASE_M0){ok=false;fail(error,PIPNC_DIAG_UI_PROGRAM_ALREADY_PAUSED);}
-            if(ok)ok=submit&&submit(p.owner,p.epoch,&request,error);
+            if(ok)ok=submit&&submit(session->owner_token,p.epoch,&request,error);
         }
     }
     free(s);if(!ok)return NULL;
     cJSON *out=reply(session,client,false,error);
-    if(!out){abort_job(&p,p4_message(P4_MSG_PROGRAM_RESPONSE_MEMORY),true);fail(error,PIPNC_DIAG_UI_PROGRAM_REPLY_MEMORY);}
+    if(!out)fail(error,PIPNC_DIAG_UI_PROGRAM_REPLY_MEMORY);
     return out;
 }
 void p4_ui_program_tick(P4UiSubmitFn submit,uint64_t now){
     UiProgram p=copied();if(!p.bound||p.completed||p.aborted)return;
-    P4RuntimeSnapshot *s=malloc(sizeof(*s));if(!s){abort_job(&p,p4_message(P4_MSG_PROGRAM_STATUS_MEMORY),true);return;}
+    P4RuntimeSnapshot *s=malloc(sizeof(*s));if(!s)return;
     p4_runtime_snapshot(s);
-    bool valid=p.owner[0]&&p4_runtime_owned(p.owner)&&s->owner_active&&s->controller_epoch==p.epoch&&healthy(s,now)&&
-        s->control.limits_revision==p.limits_revision;
-    if(!valid){free(s);abort_job(&p,p4_message(P4_MSG_PROGRAM_PERMISSION_LOST),true);return;}
-    if(p.reserving){free(s);return;}
+    if(p.reserving||p.submitting){free(s);return;}
     if(p.pending){
+        bool valid=p.owner[0]&&p4_runtime_owned(p.owner)&&s->owner_active&&s->controller_epoch==p.epoch&&healthy(s,now)&&
+            s->control.limits_revision==p.limits_revision;
+        if(!valid){free(s);abort_job(&p,p4_message(P4_MSG_PROGRAM_PERMISSION_LOST),true);return;}
         if(now<p.accepted_us||now-p.accepted_us>PREPARE_US||p4_runtime_program_preparation_id(p.owner,p.epoch)!=p.id){
             free(s);abort_job(&p,p4_message(P4_MSG_PROGRAM_PREPARATION_EXPIRED),true);return;
         }
@@ -319,25 +325,26 @@ void p4_ui_program_tick(P4UiSubmitFn submit,uint64_t now){
         bool accepted=submit&&submit(p.owner,p.epoch,&request,&error);
         portENTER_CRITICAL(&lock);
         valid=job.generation==p.generation&&!job.aborted&&job.submitting;
-        if(valid&&accepted){job.submitting=false;job.sent=true;job.submitted_us=now;}
+        if(valid){job.submitting=false;if(accepted){job.sent=true;job.submitted_us=now;}}
         portEXIT_CRITICAL(&lock);
         if(!accepted)abort_job(&p,p4_message(P4_MSG_PROGRAM_START_REJECTED),true);
-        else if(!valid)p4_runtime_release(p.owner);
         return;
     }
-    if(p.submitting){free(s);return;}
     if(p.sent){
+        if(s->controller_epoch!=p.epoch||s->mode==P4_FAULT||s->control.limits_revision!=p.limits_revision){
+            free(s);abort_job(&p,p4_message(P4_MSG_PROGRAM_TERMINATED),false);return;
+        }
         bool native=s->program_id==p.id&&s->control.program_id==p.id&&equal(s->program_key,p.key);
         if(native){
             const P4ControlSnapshot *c=&s->control;
-            if(c->program_error.id){free(s);abort_job(&p,p4_message(P4_MSG_RUNTIME_CONTROLLER_FAULT),true);return;}
+            if(c->program_error.id){free(s);abort_job(&p,p4_message(P4_MSG_RUNTIME_CONTROLLER_FAULT),false);return;}
             bool complete=c->program_finished&&!c->program_active&&c->mode==P4_CONTROL_HOLD&&hold(s,true);
             portENTER_CRITICAL(&lock);
             if(job.generation==p.generation&&!job.aborted){job.seen_native=true;if(complete)job.completed=true;}
             portEXIT_CRITICAL(&lock);
-            if(!c->program_active&&!complete){free(s);abort_job(&p,p4_message(P4_MSG_PROGRAM_TERMINATED),true);return;}
+            if(!c->program_active&&!complete){free(s);abort_job(&p,p4_message(P4_MSG_PROGRAM_TERMINATED),false);return;}
         }else if(p.seen_native||now<p.submitted_us||now-p.submitted_us>START_ACK_US||s->program_id!=p.id){
-            free(s);abort_job(&p,p4_message(P4_MSG_PROGRAM_START_UNCONFIRMED),true);return;
+            free(s);abort_job(&p,p4_message(P4_MSG_PROGRAM_START_UNCONFIRMED),false);return;
         }
     }
     free(s);
@@ -354,8 +361,5 @@ void p4_ui_program_reply(const char *owner,bool delivered){
 }
 void p4_ui_program_closed(const char *owner){
     if(!owner||!*owner)return;
-    UiProgram p=copied();if(p.bound&&equal(p.owner,owner)){
-        abort_job(&p,p4_message(P4_MSG_PROGRAM_BROWSER_CLOSED),true);
-        portENTER_CRITICAL(&lock);if(job.generation==p.generation)job.owner[0]=0;portEXIT_CRITICAL(&lock);
-    }
+    UiProgram p=copied();if(p.bound&&equal(p.owner,owner))abort_job(&p,p4_message(P4_MSG_PROGRAM_BROWSER_CLOSED),true);
 }

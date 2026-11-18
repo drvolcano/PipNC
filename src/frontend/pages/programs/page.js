@@ -323,7 +323,7 @@ window.PipNcPrograms = (() => {
   }
   function updateState(next,{details=true}={}) {
     programDetailsReady=details;
-    if(!next){cancelBrowserPreview();executionOnline=false;executionReadNeeded=true;executionReadPending=false;executionOwnerRun=null;executionRevision=-1;executionBusy=false;executionTempoPending=null;executionOperation++;executionConnection++;scheduleProgram();return;}
+    if(!next){cancelBrowserPreview();executionOnline=false;executionSessionOwned=false;executionReadNeeded=true;executionReadPending=false;executionOwnerRun=null;executionRevision=-1;executionBusy=false;executionTempoPending=null;executionOperation++;executionConnection++;scheduleProgram();return;}
     const epoch=next.controller?.epoch??null,changed=controllerEpoch!==null&&controllerEpoch!==epoch;
     if(controllerEpoch!==epoch){
       controllerEpoch=epoch;executionConnection++;executionOperation++;executionReadPending=false;executionReadNeeded=true;
@@ -335,6 +335,7 @@ window.PipNcPrograms = (() => {
       }
     }
     executionOnline=true;executionP4=next.controller?.runtime==='esp32-p4'&&next.controller.ui_version===12;controllerProgramReason=executionP4?next.controller?.program_reason:null;executionSupported=next.program?.supported===true;
+    if(executionP4&&next.can_control===true&&!executionSessionOwned&&programModel.active(next.program?.status))executionReadNeeded=true;
     executionPermissions=executionP4?next.controller.permissions:null;executionSessionOwned=next.can_control===true;
     const rawOutputs=next.ethercat?.do,actuatorsOff=next.controller?.runtime==='esp32-p4'
       ?Number.isInteger(rawOutputs)&&rawOutputs>=0&&rawOutputs<=255&&(rawOutputs&0xfe)===0:rawOutputs===0;

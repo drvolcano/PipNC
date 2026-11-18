@@ -23,6 +23,8 @@ static PipNcDiagnostic error;
 static const char client[]="browser-synthetic-0123456789012345";
 static const char other_client[]="browser-synthetic-9999999999999999";
 static const char owner[]="synthetic-native-owner";
+static const char replacement[]="replacement-native-owner";
+static const char *current_owner=owner;
 static cJSON *received_context;
 static unsigned allocations,fail_at,live_allocations;
 #define CHECK(x) do{checks++;if(!(x)){fprintf(stderr,"ui program line%d %s [ID %u]\n",__LINE__,#x,error.id);abort();}}while(0)
@@ -30,10 +32,17 @@ static cJSON *get(const cJSON *o,const char *key){return cJSON_GetObjectItemCase
 int64_t esp_timer_get_time(void){return (int64_t)now;}
 void p4_runtime_snapshot(P4RuntimeSnapshot *out){*out=state;}
 bool p4_runtime_machine(P4MachineSettings *out){*out=machine;return true;}
-bool p4_runtime_owned(const char *token){return native_owned&&!strcmp(token,owner);}
+bool p4_runtime_owned(const char *token){return native_owned&&!strcmp(token,current_owner);}
 bool p4_ui_commands_owned(const P4UiSession *s){return s&&p4_runtime_owned(s->owner_token);}
 void p4_ui_commands_epoch(uint64_t value,char out[33]){snprintf(out,33,"test-epoch-%llu",(unsigned long long)value);}
-void p4_runtime_release(const char *token){releases++;if(p4_runtime_owned(token)){stops++;native_owned=false;state.owner_active=false;state.mode=P4_STOPPING;state.program_ready=state.program_preparing=false;state.control.reference_mask=0;}}
+void p4_runtime_release(const char *token){
+    releases++;
+    if(p4_runtime_owned(token)){native_owned=false;state.owner_active=false;state.program_ready=state.program_preparing=false;}
+}
+bool p4_runtime_abort_program(const char *token,uint64_t epoch,uint64_t id,PipNcDiagnostic *err){
+    if(!p4_runtime_owned(token)||epoch!=state.controller_epoch||id!=assigned)return pipnc_diagnostic_fail(err,PIPNC_DIAG_UI_PROGRAM_RUN_IDENTITY);
+    stops++;p4_runtime_release(token);state.mode=P4_STOPPING;state.control.reference_mask=0;return true;
+}
 bool p4_runtime_prepare_program_context(const char *token,const char *source,const char *name,double percent,const cJSON *context,PipNcDiagnostic *err){
     CHECK(p4_runtime_owned(token)&&source&&*source&&name&&percent>=1&&percent<=100);
     preparations++;cJSON_Delete(received_context);received_context=cJSON_Duplicate(context,true);
@@ -61,7 +70,10 @@ static bool submit(const char *token,uint64_t epoch,const P4ControlRequest *requ
 static void word(unsigned a,unsigned offset,unsigned value){state.master.outputs[1+8*a+offset]=(uint8_t)value;state.master.outputs[1+8*a+offset+1]=(uint8_t)(value>>8);}
 static void fresh(void){state.master.sample_time_us=state.control.sample_us=now;}
 static void fixture(void){
-    p4_ui_program_closed(owner);
+    state.mode=P4_FAULT;
+    p4_ui_program_tick(submit,now);
+    p4_ui_program_closed(current_owner);
+    current_owner=owner;
     char fixture_error[128];CHECK(p4_test_machine_fixture(&machine,"src/firmware/Machine.example.ini",fixture_error,sizeof(fixture_error)));
     memset(&state,0,sizeof(state));state.mode=P4_RUNNING;state.core_state=P4_CORE_RUN;state.boot_verified=state.control_configured=state.machine_config_valid=state.owner_active=state.ethernet_ready=true;
     state.controller_epoch=17;state.stored_limits_revision=3;
@@ -147,18 +159,24 @@ static void context_and_failures(void){
         p4_ui_program_tick(submit,now);CHECK(!submissions);fresh();state.program_ready=true;p4_ui_program_tick(submit,now);CHECK(!submissions);
     }
     fixture();prepare_fail=true;data=start_data();CHECK(!request("program_start",data)&&preparations==1&&!submissions);cJSON_Delete(data);
-    fixture();cJSON_Delete(started());prepared();submit_fail=true;p4_ui_program_tick(submit,now);CHECK(submissions==1&&stops==1);fresh();p4_ui_program_tick(submit,now);CHECK(submissions==1);
+    fixture();cJSON_Delete(started());prepared();submit_fail=true;p4_ui_program_tick(submit,now);CHECK(submissions==1&&!stops);fresh();p4_ui_program_tick(submit,now);CHECK(submissions==1);
 }
 static void close_during_prepare(void){p4_ui_program_closed(owner);}
 static void nested_tick(void){p4_ui_program_tick(submit,now);}
 static void close_during_submit(void){p4_ui_program_closed(owner);}
 static void cancellation(void){
     fixture();cJSON *pending=start_data(),*accepted=request("program_start",pending);CHECK(accepted);cJSON_Delete(accepted);cJSON_Delete(pending);
-    prepared();p4_ui_program_reply(owner,false);p4_ui_program_reply(owner,true);fresh();p4_ui_program_tick(submit,now);CHECK(!submissions&&stops==1);
-    fixture();in_prepare=close_during_prepare;cJSON *data=start_data();CHECK(!request("program_start",data)&&preparations==1&&stops==1);cJSON_Delete(data);fresh();p4_ui_program_tick(submit,now);CHECK(!submissions);
+    prepared();p4_ui_program_reply(owner,false);p4_ui_program_reply(owner,true);fresh();p4_ui_program_tick(submit,now);CHECK(!submissions&&!stops);
+    fixture();in_prepare=close_during_prepare;cJSON *data=start_data();CHECK(!request("program_start",data)&&preparations==1&&!stops);cJSON_Delete(data);fresh();p4_ui_program_tick(submit,now);CHECK(!submissions);
     fixture();cJSON_Delete(started());prepared();in_submit=nested_tick;p4_ui_program_tick(submit,now);CHECK(submissions==1);in_submit=NULL;
-    fixture();cJSON_Delete(started());prepared();in_submit=close_during_submit;p4_ui_program_tick(submit,now);CHECK(submissions==1&&stops==1);in_submit=NULL;fresh();p4_ui_program_tick(submit,now);CHECK(submissions==1);
-    active_fixture();p4_ui_program_closed("another-owner");CHECK(!stops);p4_ui_program_closed(owner);CHECK(stops==1);fresh();p4_ui_program_tick(submit,now);CHECK(submissions==1);
+    fixture();cJSON_Delete(started());prepared();in_submit=close_during_submit;p4_ui_program_tick(submit,now);CHECK(submissions==1&&!stops);in_submit=NULL;fresh();p4_ui_program_tick(submit,now);CHECK(submissions==1);
+    active_fixture();p4_ui_program_closed("another-owner");CHECK(!stops);p4_ui_program_closed(owner);
+    p4_runtime_release(owner);fresh();p4_ui_program_tick(submit,now);
+    CHECK(!stops&&submissions==1&&state.control.program_active&&state.control.reference_mask==7);
+    current_owner=replacement;native_owned=state.owner_active=true;strcpy(session.owner_token,replacement);
+    cJSON *transfer=binding();cJSON_SetValuestring(get(transfer,"client_token"),other_client);
+    cJSON *pause=request("program_pause",transfer);CHECK(pause&&submissions==2&&sent[1].pause);cJSON_Delete(pause);
+    cJSON *aborted=request("program_abort",transfer);CHECK(aborted&&stops==1);cJSON_Delete(aborted);cJSON_Delete(transfer);
     fixture();cJSON_Delete(started());data=binding();cJSON *out=request("program_abort",data);CHECK(out&&stops==1&&!submissions);cJSON_Delete(out);cJSON_Delete(data);
     /* A completed snapshot arriving after abort can never arm RUN again. */
     prepared();state.control.program_id=assigned;state.control.program_finished=true;state.control.program_phase=P4_PHASE_COMPLETE;fresh();p4_ui_program_tick(submit,now);CHECK(!submissions);
@@ -223,9 +241,9 @@ static void old_terminal_and_deadlines(void){
     CHECK(!strcmp(get(program,"document_key")->valuestring,expected_key));cJSON_Delete(out);
     prepared();p4_ui_program_tick(submit,now);CHECK(submissions==1&&!stops);
     /* Late terminal metadata from the old ID cannot complete the new run. */
-    fresh();p4_ui_program_tick(submit,now);CHECK(!stops);now+=250001;fresh();p4_ui_program_tick(submit,now);CHECK(stops==1);
+    fresh();p4_ui_program_tick(submit,now);CHECK(!stops);now+=250001;fresh();p4_ui_program_tick(submit,now);CHECK(!stops);
     state.control.program_id=assigned;state.control.program_finished=true;fresh();p4_ui_program_tick(submit,now);CHECK(submissions==1);
-    fixture();cJSON_Delete(started());now+=180000001;fresh();p4_ui_program_tick(submit,now);CHECK(!submissions&&stops==1);
+    fixture();cJSON_Delete(started());now+=180000001;fresh();p4_ui_program_tick(submit,now);CHECK(!submissions&&!stops);
     prepared();p4_ui_program_reply(owner,true);fresh();p4_ui_program_tick(submit,now);CHECK(!submissions);
 }
 static cJSON *base_preparing(void){
@@ -254,7 +272,7 @@ static void pending_metadata_and_override(void){
 static void terminal_never_masks_foreign_preparation(void){
     for(unsigned kind=0;kind<2;kind++){
         active_fixture();
-        if(kind)p4_ui_program_closed(owner);
+        if(kind){cJSON *data=binding();cJSON_Delete(request("program_abort",data));cJSON_Delete(data);}
         else{state.control.program_active=false;state.control.program_finished=true;state.control.program_phase=P4_PHASE_COMPLETE;state.control.mode=P4_CONTROL_HOLD;fresh();p4_ui_program_tick(submit,now);}
         cJSON *base=base_preparing(),*before=cJSON_Duplicate(base,true);CHECK(before&&p4_ui_program_project(base,&session)&&cJSON_Compare(base,before,true));
         cJSON_Delete(before);cJSON_Delete(base);
@@ -283,7 +301,7 @@ static void *allocate(size_t size){if(++allocations==fail_at)return NULL;void *p
 static void release(void *pointer){if(pointer){CHECK(live_allocations);live_allocations--;free(pointer);}}
 static void response_oom(void){
     fixture();cJSON *data=start_data();cJSON_Hooks hooks={.malloc_fn=allocate,.free_fn=release};allocations=live_allocations=0;fail_at=0;cJSON_InitHooks(&hooks);fail_reply=true;
-    CHECK(!request("program_start",data)&&preparations==1&&stops==1&&!submissions);cJSON_Delete(received_context);received_context=NULL;CHECK(!live_allocations);cJSON_InitHooks(NULL);cJSON_Delete(data);
+    CHECK(!request("program_start",data)&&preparations==1&&!stops&&!submissions);cJSON_Delete(received_context);received_context=NULL;CHECK(!live_allocations);cJSON_InitHooks(NULL);cJSON_Delete(data);
 }
 int main(void){
     CHECK(p4_ui_program_handles("program_read")&&!p4_ui_program_handles("program_park")&&!p4_ui_program_handles("program_compile")&&!p4_ui_program_handles(NULL));

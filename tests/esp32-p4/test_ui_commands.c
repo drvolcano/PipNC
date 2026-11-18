@@ -40,7 +40,7 @@ bool p4_runtime_acquire_checked(const char *name,uint64_t epoch,char out[33],Pip
     if(owner||!epoch||epoch!=runtime.controller_epoch)return false;
     owner=true;memset(native_owner,'a',32);native_owner[32]=0;memcpy(out,native_owner,33);return true;
 }
-void p4_runtime_release(const char *token){if(p4_runtime_owned(token)){owner=false;stops++;}}
+void p4_runtime_release(const char *token){if(p4_runtime_owned(token))owner=false;}
 bool p4_runtime_ack_event(const char *token,uint64_t epoch,uint64_t event_id,PipNcDiagnostic *why){
     CHECK(p4_runtime_owned(token));event_acks++;ack_epoch=epoch;ack_id=event_id;
     if(!event_ack_success)pipnc_diagnostic_fail(why,PIPNC_DIAG_UNKNOWN);
@@ -107,7 +107,7 @@ static void identity(void){
     CHECK(!handle("{\"type\":\"command\",\"id\":99,\"action\":\"home\",\"controller_epoch\":\"p4-0000000000000008\"}"));CHECK(controls==0);
     /* A disconnected prior session cannot stop a newer native owner. */
     strcpy(native_owner,"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");p4_ui_commands_close(&session);CHECK(stops==0);
-    reset();acquire();runtime.controller_epoch=8;runtime.control.epoch=8;p4_ui_commands_tick(&session,&runtime,now);CHECK(!session.ready&&!session.owner_token[0]&&stops==1&&session.epoch==8);
+    reset();acquire();runtime.controller_epoch=8;runtime.control.epoch=8;p4_ui_commands_tick(&session,&runtime,now);CHECK(!session.ready&&!session.owner_token[0]&&!stops&&!owner&&session.epoch==8);
     reset();ready();acquire_epoch_race=true;CHECK(!command("take_control",NULL));
     CHECK(acquires==1&&!owner&&!session.owner_token[0]&&!stops&&!controls);
     p4_ui_commands_tick(&session,&runtime,now);CHECK(!session.ready&&!stops&&!session.owner_token[0]);
@@ -123,8 +123,8 @@ static void ui_major(void){
     CHECK(p4_ui_commands_owned(&session)&&!session.ui_version_mismatch&&!stops); /* Old epoch cannot withdraw the current owner. */
     grant();session.manual.kind=P4_UI_MANUAL_JOG;strcpy(session.manual.token,"old-gesture");
     CHECK(!handle("{\"type\":\"ready\",\"ui_version\":9,\"mode\":\"live\",\"controller_epoch\":\"p4-0000000000000007\"}"));
-    CHECK(stops==1&&!owner&&!session.owner_token[0]&&!session.ready&&session.ui_version_mismatch);CHECK(session.manual.kind==P4_UI_MANUAL_NONE&&!session.grants[0].born_us);
-    CHECK(!command("home",NULL)&&!controls);CHECK(command("stop",NULL)&&stops==2); /* STOP remains independent of READY. */
+    CHECK(!stops&&!owner&&!session.owner_token[0]&&!session.ready&&session.ui_version_mismatch);CHECK(session.manual.kind==P4_UI_MANUAL_NONE&&!session.grants[0].born_us);
+    CHECK(!command("home",NULL)&&!controls);CHECK(command("stop",NULL)&&stops==1); /* STOP remains independent of READY. */
     reset();CHECK(!handle("{\"type\":\"ready\",\"ui_version\":10,\"mode\":\"live\",\"controller_epoch\":\"p4-0000000000000007\"}"));CHECK(session.ui_version_mismatch&&!session.ready);
     reset();CHECK(!handle("{\"type\":\"ready\",\"ui_version\":11,\"mode\":\"live\",\"controller_epoch\":\"p4-0000000000000007\"}"));CHECK(session.ui_version_mismatch&&!session.ready);
     reset();CHECK(!handle("{\"type\":\"ready\",\"ui_version\":13,\"mode\":\"live\",\"controller_epoch\":\"p4-0000000000000007\"}"));CHECK(session.ui_version_mismatch&&!session.ready);
@@ -283,7 +283,7 @@ static void motion_lock(void){
         CHECK(command("release_control",NULL)&&session.input_locked&&owner&&!controls&&!stops&&session.manual.kind==P4_UI_MANUAL_NONE);
     }
     reset();acquire();CHECK(command("jog_start",",\"axis\":\"X\",\"direction\":1,\"speed\":5,\"token\":\"failed-release\""));release_success=false;
-    CHECK(!command("release_control",NULL)&&stops==1&&!owner&&!session.owner_token[0]&&session.manual.kind==P4_UI_MANUAL_NONE);
+    CHECK(!command("release_control",NULL)&&!stops&&!owner&&!session.owner_token[0]&&session.manual.kind==P4_UI_MANUAL_NONE);
 }
 static void core_event_ack(void){
     reset();ready();CHECK(!command("event_ack",",\"event_id\":1")&&!event_acks);

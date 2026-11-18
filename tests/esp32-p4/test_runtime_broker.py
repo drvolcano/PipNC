@@ -206,7 +206,7 @@ static void maintenance_claim_case(void){
  mock_now=(int64_t)owner_until+1;
  CHECK(p4_runtime_acquire_checked("replacement-maintenance",7,token,&error)&&strcmp(token,original));
  p4_runtime_release(original);CHECK(!atomic_load(&stop_requested)&&lifecycle.message.revision==12);
- p4_runtime_release(token);CHECK(atomic_load(&stop_requested)&&!owner_token[0]&&!state.maintenance_owner&&!lifecycle.message.revision);
+ p4_runtime_release(token);CHECK(!atomic_load(&stop_requested)&&!owner_token[0]&&!state.maintenance_owner&&lifecycle.message.revision==12);
  for(unsigned kind=0;kind<2;kind++){
   automatic_claim_fixture(false,kind!=0);p4_runtime_snapshot(&view);CHECK(!view.maintenance_available);
   CHECK(!p4_runtime_acquire_checked("not-an-auto-service",7,token,&error)&&lifecycle.message.revision==12&&!owner_token[0]);
@@ -261,19 +261,18 @@ static void lifecycle_publication_race_case(void){
 static void expired_owner_case(void){
     for(unsigned kind=0;kind<3;kind++){
         reset();acquire();
-        if(kind==0){P4ControlRequest r=choice(P4_CONTROL_VELOCITY);CHECK(send(&r));}
-        if(kind==1)state.control.enable_mask=7;
-        if(kind==2)state.control.output.aux_mask=3;
-        event_ack_pending=true;event_ack_request=(P4ControlRequest){.mode=P4_CONTROL_EVENT_ACK,.id=77,.event_nonce=9};
+        P4ControlRequest r=choice(kind==0?P4_CONTROL_VELOCITY:kind==1?P4_CONTROL_HOME:P4_CONTROL_AUX);
+        if(kind==2)r.aux_mask=3;
+        CHECK(send(&r));P4ControlRequest accepted=active_request;
         mock_now=(int64_t)owner_until;char next[33];
-        CHECK(!p4_runtime_acquire("new",next,&error));CHECK(atomic_load(&stop_requested));
-        CHECK(!owner_token[0]&&!have_request&&!request_pending&&!event_ack_pending&&state.mode==P4_STOPPING);
-        CHECK(!p4_runtime_acquire("new",next,&error));
-        /* Simulate only the worker's observed completion of STOP, never the
-         * broker's admission algorithm: it must wait until this point. */
-        state.mode=P4_IDLE;state.control.enable_mask=0;state.control.output.aux_mask=0;atomic_store(&stop_requested,false);
-        CHECK(p4_runtime_acquire("new",next,&error));memcpy(token,next,33);
-        CHECK(renew());CHECK(!have_request&&!request_pending&&!event_ack_pending);
+        if(kind==0){
+            CHECK(!p4_runtime_acquire("new",next,&error)&&!owner_token[0]);
+            CHECK(have_request&&request_pending&&active_request.id==accepted.id&&active_request.velocity_mm_s==0.);
+            request_pending=false;state.control.mode=P4_CONTROL_HOLD;
+        }
+        CHECK(p4_runtime_acquire("new",next,&error)&&!atomic_load(&stop_requested)&&state.mode==P4_RUNNING);
+        CHECK(!p4_runtime_owned(token));memcpy(token,next,33);CHECK(renew());
+        if(kind!=0)CHECK(request_pending&&same_request(&accepted,&pending_request));
     }
 }
 static void id_case(void){
@@ -308,8 +307,7 @@ static void payload_deadline_case(void){
     mock_now+=50000;P4ControlRequest altered=r;altered.target_count=999;altered.speed_mm_s=90.;altered.aux_mask=3;
     CHECK(p4_runtime_control(token,client_sequence+1,&altered,true,false,&error));
     CHECK(active_request.target_count==saved.target_count&&active_request.speed_mm_s==saved.speed_mm_s&&active_request.id==saved.id&&active_request.aux_mask==2);
-    CHECK(active_request.acceleration==20.&&active_request.deceleration==10.&&active_request.sequence==saved.sequence+1);
-    CHECK(active_request.deadline_us==(uint64_t)mock_now+240000);
+    CHECK(same_request(&active_request,&saved)&&same_request(&pending_request,&saved));
     saved=active_request;CHECK(!p4_runtime_control(token,client_sequence+1,NULL,false,true,&error));CHECK(same_request(&saved,&active_request));
 }
 static void release_stop_case(void){
@@ -337,11 +335,11 @@ static void ack_channel_case(void){
     P4ControlRequest ack=choice(P4_CONTROL_EVENT_ACK);ack.id=77;ack.event_index=4;ack.event_nonce=1234567;
     CHECK(send(&ack));CHECK(event_ack_pending&&event_ack_request.mode==P4_CONTROL_EVENT_ACK&&event_ack_request.id==77&&event_ack_request.event_index==4&&event_ack_request.event_nonce==1234567);
     P4ControlRequest exact_ack=event_ack_request;CHECK(active_request.mode==P4_CONTROL_PROGRAM&&active_request.id==77&&!active_request.pause);
-    mock_now+=50000;CHECK(renew());CHECK(request_pending&&pending_request.mode==P4_CONTROL_PROGRAM);
+    mock_now+=50000;CHECK(renew());CHECK(!request_pending&&pending_request.mode==P4_CONTROL_PROGRAM);
     CHECK(event_ack_pending&&same_request(&exact_ack,&event_ack_request));
     ack.id=76;CHECK(!send(&ack));CHECK(event_ack_pending&&same_request(&exact_ack,&event_ack_request));
     p4_runtime_release("wrong-owner");CHECK(!atomic_load(&stop_requested));p4_runtime_release(token);
-    CHECK(atomic_load(&stop_requested)&&!event_ack_pending&&!request_pending&&!have_request);
+    CHECK(!atomic_load(&stop_requested)&&event_ack_pending&&!request_pending&&have_request);
 }
 static void gates_case(void){
     const P4Mode lease_only[]={P4_IDLE,P4_FAULT,P4_STARTING,P4_SHADOW,P4_UPDATING};
@@ -390,7 +388,7 @@ static void touch_deadline_case(void){
     r.id=id;state.control.sample_us=(uint64_t)mock_now;
     CHECK(!p4_runtime_touch_control(token,client_sequence+1,&r,(uint64_t)mock_now+100000,&id,&error));
     CHECK(active_request.velocity_mm_s==0.);
-    p4_runtime_release(token);CHECK(!touch_input_limited&&!have_request&&!p4_runtime_owned(token));
+    p4_runtime_release(token);CHECK(!touch_input_limited&&have_request&&active_request.velocity_mm_s==0.&&!p4_runtime_owned(token));
     /* The runtime deadline applies even when the UI/CPU0 is entirely stalled. */
     reset();acquire();r=choice(P4_CONTROL_VELOCITY);until=(uint64_t)mock_now+100000;
     CHECK(p4_runtime_touch_control(token,1,&r,until,&id,&error));
@@ -421,7 +419,7 @@ class RuntimeBroker(unittest.TestCase):
         cls.directory = Path(cls.temporary.name)
         source = MAIN.read_text()
         bodies = []
-        for name in ("program_invalidate_locked", "request_stop_with_maintenance_locked", "request_stop_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_command", "p4_runtime_owned_command", "token_matches", "p4_runtime_owned", "runtime_acquire", "p4_runtime_acquire", "p4_runtime_acquire_checked", "master_drive_error", "core_bus_healthy_locked", "core_event_bit", "core_status_bits_locked", "automatic_service_pending_locked", "service_owner_allowed_locked", "maintenance_available_locked", "p4_runtime_snapshot", "p4_runtime_ack_event", "p4_runtime_release", "runtime_control_input", "p4_runtime_control", "p4_runtime_touch_control", "touch_input_brake"):
+        for name in ("program_invalidate_locked", "brake_manual_locked", "detach_owner_locked", "request_stop_with_maintenance_locked", "request_stop_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_command", "p4_runtime_owned_command", "token_matches", "p4_runtime_owned", "runtime_acquire", "p4_runtime_acquire", "p4_runtime_acquire_checked", "master_drive_error", "core_bus_healthy_locked", "core_event_bit", "core_status_bits_locked", "automatic_service_pending_locked", "service_owner_allowed_locked", "maintenance_available_locked", "p4_runtime_snapshot", "p4_runtime_ack_event", "p4_runtime_release", "runtime_control_input", "p4_runtime_control", "p4_runtime_touch_control", "touch_input_brake"):
             body = function(source, name)
             # Source text is inserted unchanged, including its original signature.
             bodies.append(body)
@@ -450,7 +448,7 @@ class RuntimeBroker(unittest.TestCase):
     def test_acquisition_binds_epoch_and_snapshot_does_not_renew_expired_owner(self): self.run_case("acquire-epoch")
     def test_lifecycle_start_atomically_binds_owner_lease_epoch_and_mode(self): self.run_case("owned-lifecycle")
     def test_stop_and_new_owner_invalidate_late_lifecycle_publication_and_rollback(self): self.run_case("lifecycle-race")
-    def test_expired_owner_cannot_inherit(self): self.run_case("expired-owner")
+    def test_expired_owner_loses_admission_and_jog_brakes_before_transfer(self): self.run_case("expired-owner")
     def test_home_motion_and_special_ids(self): self.run_case("ids")
     def test_sequence_and_epoch_guards(self): self.run_case("sequence-epoch")
     def test_renew_preserves_goal_and_bounds_deadline(self): self.run_case("payload-deadline")

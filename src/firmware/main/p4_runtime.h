@@ -119,6 +119,7 @@ bool p4_runtime_files_begin(bool mutating,PipNcDiagnostic *error);
 bool p4_runtime_files_begin_checked(const char *token,uint64_t epoch,bool mutating,PipNcDiagnostic *error);
 void p4_runtime_files_end(bool mutating);
 bool p4_runtime_clear_program(const char *token,PipNcDiagnostic *error);
+bool p4_runtime_abort_program(const char *token,uint64_t epoch,uint64_t id,PipNcDiagnostic *error);
 /* UI/HTTP callers never access live CPU1 plan arrays. */
 bool p4_runtime_prepare_program(const char *token,const char *source,const char *name,double percent,PipNcDiagnostic *error);
 /* Last accepted compiler request for this still-owned epoch. Does not arm RUN. */

@@ -223,6 +223,10 @@ bool p4_ui_commands_handle_result(P4UiSession *s,const cJSON *j,uint64_t now,P4S
         if(scope&&(!matching_epoch(j,s->epoch)||!p4_ui_commands_owned(s)))return fail(error,PIPNC_DIAG_UI_MANUAL_STOP_OWNER);
         if(scope&&(s->manual.kind==P4_UI_MANUAL_NONE||r.control.program_active||r.program_preparing||r.program_ready))return true;
         if(scope&&(!s->manual.started||(s->manual.native_id&&r.control.command_id>s->manual.native_id))){clear_manual(s);return true;}
+        if(scope){
+            if(release_manual(s,error))return true;
+            p4_runtime_release(s->owner_token);memset(s->owner_token,0,sizeof(s->owner_token));clear_manual(s);return false;
+        }
         bool ok=p4_runtime_command(P4_STOP,error);memset(s->owner_token,0,sizeof(s->owner_token));s->input_locked=false;clear_manual(s);return ok;
     }
     if(!s->ready||!matching_epoch(j,s->epoch))return fail(error,PIPNC_DIAG_UI_READY_REQUIRED);
@@ -243,7 +247,7 @@ bool p4_ui_commands_handle_result(P4UiSession *s,const cJSON *j,uint64_t now,P4S
         if(release_manual(s,error))return true;
         /* A failed release cannot be followed by renewals of nonzero manual
          * velocity. This fallback is only for the failed hand-contact stop. */
-        (void)p4_runtime_command(P4_STOP,error);memset(s->owner_token,0,sizeof(s->owner_token));clear_manual(s);return false;
+        p4_runtime_release(s->owner_token);memset(s->owner_token,0,sizeof(s->owner_token));clear_manual(s);return false;
     }
     if(same(action,"event_ack")){
         uint64_t event_id;
