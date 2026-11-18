@@ -6,6 +6,15 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.29/UI12 ist per WLAN-OTA an der Maschine bereitgestellt.** Bei Maschine
+aus wurden Bedienhoheit, Sitzungssperre und Browserabbruch in dieser Reihenfolge
+geprüft. CORE-Bits und Controller-Epoch blieben gleich. Über 6.728 weitere
+EtherCAT-Zyklen blieb der Bus in OP mit WKC 12, null Terminfehlern und null
+Linkverlusten. Das gemeldete Ausgangsabbild enthielt ausschließlich Alive.
+HOLD, Programmannahme und Jog-Bremsung bei ablaufender Bedienhoheit sind
+zusätzlich im Hosttest abgedeckt. Die [CORE-Schnittstelle](ESP32-P4-CORE.md#fachliche-schnittstelle)
+dokumentiert den Ist-/Soll-Abgleich.
+
 **0.3.28/UI12 ist per WLAN-OTA an der Maschine bereitgestellt.** Der Rev3 lief
 in sechs Statusabfragen über 22,17 s mit Working Counter 12, 22.171 weiteren
 Buszyklen und null Terminfehlern oder Linkverlusten. Das Ausgangsabbild enthielt

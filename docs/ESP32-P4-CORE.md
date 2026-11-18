@@ -12,24 +12,25 @@ keinen Basisdienst.
 
 ## Fachliche Schnittstelle
 
-Die folgenden Befehle beschreiben, was der CORE von der Bedienung erhält.
-„Bedienen“ schaltet die Eingabe des jeweiligen Endgeräts frei. Treffen
-gültige Befehle ein, übernimmt der CORE deren Ausführung und Überwachung.
+Die Tabellen vergleichen die gewünschte Schnittstelle mit dem implementierten
+Stand 0.3.29. „Bedienen“ schaltet die Eingabe des jeweiligen Endgeräts frei.
+Treffen gültige Befehle ein, übernimmt der CORE deren Ausführung und Überwachung.
 
 ### EIN
 
-| Befehl | Eingabe und Wirkung |
-| --- | --- |
-| Jog | Achse, Richtung und Geschwindigkeit. Der CORE fährt mit den konfigurierten Rampen, solange der Handkontakt gültig ist. Jog-STOP oder Kontaktverlust bremst den laufenden Jog auf null. |
-| Tippen um Distanz | Achse, Richtung, Distanz und Geschwindigkeit. Der CORE übernimmt einen einzelnen Zielauftrag mit den wirksamen Grenzen. Die Achse hält am Ziel. `move` setzt diese Variante bereits um. |
-| Programmstart | Gewünschte Eingabe ist der Pfad einer G-Code-Datei auf der SD-Karte. Daraus soll der CORE den Auftrag vorbereiten und starten. In 0.3.29 übergibt die Bedienung die geladene Quelle samt Werkzeugkontext und Dokument-Key. |
-| Programmstop, Pause und Fortsetzen | Stop beendet den Auftrag. Pause hält an und erhält den Programmpunkt. Fortsetzen hebt die Pause für den identifizierten Auftrag auf. Ein programmierter M0-Halt trägt eine eigene Ereigniskennung. |
-| Parken | Gewünschter Befehl für eine hinterlegte Parkposition. Im ESP32-Stand offen. |
-| Homen | Startet die Referenzfahrt. Der CORE ermittelt den Maschinenbezug für die Achsen. |
-| Tasten | Gewünschter Messbefehl für den physischen Taster. Im ESP32-Stand offen. |
-| Spindel und Kühlung | Jeweils ein eigener Ein-/Aus-Befehl. CORE prüft die Freigabe und hält den übernommenen Schaltzustand. |
-| Quittieren | Bestätigt anhand der Ereignis-ID eine offene Meldung, deren Ursache behoben ist. |
-| Parameter | Maschinenparameter und POS-Grenzen lesen und speichern. CORE übernimmt gültige Änderungen an der Zyklusgrenze. Änderungen der Referenzgeometrie erfordern einen neuen Bezug. |
+| Befehl | Soll | Ist in 0.3.29 |
+| --- | --- | --- |
+| Jog | In beide Richtungen mit Geschwindigkeit oder Stop | X/Y/Z einzeln, mit Vorzeichen und Geschwindigkeit. Stop, Kontaktverlust oder fehlender Eingabenachweis bremsen denselben Jog auf null. |
+| Tippen um Distanz | Abgegrenzter Schritt mit Distanz | `move` übernimmt Achse, Richtung, Distanz und Geschwindigkeit und fährt das Ziel innerhalb der wirksamen Grenzen an. |
+| Programmstart | Geladener G-Code. Die Dateiauswahl und der SD-Zugriff liegen außerhalb der CORE-Schnittstelle. | Die Bedienung übergibt die Quelle samt Werkzeugkontext und Dokument-Key. Der CORE prüft die Quelle und übernimmt den Lauf. |
+| Programmstop | Lauf beenden | `program_abort` ruft den allgemeinen NC-STOP auf. Er beendet den Lauf, schaltet die Aktorausgänge ab und verwirft zusätzlich den Maschinenbezug. |
+| Programmpause | Lauf unterbrechen | Pause hält den Programmpunkt. Zusätzlich existiert `program_resume` zum gezielten Fortsetzen, mit eigener Ereigniskennung bei M0. |
+| Parken | Für eine spätere Ausbaustufe vorsehen | Im ESP32-Stand offen. |
+| Homen | Referenzfahrt starten | Vorhanden. Der CORE ermittelt den Maschinenbezug für die Achsen. |
+| Tasten | Messfahrt mit einem physischen Taster für eine spätere Ausbaustufe vorsehen | Im ESP32-Stand offen. |
+| Spindel und Kühlung | Jeweils Ein/Aus | Jeweils schaltbar. Die Abschaltung ist auch bei gesetzter Bediensperre möglich. |
+| Quittieren | Offene Meldung bestätigen | Vorhanden. Die Ereignis-ID muss zum offenen, quittierbaren Ereignis des wieder gesunden Controllers passen. |
+| Parameter | Parameter eingeben und abfragen | Maschinenparameter und POS-Grenzen lesen und speichern. CORE übernimmt gültige Änderungen an der Zyklusgrenze. Änderungen der Referenzgeometrie erfordern einen neuen Bezug. |
 
 ### AUS
 
@@ -38,6 +39,27 @@ gültige Befehle ein, übernimmt der CORE deren Ausführung und Überwachung.
 | Istposition und Referenz je Achse | X/Y/Z mit gemessener Position, Referenzstatus und Datenfrische. |
 | CORE-Status | `RUN` oder `STOP`, wirksame Sperrgründe, offene Quittierung und aktueller Auftragszustand. |
 | Spindel und Kühlung | Jeweils Ein/Aus aus dem ausgegebenen EtherCAT-Prozessabbild. Eine physische Rückmeldung des angeschlossenen Verbrauchers braucht einen eigenen Eingang. |
+
+Zusätzlich liefert der Ist-Stand den Programmzustand mit Run-ID und
+Fortschritt, die Antwort auf jeden Befehl sowie Bus- und Laufzeitdiagnose.
+`CORE RUN` kann im Stillstand, während eines laufenden Programms oder bei
+einem pausierten Programm auftreten. Der Programmzustand unterscheidet
+diese Fälle. Die Bedienbereitschaft des Geräts und die Verbindungsanzeige
+des Endgeräts haben eigene Rückmeldungen.
+
+### Dateigrenze
+
+Im Soll lädt und speichert ein Dienst außerhalb des CORE alle Dateien. CORE
+erhält den G-Code-Inhalt, die für den Auftrag gültigen Werkzeugdaten und die
+wirksamen Maschinenparameter als Werte. Er prüft sie und übernimmt sie an
+der passenden Zyklusgrenze. Damit haben G-Code, Tools und Settings dieselbe
+Zuständigkeitsgrenze.
+
+| Daten | Ist in 0.3.29 | Abweichung vom Soll |
+| --- | --- | --- |
+| G-Code | Der reguläre Programmstart erhält geladenen Text. Ein separater Wartungsbenchmark liest seine Beispieldatei noch über die Laufzeit. | Regulärer Start entspricht dem Soll. Der Benchmark hat einen eigenen Dateizugriff in der Laufzeit. |
+| Werkzeuge | Der Dateidienst bedient die TOOL-Seite. Die Programmvorbereitung in der Laufzeit liest die Werkzeugtabelle beim Start nochmals von SD. | Der Start muss die bereits geladenen Werkzeugwerte übernehmen. |
+| Maschinenparameter und POS | Die Firmware lädt beim Start Maschinen- und POS-Daten über den Speicherdienst. Die Laufzeit stößt beim Ändern außerdem das Speichern an und übernimmt danach die wirksamen Werte. | Persistenz und Übergabe der geprüften Werte sind noch über die Laufzeit gekoppelt. |
 
 ## CORE-Zustand und Statusbits
 
