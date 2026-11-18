@@ -6,12 +6,16 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.3.54 ergänzt auf TOUCH drei Drehregler rechts neben Z.** P reicht von
-0 bis 30 pro Sekunde, V und D von 0 bis 2. Ein Vollkreis entspricht jeweils
+**0.3.54 ist per WLAN-OTA auf dem Rev3 installiert.** TOUCH zeigt drei
+Drehregler rechts neben Z. P reicht von 0 bis 30 pro Sekunde, V und D
+von 0 bis 2. Ein Vollkreis entspricht jeweils
 dem Maximum. Auf dem Touchscreen werden die Regler mit zwei Fingern gedreht.
 D multipliziert die Differenz zwischen Handrad- und geplanter Geschwindigkeit.
 Die Werte gelten für den nächsten Griff. Die Ausgangswerte bleiben P=0,
-V=1 und D=0.
+V=1 und D=0. Nach dem Neustart waren der Boot-Selbsttest und EtherCAT in OP
+mit WKC 12 bestätigt. CORE stand in STOP ohne Maschinenbezug. Der iPad-Fahrtest
+steht aus. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.54.json`.
 
 **0.3.53 wurde lokal für Rev3 vorbereitet.** Erkennt die Webapp eine andere
 GUI-Revision, lädt sie im Stillstand einmal automatisch dieselbe Ansicht neu.
@@ -20,7 +24,7 @@ oder bearbeitetem G-Code steht „Neu laden“ zur Verfügung. Normale Anzeigete
 lassen sich durch langes Tippen nicht mehr markieren. Eingabefelder und der
 G-Code-Editor bleiben auswählbar.
 
-**0.3.52 ist als TOUCH-Teststand per WLAN-OTA auf dem Rev3 installiert.**
+**0.3.52 war zuvor als TOUCH-Teststand auf dem Rev3 installiert.**
 P (0–10 pro Sekunde)
 und V (0–1) stehen direkt auf der TOUCH-Seite. Ein Griff übernimmt die
 aktuellen Werte. P=0/V=1 ist die direkte Geschwindigkeitsvorgabe, V=0 lässt
