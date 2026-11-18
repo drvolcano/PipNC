@@ -128,21 +128,21 @@ test('a delayed native pointer sample or a brief ticket gap brakes without endin
  assert.equal(h.api.token(),token);assert.equal(h.count('touch_release'),0);
  h.up();assert.equal(h.last('touch_release').data.token,token);
 });
-test('regular native samples reach the controller before its 70 ms brake point',()=>{
+test('native pauses shorter than the 100 ms raw deadline do not manufacture zero velocity',()=>{
  const h=create({native:true});h.down('z');h.advance(26);h.move(500,195);
- for(let i=1;i<=40;i++){h.advance(50);h.move(500,195-5*i);}
+ for(let i=1;i<=40;i++){h.advance(85);h.move(500,195-8.5*i);}
  const deltas=h.commands.filter(c=>c.action==='touch_delta');
  let brakeAt=Infinity,lastRaw=null;
  for(const [i,command] of deltas.entries()){
   assert.ok(command.at<brakeAt,`CORE would already have braked at ${brakeAt} ms before packet at ${command.at} ms`);
   assert.ok(command.data.velocity_mm_s>0);
-  brakeAt=command.at+70-command.data.age_ms;
+  brakeAt=command.at+100-command.data.age_ms;
   const raw=command.at-command.data.age_ms;
   if(i&&raw!==lastRaw)close(command.data.velocity_mm_s,1);
   lastRaw=raw;
  }
  assert.equal(deltas.length,41);
- h.advance(100);assert.equal(h.last('touch_delta').data.velocity_mm_s,0);
+ h.advance(125);assert.equal(h.count('touch_delta'),41,'the independent CORE deadline owns a missing sample');
  h.up();assert.equal(h.count('touch_release'),1);
 });
 test('native cross-axis jitter cannot supply a zero or refresh the last real sample',()=>{

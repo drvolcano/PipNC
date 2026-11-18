@@ -484,7 +484,7 @@ static bool runtime_control_input(const char *token,uint64_t sequence,const P4Co
             if(release)next.velocity_mm_s=0.;
             if(touch||(renew&&touch_input_limited)){
                 const uint64_t until=touch?input_until:touch_input_until_us;
-                if(until<=now||until-now<=30000U){next.velocity_mm_s=0.;touch_input_limited=false;touch_input_until_us=0;}
+                if(until<=now||next.velocity_mm_s==0.){next.velocity_mm_s=0.;touch_input_limited=false;touch_input_until_us=0;}
                 else{touch_input_limited=true;touch_input_until_us=until;}
             }else if(!renew){touch_input_limited=false;touch_input_until_us=0;}
             next.epoch=controller_epoch;next.sequence=++request_sequence;next.deadline_us=now+P4_CONTROL_LEASE_US-UINT64_C(10000);
@@ -1208,7 +1208,7 @@ static void touch_input_brake(void){
     portENTER_CRITICAL(&state_lock);
     if(have_request&&active_request.mode==P4_CONTROL_VELOCITY){
         const uint64_t deadline=touch_input_limited?touch_input_until_us:active_request.deadline_us;
-        if(deadline<=now||deadline-now<=30000U)brake_manual_locked(now);
+        if(deadline<=now||(!touch_input_limited&&deadline-now<=30000U))brake_manual_locked(now);
     }
     portEXIT_CRITICAL(&state_lock);
 }

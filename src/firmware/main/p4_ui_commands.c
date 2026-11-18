@@ -9,7 +9,6 @@
 #define SAFE_INTEGER UINT64_C(9007199254740991)
 #define INPUT_WINDOW_US UINT64_C(100000)
 #define GRANT_US UINT64_C(150000)
-#define BRAKE_WINDOW_US UINT64_C(30000)
 static bool fail(PipNcDiagnostic *error,PipNcDiagnosticId id){return pipnc_diagnostic_fail(error,id);}
 static bool fail_axis(PipNcDiagnostic *error,PipNcDiagnosticId id,int axis){
     if(error&&!error->id){*error=pipnc_diagnostic(id);if(axis>=0)pipnc_diagnostic_axis(error,(unsigned)axis);}return false;
@@ -95,8 +94,8 @@ void p4_ui_commands_tick(P4UiSession *s,const P4RuntimeSnapshot *r,uint64_t now)
     if(s->owner_token[0]&&!p4_runtime_owned(s->owner_token)){memset(s->owner_token,0,sizeof(s->owner_token));s->input_locked=false;clear_manual(s);return;}
     if(s->manual.kind==P4_UI_MANUAL_NONE)return;
     if(r->control.fault||r->control.reference_mask!=7||r->mode!=P4_RUNNING){clear_manual(s);return;}
-    if(s->manual.kind==P4_UI_MANUAL_TOUCH&&s->manual.started&&!s->manual.released&&!s->manual.stopping&&s->manual.input_until_us&&
-       (s->manual.input_until_us<=now||s->manual.input_until_us-now<=BRAKE_WINDOW_US)){
+    if(s->manual.kind==P4_UI_MANUAL_TOUCH&&s->manual.started&&!s->manual.released&&!s->manual.stopping&&
+       s->manual.input_until_us&&s->manual.input_until_us<=now){
         /* Brake the current move. Only contact loss or an explicit release ends the finger's token. */
         s->manual.stopping=true;
         s->manual.desired_velocity=0.;
@@ -180,7 +179,6 @@ static bool touch_delta(P4UiSession *s,const cJSON *j,const P4RuntimeSnapshot *r
     P4MachineSettings machine;if(!p4_runtime_machine(&machine)||!machine.motion_config_valid)return fail(error,PIPNC_DIAG_UI_CONFIG_MISSING);
     const P4AxisSettings *a=&machine.axis[m->axis];v=fmax(-a->max_speed,fmin(a->max_speed,v));
     if(v&&!direction_allowed(&machine,r,m->axis,v>0?1:-1))v=0.;
-    if(until-now<=BRAKE_WINDOW_US)v=0.;
     if(!m->started&&(v==0.||!held(r)))return true;
     P4ControlRequest request={.epoch=s->epoch,.mode=P4_CONTROL_VELOCITY,.axis=m->axis,.id=m->started?m->native_id:0,
         .velocity_mm_s=v,.acceleration=a->acceleration,.deceleration=a->deceleration,.aux_mask=r->control.output.aux_mask};

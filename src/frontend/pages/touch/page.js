@@ -185,7 +185,7 @@ window.PipNcTouch=(()=>{
     if(!contact||(!idle()&&!resuming)||!ticket()||!allowed(axis))return false;
     const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const token=[...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');
     contact.axis=axis;contact.token=token;contact.sequence=0;contact.confirmed=false;contact.started=now;contact.accepted=0;
-    contact.lastSentAt=-Infinity;
+    contact.lastSentAt=-Infinity;contact.brakePending=false;
     contact.stroke=new window.PipNcTouchModel.VelocityStroke(.001*multiplier,0,contact.anchorAt,ticket(),Math.max(0,contact.anchorAt-contact.anchorRaw));
     if(!api.command('touch_begin',{axis,token,ticket:ticket(),drive_mode:'velocity'})){contact.axis=null;contact.token=null;contact.stroke=null;return false;}
     return true;
@@ -200,15 +200,19 @@ window.PipNcTouch=(()=>{
     const transportReady=api.transportReady();
     // touch_begin can still be leaving the browser in this same event.
     if(native&&!transportReady&&now-contact.started<SEND_INTERVAL_MS)return;
-    const newSample=contact.stroke.dirty,data=contact.stroke.packet(now,ticket());
-    if(!data)return;
+    const newSample=contact.stroke.dirty,currentTicket=ticket();
+    let data=contact.stroke.packet(now,currentTicket);
+    // The ESP32 brakes on the raw input deadline. Send new observations or
+    // an explicit local stop, rather than converting pointer silence to V0.
+    if(native&&!newSample)data=contact.brakePending?contact.stroke.zero(currentTicket):null;
+    if(!data){
+      if(native&&now-contact.lastMotionRaw>=100)contact.lastIntentVelocity=0;
+      return;
+    }
     if(data.velocity_mm_s===0)contact.lastIntentVelocity=0;
-    // On the ESP32 a repeated sample does not extend the raw input deadline.
-    // Leave the next send slot available for a new pointer sample instead.
-    if(native&&!newSample&&(data.velocity_mm_s!==0||contact.lastSentVelocity===0))return;
     if(!transportReady)return;
     if(api.command('touch_delta',{...data,token:contact.token,sequence:++contact.sequence})){
-      contact.lastSentAt=now;contact.lastSentVelocity=data.velocity_mm_s;
+      contact.lastSentAt=now;contact.lastSentVelocity=data.velocity_mm_s;contact.brakePending=false;
     }else end();
   }
   function rect(){return el('touch-xy').getBoundingClientRect();}
@@ -247,7 +251,8 @@ window.PipNcTouch=(()=>{
       old.x=event.clientX;old.y=event.clientY;
       if(old.stroke){
         old.rawAt=Math.max(old.rawAt,Number.isFinite(age)&&age>=0?event.timeStamp:now);
-        old.stroke.discard(now,old.rawAt);old.lastIntentVelocity=0;old.switchAnchor=null;
+        old.stroke.discard(now,old.rawAt);old.brakePending=old.lastSentVelocity!==0;
+        old.lastIntentVelocity=0;old.switchAnchor=null;
       }else if(!old.waiting)rebase(old);
       return;
     }

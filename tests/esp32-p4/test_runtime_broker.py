@@ -382,8 +382,9 @@ static void touch_deadline_case(void){
     CHECK(id==21&&touch_input_limited&&touch_input_until_us==until&&active_request.velocity_mm_s==5.);
     mock_now+=50000;CHECK(renew());CHECK(touch_input_until_us==until&&active_request.velocity_mm_s==5.);
     touch_input_brake();CHECK(active_request.velocity_mm_s==5.);
-    /* At exactly 30 ms remaining CPU1 emits V0 without a WebSocket tick. */
-    mock_now+=20000;uint64_t previous=request_sequence;touch_input_brake();
+    /* The full raw input lifetime is available. CPU1 brakes at expiry. */
+    mock_now+=49999;touch_input_brake();CHECK(active_request.velocity_mm_s==5.);
+    mock_now++;uint64_t previous=request_sequence;touch_input_brake();
     CHECK(active_request.id==id&&active_request.velocity_mm_s==0.&&pending_request.velocity_mm_s==0.&&request_pending);
     CHECK(request_sequence==previous+1&&!touch_input_limited&&!touch_input_until_us);
     touch_input_brake();CHECK(request_sequence==previous+1);CHECK(renew()&&active_request.velocity_mm_s==0.);
@@ -398,7 +399,8 @@ static void touch_deadline_case(void){
     mock_now+=200000;touch_input_brake();CHECK(active_request.velocity_mm_s==0.&&active_request.id==id);
     CHECK(active_request.deadline_us==(uint64_t)mock_now+240000);
     reset();acquire();r=choice(P4_CONTROL_VELOCITY);until=(uint64_t)mock_now+20000;
-    CHECK(p4_runtime_touch_control(token,1,&r,until,&id,&error)&&active_request.velocity_mm_s==0.);
+    CHECK(p4_runtime_touch_control(token,1,&r,until,&id,&error)&&active_request.velocity_mm_s==5.);
+    mock_now+=20000;touch_input_brake();CHECK(active_request.velocity_mm_s==0.);
 }
 int main(int argc,char **argv){
     CHECK(argc==2);

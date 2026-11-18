@@ -6,6 +6,11 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.51 stellt die volle TOUCH-Eingabefrist wieder her.** Die gültige
+Sollgeschwindigkeit gilt bis zur Frist aus dem Ereignisalter und dem
+spätesten Ablauf des Eingabetickets. CPU1 bremst spätestens am Ablauf
+der 100-ms-Frist. Loslassen und explizite Stopps bremsen sofort an.
+
 **0.3.50 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
 Frische TOUCH-Werte werden direkt gesendet, sobald der 25-ms-Sendeabstand
 es zulässt. Wiederholungen alter Werte belegen diesen Sendeplatz nicht mehr.
