@@ -6,7 +6,17 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.3.43 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
+**0.3.44 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
+Eine veraltete GUI zeigt das rote Badge „Veraltet“ und einen anklickbaren
+Neuladehinweis in der Statuszeile. Während OTA steht dort „Firmware wird
+aktualisiert …“ in Amber. Der ESP32 nahm das Update aus dem laufenden
+EtherCAT-Betrieb bei stillstehenden, ausgeschalteten Achsen direkt an.
+Ein erster Upload brach während der Übertragung ab. Mit 384 KiB/s war die
+Übertragung erfolgreich. Nach dem Neustart erreichte der Bus automatisch OP
+mit WKC 12 und ausgeschalteten Antriebsfreigaben. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.44.json`.
+
+**0.3.43 war zuvor auf dem Rev3-ESP32 an der Maschine installiert.**
 Die GUI zeigt die Referenzphase und
 aktive Abläufe in Amber. Der Schieber heißt „Bedienen“ und bleibt bei
 Verbindungsverlust als „Verbindung fehlt“ ausgegraut. Bei gesperrter
