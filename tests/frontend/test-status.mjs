@@ -132,25 +132,28 @@ test('unsaved tools use the existing status line on every page behind faults but
 });
 test('the existing status line can navigate to TOOL only when its tool warning is visible',()=>{
   const views=[];context.window={PipNcTools:{hasChanges:()=>true}};context.setView=page=>{views.push(page);context.activePage=page;context.renderStatus();};
-  context.state={...state,referenced:{X:true,Y:true,Z:true}};context.activePage='manual';context.renderStatus();assert.equal(nodes.get('message').textContent,'TOOL nicht gespeichert | Kein Ablauf aktiv');assert.equal(nodes.get('message').role,'button');assert.equal(nodes.get('message').tabIndex,0);
+  context.state={...state,referenced:{X:true,Y:true,Z:true}};context.activePage='manual';context.renderStatus();assert.equal(nodes.get('message').textContent,'TOOL nicht gespeichert');assert.equal(nodes.get('message').role,'button');assert.equal(nodes.get('message').tabIndex,0);
   let prevented=false;nodes.get('message').onkeydown({key:'Enter',preventDefault(){prevented=true;}});
-  assert.deepEqual(views,['tools']);assert.equal(prevented,true);assert.equal(nodes.get('message').textContent,'TOOL nicht gespeichert | Kein Ablauf aktiv');assert.equal(nodes.get('message').role,'status');assert.equal(nodes.get('message').onclick,null);assert.equal(nodes.get('message').onkeydown,null);
+  assert.deepEqual(views,['tools']);assert.equal(prevented,true);assert.equal(nodes.get('message').textContent,'TOOL nicht gespeichert');assert.equal(nodes.get('message').role,'status');assert.equal(nodes.get('message').onclick,null);assert.equal(nodes.get('message').onkeydown,null);
   context.activePage='manual';context.renderStatus();nodes.get('message').onclick();assert.deepEqual(views,['tools','tools']);delete context.window;
 });
 test('a native CORE STOP message navigates to CORE without inventing STOP from pending events or weakening faults',()=>{
   const views=[];context.window={PipNcTools:{hasChanges:()=>true}};context.setView=page=>views.push(page);context.activePage='manual';
   const controller={id:'ethercat',runtime:'esp32-p4',core_state:'STOP',events_pending:true,motion_ready:false,diagnostics:{connected:true,state:'ready'}};
-  context.state={...state,controller};context.renderStatus();assert.equal(nodes.get('message').textContent,'CORE STOP · Meldungen | TOOL nicht gespeichert | Kein Ablauf aktiv');assert.equal(nodes.get('message').classes.has('unsaved-warning'),true);
+  context.state={...state,controller};context.renderStatus();assert.equal(nodes.get('message').textContent,'CORE STOP · Meldungen | TOOL nicht gespeichert');assert.equal(nodes.get('message').classes.has('unsaved-warning'),true);
   nodes.get('message').onclick();assert.deepEqual(views,['core']);
-  context.state.controller={...controller,diagnostics:{connected:true,state:'fault',detail:'WKC 8 statt 12.'}};context.renderStatus();assert.equal(nodes.get('message').textContent,'WKC 8 statt 12. | CORE STOP · Meldungen | Kein Ablauf aktiv');
+  context.state.controller={...controller,diagnostics:{connected:true,state:'fault',detail:'WKC 8 statt 12.'}};context.renderStatus();assert.equal(nodes.get('message').textContent,'WKC 8 statt 12. | CORE STOP · Meldungen');
   context.state.controller={...controller,core_state:'RUN'};context.renderStatus();assert.ok(!nodes.get('message').textContent.includes('CORE STOP'));
   context.state.controller={...controller,events_pending:false};context.renderStatus();assert.ok(!nodes.get('message').textContent.includes('CORE STOP'));delete context.window;
 });
 test('the global status line is the only rendered physical-link cause, while CORE shows the condition checklist',()=>{
   const raw={id:1014,params:{}},view=snapshot();view.controller.ui_version=12;
-  Object.assign(view,{can_control:true,hardware_connected:false,message:raw});Object.assign(view.controller,{core_state:'STOP',events_pending:true,motion_ready:false,diagnostics:{state:'fault',connected:false,detail:raw,primary:{message:raw,severity:'critical',source:'ethercat'}}});
+  Object.assign(view,{can_control:true,hardware_connected:false,message:raw});Object.assign(view.controller,{core_state:'STOP',events_pending:true,motion_ready:false,diagnostics:{state:'fault',connected:false,detail:raw,primary:{message:raw,severity:'critical',source:'runtime'}}});
   view.core.error=raw;view.core.runtime_error=raw;view.core.events=[{id:42,kind:'bus',code:2,cause:raw,pending:true,requires_ack:true,can_ack:false}];
   context.state={...state,...view};context.activePage='core';context.renderStatus();
+  const message=nodes.get('message');
+  assert.equal(message.textContent,'EtherCAT-Kabelverbindung fehlt.');
+  assert.equal(message.dataset.level,'critical');assert.ok(message.classes.has('error'));
   const coreSource=readFileSync(new URL('../../src/frontend/pages/core/page.js',import.meta.url),'utf8'),{root,context:core}=pageHarness(coreSource,'core-view');core.window.PipNcCore.update(view);
   const visible=[nodes.get('message').textContent,...collect(root).map(node=>node.textContent)].join('\n');
   assert.equal(visible.split('EtherCAT-Kabelverbindung fehlt.').length-1,1);assert.ok(!visible.includes('[object Object]'));assert.equal(root.querySelector('.core-event-ack'),null);assert.ok(root.querySelector('.core-conditions'));
@@ -180,6 +183,7 @@ test('the existing status line opens CODE for an active run and describes idle w
   context.renderStatus();nodes.get('message').onclick();assert.deepEqual(views,['gcode']);
   context.activePage='gcode';context.state={...state,referenced:{X:true,Y:true,Z:true}};
   context.renderStatus();assert.equal(nodes.get('message').textContent,'Kein Ablauf aktiv');
+  assert.equal(nodes.get('message').dataset.level,'info');assert.ok(!nodes.get('message').classes.has('error'));
 });
 test('UI12 canonical primary is the only native diagnosis despite contradictory raw fields or absent reference',()=>{
   const primary={message:null,severity:'ready',source:'none'};

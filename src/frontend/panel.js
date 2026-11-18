@@ -1372,7 +1372,7 @@ function renderStatus() {
   if(!list.some(item=>item.code==='reload')){
     const run=programRunStatus(state,fresh&&!stateDisplay.syncing(),programStatus?.submittedTempo);
     if(run)list.push({text:run,code:'program',navigate:activePage==='gcode'?null:'gcode'});
-    else if(fresh&&!stateDisplay.syncing()&&!connection)list.push({text:'Kein Ablauf aktiv',code:'program-idle'});
+    else if(fresh&&!stateDisplay.syncing()&&!list.length)list.push({text:'Kein Ablauf aktiv',code:'program-idle'});
   }
   const text=list.map(item=>item.text).join(' | ');
   if($('message').textContent!==text)$('message').textContent=text;

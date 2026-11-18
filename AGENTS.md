@@ -30,8 +30,8 @@ Verdrahtung und Schrittmotortreiber nur bei einem ausdrücklichen Bezug laden.
 - CAT zeigt Bus- und Klemmenwerte, CORE die Steuerung. Die zentrale Statuszeile
   trägt Maschinen-, Ablauf-, Verbindungs- und Ladehinweise in Bedienersprache.
   Dafür gibt es ausschließlich das vorhandene Meldungsfeld neben Online/Offline.
-  Im Leerlauf zeigt es „Kein Ablauf aktiv“. Layout und Brackets bleiben auch bei
-  wechselndem Status stabil. HLP ist eine Befehlsreferenz.
+  „Kein Ablauf aktiv“ ist der neutrale Leerlauftext für das sonst leere Feld.
+  Layout und Brackets bleiben auch bei wechselndem Status stabil. HLP ist eine Befehlsreferenz.
 - Bedienereingaben exakt übernehmen oder begründet ablehnen. Referenzschutz,
   Grenzrevision, Achszuordnung und Betriebsparameter bewahren. Gespeicherte
   Diagnosedaten dienen nicht als Maschinenbezug oder Queue. M6 bleibt bis zum
