@@ -6,6 +6,13 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.38 ist per WLAN-OTA auf dem Rev3-ESP32 am Mac installiert.**
+Die ersten aktuellen Maschinendaten ersetzen den neutralen Hinweis
+„Verbinde …“. Nach dem Neuladen zeigte die Statuszeile die Kabelstörung
+einzeln, während die Verbindungsanzeige noch von „Offline“ auf „Online“
+wechselte. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.38.json`.
+
 **0.3.37 ist per WLAN-OTA auf dem Rev3-ESP32 am Mac installiert.**
 Die Statuszeile zeigt weiterhin die Verbindung und den Maschinenzustand.
 Im Browser blieb beim Wechsel zwischen MAN, CORE und PAR die Kabelstörung
