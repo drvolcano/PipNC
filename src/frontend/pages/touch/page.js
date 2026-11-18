@@ -104,7 +104,8 @@ window.PipNcTouch=(()=>{
   const G=window.PipNcTouchGeometry,NS='http://www.w3.org/2000/svg';
   const el=id=>document.getElementById(id),surfaces=()=>[el('touch-xy'),el('touch-z')].filter(Boolean);
   let api=null,state=null,fresh=false,page=null,contact=null,released=null,multiplier=10,ticketAt=0,lastTicket=null,timer=null,blockedClick=false,lastScale=null;
-  const visual={orientations:{X:[1,0,0,0],Y:[1,0,0,0]},phase:0,lastFrame:null,paths:{X:[],Y:[]}};
+  const visual={orientations:{X:[1,0,0,0],Y:[1,0,0,0]},painted:{},phase:0,lastFrame:null,paths:{X:[],Y:[]}};
+  const SEND_INTERVAL_MS=25;
   const xyPointers=new Map();let twist=null,gestureWait=false;
   function rotationReset(){
     twist=null;gestureWait=false;
@@ -150,7 +151,7 @@ window.PipNcTouch=(()=>{
   const idle=()=>state?.touch?.stationary===true&&!state?.touch?.active&&!state?.busy;
   function regrabAxis(kind){const axis=released?.coastRequested&&!released.brakeRequested?released.axis:null;return axis&&allowed(axis)&&(kind==='z'?axis==='Z':axis==='X'||axis==='Y')?axis:null;}
   function ticket(){return performance.now()-ticketAt<100?state?.manual_input?.ticket:null;}
-  function ensureTimer(){if(!timer)timer=setInterval(flush,25);}
+  function ensureTimer(){if(!timer)timer=setInterval(flush,SEND_INTERVAL_MS);}
   function pruneTimer(){if(!contact&&!released){clearInterval(timer);timer=null;}}
   function activeAxis(){return contact?.axis??(state?.touch?.active?state.touch.axis:null)??released?.axis??null;}
   function releaseCapture(old){old.pad.classList.remove('held');if(old.pad.hasPointerCapture?.(old.pointer))old.pad.releasePointerCapture(old.pointer);}
@@ -184,6 +185,7 @@ window.PipNcTouch=(()=>{
     if(!contact||(!idle()&&!resuming)||!ticket()||!allowed(axis))return false;
     const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const token=[...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');
     contact.axis=axis;contact.token=token;contact.sequence=0;contact.confirmed=false;contact.started=now;contact.accepted=0;
+    contact.lastSentAt=-Infinity;
     contact.stroke=new window.PipNcTouchModel.VelocityStroke(.001*multiplier,0,contact.anchorAt,ticket(),Math.max(0,contact.anchorAt-contact.anchorRaw));
     if(!api.command('touch_begin',{axis,token,ticket:ticket(),drive_mode:'velocity'})){contact.axis=null;contact.token=null;contact.stroke=null;return false;}
     return true;
@@ -193,10 +195,21 @@ window.PipNcTouch=(()=>{
     if(!fresh||!api.connectionFresh()){end();return;}
     if(!contact?.token)return;
     if(!allowed(contact.axis)){end();return;}
-    const data=contact.stroke.packet(performance.now(),ticket());
-    if(data?.velocity_mm_s===0)contact.lastIntentVelocity=0;
-    if(!data||!api.transportReady())return;
-    if(api.command('touch_delta',{...data,token:contact.token,sequence:++contact.sequence}))contact.lastSentVelocity=data.velocity_mm_s;else end();
+    const now=performance.now(),native=nativePolicy();
+    if(native&&now-contact.lastSentAt<SEND_INTERVAL_MS)return;
+    const transportReady=api.transportReady();
+    // touch_begin can still be leaving the browser in this same event.
+    if(native&&!transportReady&&now-contact.started<SEND_INTERVAL_MS)return;
+    const newSample=contact.stroke.dirty,data=contact.stroke.packet(now,ticket());
+    if(!data)return;
+    if(data.velocity_mm_s===0)contact.lastIntentVelocity=0;
+    // On the ESP32 a repeated sample does not extend the raw input deadline.
+    // Leave the next send slot available for a new pointer sample instead.
+    if(native&&!newSample&&(data.velocity_mm_s!==0||contact.lastSentVelocity===0))return;
+    if(!transportReady)return;
+    if(api.command('touch_delta',{...data,token:contact.token,sequence:++contact.sequence})){
+      contact.lastSentAt=now;contact.lastSentVelocity=data.velocity_mm_s;
+    }else end();
   }
   function rect(){return el('touch-xy').getBoundingClientRect();}
   function rebase(old){
@@ -245,6 +258,7 @@ window.PipNcTouch=(()=>{
     if(!first&&old.kind==='xy'&&old.switchAnchor&&state?.touch?.stationary===true){const sx=event.clientX-old.switchAnchor.x,sy=event.clientY-old.switchAnchor.y;if(Math.max(Math.abs(sx),Math.abs(sy))>=3&&G.dominant(sx,sy)!==old.axis){changeAxis(old,now);old.x=event.clientX;old.y=event.clientY;old.rawAt=now-age;return;}}
     if(first&&!startAxis(candidate,now,age)){old.x=event.clientX;old.y=event.clientY;rebase(old);return;}
     let pixels=old.axis==='X'?(first?totalX:dx):-(first?totalY:dy),amount=pixels;
+    if(nativePolicy()&&pixels===0){old.x=event.clientX;old.y=event.clientY;return;}
     const blocked=window.PipNcTouchModel.limitFeedback(state,old.axis,pixels);
     if(blocked){pixels=0;amount=0;api.motionLimit?.(blocked);}
     else if(old.kind==='xy'){const accepted=G.motion(old.grab,old.axis,pixels);pixels=accepted.pixels;amount=accepted.radians;}
@@ -253,8 +267,10 @@ window.PipNcTouch=(()=>{
     old.accepted+=pixels;
     if(!old.stroke.move(-old.accepted,now,nextTicket,age)){end();return;}
     old.visualRate=amount/dt;old.lastIntentVelocity=pixels*.001*multiplier/dt;if(pixels){old.hadMotion=true;old.lastMotionRaw=rawNow;old.switchAnchor=null;}
-    if(old.axis==='Z')visual.phase+=amount;else visual.orientations[old.axis]=G.spin(visual.orientations[old.axis],old.axis,amount);
-    old.x=event.clientX;old.y=event.clientY;old.at=now;old.rawAt=rawNow;render();
+    if(amount){if(old.axis==='Z')visual.phase+=amount;else visual.orientations[old.axis]=G.spin(visual.orientations[old.axis],old.axis,amount);}
+    old.x=event.clientX;old.y=event.clientY;old.at=now;old.rawAt=rawNow;
+    if(nativePolicy())flush();
+    render();
   }
   function inStop(event){return ['stop','control-lock'].includes(event.target?.id)||!!event.target?.closest?.('#stop,#control-lock');}
   function coastTap(event){
@@ -285,7 +301,12 @@ window.PipNcTouch=(()=>{
   function render(){
     if(!el('touch-xy'))return;
     const scale=G.scale(rect());if(scale!==lastScale){el('touch-view').style.setProperty('--surface-scale',String(scale));lastScale=scale;}
-    for(const axis of ['X','Y'])for(let i=0;i<G.gridCurves[axis].length;i++)visual.paths[axis][i].setAttribute('d',G.path(G.gridCurves[axis][i],visual.orientations[axis]));
+    for(const axis of ['X','Y']){
+      const orientation=visual.orientations[axis];
+      if(visual.painted[axis]===orientation)continue;
+      for(let i=0;i<G.gridCurves[axis].length;i++)visual.paths[axis][i].setAttribute('d',G.path(G.gridCurves[axis][i],orientation));
+      visual.painted[axis]=orientation;
+    }
     const phase=(((visual.phase%(16*scale))+(16*scale))%(16*scale))/scale;el('touch-ticks-Z').setAttribute('transform','translate(0 '+(-phase)+')');
     const axis=activeAxis(),touchLock=!!(contact||released||gestureWait||state?.touch?.active)&&!state?.capabilities?.recover;
     el('touch-xy').classList.toggle('x-chosen',axis==='X');el('touch-xy').classList.toggle('y-chosen',axis==='Y');el('touch-z').classList.toggle('z-chosen',axis==='Z');

@@ -30,7 +30,7 @@ function create({autoPublish=true,missingFields=false,reentrantChanges=false,nat
  const sandbox={window,document,Uint8Array,performance:{now:()=>now},crypto:{getRandomValues(a){a.fill(++random);}},setInterval(fn,interval){const id=++nextTimer;timers.set(id,{fn,interval,next:now+interval});return id;},clearInterval:id=>timers.delete(id),ResizeObserver:class{observe(){}},requestAnimationFrame:fn=>{frameCallback=fn;},endJog(){}};
  runInNewContext(panelSource.slice(0,panelSource.indexOf('const $ =')),sandbox);
  runInNewContext(source,sandbox);const api=window.PipNcTouch;
- api.init({command(action,data={}){commands.push({id:++commandId,action,data:JSON.parse(JSON.stringify(data))});api.commandSent(commandId,action,data);if(action==='touch_begin')Object.assign(server,{active:true,input_active:true,axis:data.axis,stationary:true,coasting:false,coast_remaining_seconds:0});if(action==='touch_delta'){server.velocity_mm_s=data.velocity_mm_s;server.stationary=data.velocity_mm_s===0;}if(action==='touch_release'){server.input_active=false;server.stationary=false;if(data.coast){const seed=Math.sign(server.velocity_mm_s)*Math.min(2,Math.abs(server.velocity_mm_s));Object.assign(server,{coasting:true,coast_initial_velocity_mm_s:seed,velocity_mm_s:seed,coast_remaining_seconds:server.coast_seconds,coast_progress:0});}}if(action==='touch_brake')Object.assign(server,{input_active:false,coast_progress:1,coast_remaining_seconds:0,stationary:false});if(action==='touch_inertia')server.inertia_enabled=data.enabled;if(action==='touch_coast_time')server.coast_seconds=data.seconds;if(action==='touch_filter')server.filter_ms=data.filter_ms;if(action==='touch_acceleration')server.acceleration=data.acceleration;if(action==='touch_deceleration')server.deceleration=data.deceleration;return true;},endJog(){},changed(){if(reentrantChanges&&published)api.update(published,publishedContext);},status:notice=>notices.push(notice),error:e=>errors.push(e),connectionFresh:()=>connected,transportReady:()=>connected&&!buffered});
+ api.init({command(action,data={}){commands.push({id:++commandId,action,at:now,data:JSON.parse(JSON.stringify(data))});api.commandSent(commandId,action,data);if(action==='touch_begin')Object.assign(server,{active:true,input_active:true,axis:data.axis,stationary:true,coasting:false,coast_remaining_seconds:0});if(action==='touch_delta'){server.velocity_mm_s=data.velocity_mm_s;server.stationary=data.velocity_mm_s===0;}if(action==='touch_release'){server.input_active=false;server.stationary=false;if(data.coast){const seed=Math.sign(server.velocity_mm_s)*Math.min(2,Math.abs(server.velocity_mm_s));Object.assign(server,{coasting:true,coast_initial_velocity_mm_s:seed,velocity_mm_s:seed,coast_remaining_seconds:server.coast_seconds,coast_progress:0});}}if(action==='touch_brake')Object.assign(server,{input_active:false,coast_progress:1,coast_remaining_seconds:0,stationary:false});if(action==='touch_inertia')server.inertia_enabled=data.enabled;if(action==='touch_coast_time')server.coast_seconds=data.seconds;if(action==='touch_filter')server.filter_ms=data.filter_ms;if(action==='touch_acceleration')server.acceleration=data.acceleration;if(action==='touch_deceleration')server.deceleration=data.deceleration;return true;},endJog(){},changed(){if(reentrantChanges&&published)api.update(published,publishedContext);},status:notice=>notices.push(notice),error:e=>errors.push(e),connectionFresh:()=>connected,transportReady:()=>connected&&!buffered});
  api.mount();
  const globalUp=panelSource.match(/^window\.addEventListener\("pointerup",.*$/m)?.[0];assert.ok(globalUp);runInNewContext(globalUp,sandbox);
  get('nav-manual').onclick=()=>commands.push({action:'navigate',data:{}});
@@ -127,6 +127,47 @@ test('a delayed native pointer sample or a brief ticket gap brakes without endin
  for(let i=0;i<45;i++){h.move(i%2?260:265,200);h.advance(50);}
  assert.equal(h.api.token(),token);assert.equal(h.count('touch_release'),0);
  h.up();assert.equal(h.last('touch_release').data.token,token);
+});
+test('regular native samples reach the controller before its 70 ms brake point',()=>{
+ const h=create({native:true});h.down('z');h.advance(26);h.move(500,195);
+ for(let i=1;i<=40;i++){h.advance(50);h.move(500,195-5*i);}
+ const deltas=h.commands.filter(c=>c.action==='touch_delta');
+ let brakeAt=Infinity,lastRaw=null;
+ for(const [i,command] of deltas.entries()){
+  assert.ok(command.at<brakeAt,`CORE would already have braked at ${brakeAt} ms before packet at ${command.at} ms`);
+  assert.ok(command.data.velocity_mm_s>0);
+  brakeAt=command.at+70-command.data.age_ms;
+  const raw=command.at-command.data.age_ms;
+  if(i&&raw!==lastRaw)close(command.data.velocity_mm_s,1);
+  lastRaw=raw;
+ }
+ assert.equal(deltas.length,41);
+ h.advance(100);assert.equal(h.last('touch_delta').data.velocity_mm_s,0);
+ h.up();assert.equal(h.count('touch_release'),1);
+});
+test('native cross-axis jitter cannot supply a zero or refresh the last real sample',()=>{
+ const h=create({native:true});h.down();h.advance(26);h.move(205,200);
+ h.advance(28);h.move(205,201);h.advance(22);h.move(210,200);
+ const deltas=h.commands.filter(c=>c.action==='touch_delta');
+ assert.deepEqual(deltas.map(c=>c.at),[26,76]);
+ close(deltas[1].data.velocity_mm_s,1);
+});
+test('native touch drops an unsent sample while the transport is busy',()=>{
+ const h=create({native:true});h.down('z');h.advance(26);h.move(500,195);
+ h.buffer(true);h.advance(50);h.move(500,190);
+ h.buffer(false);h.advance(25);
+ assert.equal(h.count('touch_delta'),1);
+ h.advance(25);h.move(500,185);
+ close(h.last('touch_delta').data.delta_mm,.05);
+ close(h.last('touch_delta').data.velocity_mm_s,1);
+});
+test('the first native sample can follow touch_begin at the next timer tick',()=>{
+ const h=create({native:true});h.down('z');h.advance(26);
+ h.buffer(true);h.move(500,195);
+ assert.equal(h.count('touch_begin'),1);assert.equal(h.count('touch_delta'),0);
+ h.buffer(false);h.advance(24);
+ assert.equal(h.count('touch_delta'),1);assert.equal(h.last('touch_delta').data.age_ms,24);
+ close(h.last('touch_delta').data.delta_mm,.05);
 });
 test('TOUCH shows current per-axis maxima and hides stale or absent values without sending motion',()=>{const h=create();h.publish({axis_max_speed:{X:50,Y:50,Z:30}});const label=h.get('touch-axis-speed-limits');assert.equal(label.textContent,'Max. X 50 · Y 50 · Z 30 mm/s');assert.equal(label.hidden,false);assert.equal(h.commands.length,0);h.connection(false);assert.equal(label.hidden,true);h.connection(true);assert.equal(label.hidden,true);h.publish({axis_max_speed:{Z:30,X:'50',Y:NaN}});assert.equal(label.textContent,'Max. Z 30 mm/s');assert.equal(h.commands.length,0);});
 test('unconfirmed native limits cannot start a touch move',()=>{const h=create();h.publish({motion_limits_ready:false});h.down();h.advance(20);h.move(220,200);h.advance(5);assert.equal(h.count('touch_begin'),0);assert.equal(h.count('touch_delta'),0);});

@@ -6,6 +6,13 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.50 ist für den Rev3-ESP32 vorbereitet.** Frische TOUCH-Werte werden
+direkt gesendet, sobald der 25-ms-Sendeabstand es zulässt. Wiederholungen
+alter Werte belegen diesen Sendeplatz nicht mehr. Reine Querbewegungen
+steuern die gewählte Achse nicht. Touchfaktor, Rampen und Bremsfrist
+bleiben gleich. Das Paket enthält auch den Reload-Button. Die Installation
+bleibt ausgesetzt.
+
 **0.3.49 ist für den Rev3-ESP32 vorbereitet.** Bei „Veraltet“ erscheint
 mittig der Button „Neu laden“. Er lädt die Web-App auf der aktuellen Seite
 neu. Die Installation ist während der laufenden Feldprüfung ausgesetzt.
