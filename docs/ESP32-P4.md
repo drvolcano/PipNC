@@ -6,13 +6,16 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.3.48 korrigiert die TOUCH-Eingabe.** Läuft die Eingabefrist ab, bremst die
-Achse mit der bisherigen Frist. Bleibt der Finger auf der Fläche, kann eine
+**0.3.48 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
+Läuft die Eingabefrist ab, bremst die Achse mit der bisherigen Frist.
+Bleibt der Finger auf der Fläche, kann eine
 frische Bewegung nach bestätigtem HOLD weiterfahren. Verspätete Touchdaten
-werden verworfen und erscheinen nicht als Maschinenstörung. Die Feldprüfung
-am iPad steht aus.
+werden verworfen und erscheinen nicht als Maschinenstörung. Nach dem Neustart
+war EtherCAT in OP mit WKC 12. Die Feldprüfung am iPad steht aus. Der
+Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.48.json`.
 
-**0.3.47 ist per WLAN-OTA auf dem Rev3-ESP32 an der Maschine installiert.**
+**0.3.47 war zuvor auf dem Rev3-ESP32 an der Maschine installiert.**
 Bei gleichzeitig offenen CORE-Meldungen haben Hardwarestörungen und offene
 EtherCAT-Ausfälle Vorrang. Es folgen der offene Abschaltzweig, „Start
 quittieren“ und „Maschine ausgeschaltet“. Der gemeinsame Quittieren-Button
