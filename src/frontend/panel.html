@@ -49,20 +49,23 @@
 <section id="programs-view" class="content-page" aria-label="Generator" hidden></section>
 <section id="gcode-view" class="content-page" aria-label="G-Code" hidden></section>
 <section id="tools-view" class="content-page" aria-label="Werkzeuge" hidden></section>
-<section id="settings-view" class="content-page" aria-label="Maschinenparameter" hidden>
-<div class="card-head"><h2>Parameter</h2></div>
-<div id="settings-machine-toolbar" class="page-toolbar"><div><p id="settings-status" role="status">Parameter werden geladen …</p></div><button id="settings-reload" type="button">Neu laden</button></div>
+<section id="settings-view" class="content-page" aria-label="Parameter" hidden>
 <div id="settings-navigation-layout" class="page-master-detail" data-detail-open="false">
-<nav class="page-master page-navigation" aria-label="Parametergruppen">
+<nav class="page-master settings-navigation" aria-labelledby="settings-navigation-title">
+<div class="card-head settings-section-head"><h2 id="settings-navigation-title">Parameter</h2></div>
+<div class="settings-navigation-rows">
 <button type="button" data-settings-tab="axes" class="page-nav-row selected" aria-current="true" aria-controls="settings-group-axes"><span><strong>Achsen</strong><small>Skalierung, Wege und Rampen</small></span></button>
 <button type="button" data-settings-tab="homing" class="page-nav-row" aria-controls="settings-group-homing"><span><strong>Referenz</strong><small>Reihenfolge und Geschwindigkeiten</small></span></button>
 <button type="button" data-settings-tab="probing" class="page-nav-row" aria-controls="settings-group-probing"><span><strong>Antasten</strong><small>Taster und Kontaktfahrt</small></span></button>
 <button type="button" data-settings-tab="positions" class="page-nav-row" aria-controls="settings-group-positions"><span><strong>Positionen</strong><small>Parken und Werkzeugwechsel</small></span></button>
 <button type="button" data-settings-tab="touch" class="page-nav-row" aria-controls="settings-group-touch"><span><strong>Touch</strong><small>Bewegung und Nachlauf</small></span></button>
 <button type="button" id="settings-network-tab" data-settings-tab="network" class="page-nav-row" aria-controls="settings-group-network" hidden><span><strong>Netzwerk</strong><small>Hostname und WLAN</small></span></button>
+</div>
 </nav>
-<div class="page-detail">
-<div class="page-detail-head"><button id="settings-back" type="button" class="page-back">‹ Parameter</button><h3 id="settings-detail-title" class="page-detail-title">Achsen</h3></div>
+<section class="page-detail" aria-labelledby="settings-detail-title">
+<button id="settings-back" type="button" class="page-back">‹ Parameter</button>
+<div class="card-head settings-section-head"><h2 id="settings-detail-title">Achsen</h2></div>
+<div id="settings-machine-toolbar" class="page-toolbar"><div><p id="settings-status" role="status">Parameter werden geladen …</p></div><button id="settings-reload" type="button">Neu laden</button></div>
 <form id="settings-form"><div id="settings-fields"></div><div class="page-toolbar settings-footer"><span id="settings-feedback" role="status" aria-live="polite"></span><div class="button-row"><button id="settings-revert" type="button" disabled>Verwerfen</button><button id="settings-save" type="submit" disabled>Speichern</button></div></div></form>
 <form id="settings-group-network" class="network-settings" hidden>
 <fieldset id="network-fields" class="settings-block" disabled hidden>
@@ -74,7 +77,7 @@
 </fieldset>
 <div class="page-toolbar settings-footer"><span id="network-status" role="status" aria-live="polite"></span><div class="button-row"><button id="network-load" type="button">Neu laden</button><button id="network-save" type="submit" disabled>Speichern</button></div></div>
 </form>
-</div>
+</section>
 </div>
 </section>
 <section id="help-view" class="content-page" aria-label="Befehlsreferenz" hidden></section>

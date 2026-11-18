@@ -16,8 +16,6 @@
 .page-nav-row small {display:block;margin-top:4px;font-size:11px;font-weight:400;color:var(--dim);overflow-wrap:anywhere}
 .page-nav-row[aria-current="true"] {background:transparent;color:var(--amber);box-shadow:inset 3px 0 var(--amber)}
 .page-nav-row[aria-current="true"] small {color:var(--dim)}
-.page-detail-head {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 20px}
-.page-detail-title {margin:0;font-size:20px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
 .page-back {display:none;min-height:44px;padding:6px 10px;background:transparent;color:var(--green);font-size:14px}
 .page-nav-group {margin:0;padding:10px 16px 6px;font-size:11px;line-height:1.4;color:var(--dim);text-transform:uppercase;letter-spacing:.8px}
 .settings-group {margin:0}
@@ -45,11 +43,17 @@ html[data-theme="system"] .page-back {background:transparent;border:0;box-shadow
   .page-master-detail:not([data-detail-open="true"])>.page-detail {display:none}
   .page-master-detail[data-detail-open="true"]>.page-master {display:none}
   .page-back {display:inline-flex;align-items:center}
-  .page-detail-head {gap:10px}
-  .page-detail-title {flex-basis:100%;font-size:19px}
   .settings-axes {grid-template-columns:1fr;gap:18px}
   .settings-general {grid-template-columns:1fr}
 }
+
+/* PAR navigation and the selected group use the same bracket header. */
+.settings-navigation {display:block}
+.settings-section-head {margin-bottom:16px}
+.settings-section-head h2 {min-width:0;overflow-wrap:anywhere}
+.settings-navigation-rows {padding-inline:12px}
+#settings-machine-toolbar {margin-inline:0}
+#settings-back {margin-bottom:12px}
 
 .network-settings fieldset {min-width:0;margin:0;border:0}
 .network-settings .settings-block label:last-child {margin-bottom:0}
