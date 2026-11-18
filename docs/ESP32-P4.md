@@ -6,6 +6,15 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.35 ist per WLAN-OTA auf dem Rev3-ESP32 am Mac installiert.**
+Der Boot-Selbsttest bestand. Der bereits offene Browser zeigte wieder
+„PipNC 0.3.35“ und „Online“. Sieben Abfragen über 30 Sekunden ergaben
+einen Verbindungsversuch seit dem Start und null WLAN-Trennungen oder
+SDIO-Transportfehler. Die Hosttests decken den Wiederaufbau nach zwölf
+fehlgeschlagenen Versuchen ab. EtherCAT war abgesteckt. Ein echter
+Funkabbruch mit laufendem Bus bleibt zu prüfen. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.35.json`.
+
 **0.3.34/UI12 ist per WLAN-OTA auf dem Rev3-ESP32 bereitgestellt.**
 In PAR stehen Navigation und gewählter Gruppentitel in eigenen Brackets.
 Die bestehende Statuszeile übernimmt Ablauf, Verbindungs- und Ladehinweise.
