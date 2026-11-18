@@ -6,6 +6,22 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.41 ist per WLAN-OTA auf dem Rev3-ESP32 am Mac installiert.**
+Start/Pause, „Quittieren“ und „Störung“ teilen sich einen Container. Dieser
+Bereich liegt mit Lock in derselben Fläche wie der Bedienen-Schieber.
+STOP bleibt rechts. Im Browser waren Container und Schieber im gesperrten
+Zustand jeweils 232 Pixel breit.
+Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.41.json`.
+
+**0.3.40 war zuvor auf demselben Gerät installiert.** „Quittieren“ bestätigt
+eine aktuelle CORE-Ereignis-ID. Der native Antriebsreset ist in CAT
+erreichbar. Beim NC-STOP der bedienenden Sitzung bleiben die Sitzung und
+ihr Sperrzustand erhalten. Hosttests prüften die Sitzungslogik und den
+harten STOP mit ausgeschalteten Freigaben. Am Mac war EtherCAT abgesteckt.
+Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261118/release-0.3.40.json`.
+
 **0.3.39 ist per WLAN-OTA auf dem Rev3-ESP32 am Mac installiert.**
 Ein aktueller Maschinenstatus ergibt „Online“ und die Maschinenmeldung.
 Bei fehlenden aktuellen Daten zeigt das Feld „Offline“ und „Verbinde …“.
