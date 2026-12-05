@@ -6,6 +6,14 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.57 ist lokal für Rev3 vorbereitet.** Eine Lücke bei den Statusdaten
+beendet nach der bisherigen Frischefrist den Touchkontakt. Die Webapp
+verbindet sich erst nach einer Sekunde ohne Statusdaten neu. Bei einem
+temporär vollen TCP-Sendepuffer kann der ESP32 einen noch ungesendeten
+Status durch einen frischen ersetzen. `/api/status` zählt diese Fälle unter
+`ui_transport.states_skipped`. Die Kugelgrafik zeichnet höchstens einmal
+pro Bildschirmbild. Abgelaufene, ungesendete Fingerwege werden verworfen.
+
 **0.3.56 ist per WLAN-OTA auf dem Rev3 installiert.** TOUCH startet mit
 P=5, V=0,60, D=0,50 und F=0 ms bei ×10 und ×100. Die vier Regler bleiben
 verfügbar. Boot-Selbsttest, GUI und EtherCAT OP mit WKC 12 wurden verifiziert.

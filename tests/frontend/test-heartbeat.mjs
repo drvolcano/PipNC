@@ -9,15 +9,17 @@ const source=readFileSync(new URL('../../src/frontend/panel.js',import.meta.url)
 new Script(source);
 const body=source.slice(source.indexOf('function heartbeatInterval('),source.indexOf('function initializePages('));
 function harness(controller={}){
-  let time=0,closes=0,ends=0;const timers=new Map(),sent=[],commands=[],errors=[];
-  const context=createContext({state:{controller},controllerEpoch:'epoch-A',activeJog:{token:'jog-A'},lastStateAt:0,uiReloadRequired:false,
+  let time=0,closes=0,ends=0,resumes=0;const timers=new Map(),sent=[],commands=[],errors=[];
+  const context=createContext({state:{controller},controllerEpoch:'epoch-A',activeJog:{token:'jog-A',button:{classList:{remove(){}}}},lastStateAt:0,uiReloadRequired:false,
     performance:{now:()=>time},document:{hidden:false},WebSocket:{OPEN:1},pending:new Map(),
     socket:{readyState:1,send:json=>sent.push(JSON.parse(json)),close:()=>{closes++;}},
     window:{PipNcTouch:{token:()=>context.touchToken??null,end:()=>{ends++;}}},
+    stateDisplay:{resume:()=>{resumes++;}},
+    stopAll:scope=>{commands.push(['stop',{scope}]);context.activeJog=null;context.touchToken=null;ends++;},
     setInterval:(fn,ms)=>{timers.set(ms,fn);return ms;},
     endJog:()=>{context.activeJog=null;},showError:message=>errors.push(message),renderStatus(){},controls(){},command:(...args)=>commands.push(args)});
   runInContext(body,context);
-  return {context,timers,sent,commands,errors,closes:()=>closes,ends:()=>ends,
+  return {context,timers,sent,commands,errors,closes:()=>closes,ends:()=>ends,resumes:()=>resumes,
     tick(value){time=value;timers.get(50)();},housekeep(value){time=value;timers.get(200)();}};
 }
 
@@ -74,11 +76,33 @@ test('stale connection still closes through the original housekeeping guard',()=
   assert.deepEqual(h.errors,[],'the canonical disconnected status is not duplicated by a second persistent stale-error record');
 });
 
-test('ESP stale display closes on the existing50ms heartbeat tick before another owner renewal',()=>{
+test('ESP state gap ends manual input without renewing it or immediately reconnecting',()=>{
   const h=harness({runtime:'esp32-p4',heartbeat_ms:50,fresh_ms:250});h.context.lastStateAt=1;
+  h.context.state.can_control=true;h.context.touchToken='touch-A';
   h.tick(250);assert.equal(h.closes(),0);assert.equal(h.sent.length,1);
-  h.tick(252);assert.equal(h.closes(),1);assert.equal(h.sent.length,1);assert.equal(h.ends(),1);
+  h.tick(251);h.tick(301);h.housekeep(401);
+  assert.equal(h.closes(),0);assert.equal(h.sent.length,1);assert.equal(h.ends(),1);assert.equal(h.resumes(),1);
+  assert.deepEqual(h.commands,[['stop',{scope:'manual'}]]);
+  h.context.lastStateAt=410;h.tick(450);
+  assert.deepEqual(h.sent.at(-1),{type:'heartbeat',jog_token:null,touch_token:null,controller_epoch:'epoch-A'});
+  h.tick(1409);assert.equal(h.closes(),0);h.tick(1410);assert.equal(h.closes(),1);
   const pi=harness({runtime:'linux',fresh_ms:250});pi.context.lastStateAt=1;pi.housekeep(999);assert.equal(pi.closes(),0);pi.housekeep(1002);assert.equal(pi.closes(),1);
+});
+
+test('an expired delta ACK affects only the matching contact',()=>{
+  const h=harness({runtime:'esp32-p4'});h.context.touchToken='current';
+  h.context.pending.set(1,{at:1,touchToken:'previous'});
+  h.housekeep(2201);assert.equal(h.closes(),0);assert.deepEqual(h.commands,[]);
+  h.context.pending.set(2,{at:1,touchToken:'current'});
+  h.housekeep(2301);assert.deepEqual(h.commands,[['stop',{scope:'manual'}]]);
+  assert.equal(h.closes(),0);assert.equal(h.context.pending.size,0);
+});
+test('a late arriving state cuts off the old contact even if the heartbeat timer was stalled',()=>{
+  const h=harness({runtime:'esp32-p4'});h.context.lastStateAt=1;
+  h.context.state.can_control=true;h.context.touchToken='current';
+  assert.equal(h.context.closeStaleConnection(1200,true),true);
+  assert.equal(h.closes(),0);assert.equal(h.resumes(),1);
+  assert.deepEqual(h.commands,[['stop',{scope:'manual'}]]);
 });
 
 test('unacknowledged-command expiry still sends scopedSTOP and closes',()=>{

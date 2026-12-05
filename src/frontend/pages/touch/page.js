@@ -9,7 +9,7 @@ window.PipNcTouchModel=(()=>{
       this.scale=scale;this.y=y;this.time=time;this.rawTime=time-eventAgeMs;this.ended=false;this.last=null;this.reset();
     }
     reset(){this.delta=0;this.duration=0;this.first=null;this.latest=null;this.dirty=false;}
-    discard(time,rawTime){this.time=time;this.rawTime=rawTime;this.reset();this.last=null;}
+    discard(time,rawTime,y=this.y){this.y=y;this.time=time;this.rawTime=rawTime;this.reset();this.last=null;}
     move(y,time,ticket,eventAgeMs=0){
       if(this.ended)return false;
       const rawTime=time-eventAgeMs;
@@ -116,6 +116,7 @@ window.PipNcTouch=(()=>{
   };
   let activeDial=null;
   const visual={orientations:{X:[1,0,0,0],Y:[1,0,0,0]},painted:{},phase:0,lastFrame:null,paths:{X:[],Y:[]}};
+  let motionFramePending=false;
   const SEND_INTERVAL_MS=25;
   const xyPointers=new Map();let twist=null,gestureWait=false;
   function rotationReset(){
@@ -189,7 +190,8 @@ window.PipNcTouch=(()=>{
       if(old.token){
         const age=event?performance.now()-event.timeStamp:Infinity;
         const validRelease=send&&event?.type==='pointerup'&&event.pointerId===old.pointer&&!old.brakeOnly&&state?.touch?.inertia_enabled&&age>=0&&age<=80&&ticket()&&api.connectionFresh();
-        const coast=!!(validRelease&&(old.wheel||old.hadMotion&&performance.now()-old.lastMotionRaw<75&&old.lastIntentVelocity&&old.lastSentVelocity&&Math.sign(old.lastIntentVelocity)===Math.sign(old.lastSentVelocity)));
+        const coast=!!(validRelease&&(old.wheel?performance.now()-old.lastMotionRaw<80:
+          old.hadMotion&&performance.now()-old.lastMotionRaw<75&&old.lastIntentVelocity&&old.lastSentVelocity&&Math.sign(old.lastIntentVelocity)===Math.sign(old.lastSentVelocity)));
         if(send){
           remember(old,coast);
           if(old.wheel){
@@ -215,7 +217,7 @@ window.PipNcTouch=(()=>{
     const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const token=[...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');
     const wheel=wheelMode(),regrab=wheel&&resuming;
     contact.axis=axis;contact.token=regrab?released.token:token;contact.sequence=regrab?released.sequence:0;
-    contact.confirmed=regrab;contact.started=now;contact.accepted=0;contact.wheel=wheel;
+    contact.confirmed=regrab;contact.started=now;contact.accepted=0;contact.lastSentAccepted=0;contact.wheel=wheel;
     contact.wheelScale=.001*multiplier;
     const origin=regrab?state?.touch?.target:state?.absolute?.[axis];
     contact.wheelOrigin=Number.isFinite(origin)?origin:state?.absolute?.[axis]??0;
@@ -227,9 +229,14 @@ window.PipNcTouch=(()=>{
     if(!api.command(regrab?'touch_grab':'touch_begin',data)){contact.axis=null;contact.token=null;contact.stroke=null;return false;}
     return true;
   }
+  function discardWheelInput(old,now,rawTime){
+    old.accepted=old.lastSentAccepted;
+    old.stroke.discard(now,rawTime,-old.accepted);
+    old.lastIntentVelocity=0;old.lastMotionRaw=-Infinity;old.switchAnchor=null;
+  }
   function flush(force=false){
     if(!contact&&!released){pruneTimer();return;}
-    if(!fresh||!api.connectionFresh()){end();return;}
+    if(!fresh||!api.connectionFresh()){end(!nativePolicy());return;}
     if(!contact?.token)return;
     if(!allowed(contact.axis)){end();return;}
     const now=performance.now(),native=nativePolicy();
@@ -238,10 +245,15 @@ window.PipNcTouch=(()=>{
     // touch_begin can still be leaving the browser in this same event.
     if(native&&!transportReady&&now-contact.started<SEND_INTERVAL_MS)return;
     const newSample=contact.stroke.dirty,currentTicket=ticket();
-    if(contact.wheel&&(!newSample||now-contact.stroke.first>80)){
-      if(newSample)contact.stroke.packet(now,currentTicket);
-      if(now-contact.lastMotionRaw>=100)contact.lastIntentVelocity=0;
-      return;
+    if(contact.wheel){
+      if(!newSample){
+        if(now-contact.lastMotionRaw>=100)contact.lastIntentVelocity=0;
+        return;
+      }
+      if(!currentTicket||now-contact.stroke.first>80||force&&!transportReady){
+        discardWheelInput(contact,now,contact.stroke.rawTime);return;
+      }
+      if(!transportReady)return;
     }
     let data=contact.stroke.packet(now,currentTicket);
     // The ESP32 brakes on the raw input deadline. Send new observations or
@@ -252,10 +264,10 @@ window.PipNcTouch=(()=>{
       return;
     }
     if(data.velocity_mm_s===0)contact.lastIntentVelocity=0;
-    if(!transportReady&&!(force&&contact.wheel))return;
+    if(!transportReady)return;
     const position=contact.wheel?{displacement_mm:contact.accepted*contact.wheelScale}:{};
     if(api.command('touch_delta',{...data,...position,token:contact.token,sequence:++contact.sequence})){
-      contact.lastSentAt=now;contact.lastSentVelocity=data.velocity_mm_s;contact.brakePending=false;
+      contact.lastSentAt=now;contact.lastSentVelocity=data.velocity_mm_s;contact.lastSentAccepted=contact.accepted;contact.brakePending=false;
     }else end();
   }
   function rect(){return el('touch-xy').getBoundingClientRect();}
@@ -303,12 +315,16 @@ window.PipNcTouch=(()=>{
       old.x=event.clientX;old.y=event.clientY;
       if(old.stroke){
         old.rawAt=Math.max(old.rawAt,Number.isFinite(age)&&age>=0?event.timeStamp:now);
-        old.stroke.discard(now,old.rawAt);old.brakePending=old.lastSentVelocity!==0;
-        old.lastIntentVelocity=0;old.switchAnchor=null;
+        if(old.wheel)discardWheelInput(old,now,old.rawAt);
+        else{
+          old.stroke.discard(now,old.rawAt);old.brakePending=old.lastSentVelocity!==0;
+          old.lastIntentVelocity=0;old.switchAnchor=null;
+        }
       }else if(!old.waiting)rebase(old);
       return;
     }
     if(old.waiting||old.brakeOnly){old.x=event.clientX;old.y=event.clientY;old.at=now;old.rawAt=now-age;return;}
+    if(old.wheel&&old.stroke?.dirty&&now-old.stroke.first>80)discardWheelInput(old,now,old.stroke.rawTime);
     const first=!old.axis,totalX=event.clientX-old.anchorX,totalY=event.clientY-old.anchorY;
     const beforeSelection=old.kind==='z'&&wheelMode()?totalY===0:
       Math.max(Math.abs(old.kind==='z'?0:totalX),Math.abs(totalY))<3;
@@ -335,7 +351,8 @@ window.PipNcTouch=(()=>{
     if(amount){if(old.axis==='Z')visual.phase+=amount;else visual.orientations[old.axis]=G.spin(visual.orientations[old.axis],old.axis,amount);}
     old.x=event.clientX;old.y=event.clientY;old.at=now;old.rawAt=rawNow;
     if(nativePolicy())flush();
-    render();
+    if(first)render();
+    else scheduleMotionFrame();
   }
   function inStop(event){return ['stop','control-lock'].includes(event.target?.id)||!!event.target?.closest?.('#stop,#control-lock');}
   function coastTap(event){
@@ -443,16 +460,30 @@ window.PipNcTouch=(()=>{
     });
     paint();
   }
-  function render(){
-    if(!el('touch-xy'))return;
-    const scale=G.scale(rect());if(scale!==lastScale){el('touch-view').style.setProperty('--surface-scale',String(scale));lastScale=scale;}
+  function scheduleMotionFrame(){
+    if(page!=='touch'||motionFramePending)return;
+    motionFramePending=true;requestAnimationFrame(frame);
+  }
+  function paintMotion(){
     for(const axis of ['X','Y']){
       const orientation=visual.orientations[axis];
       if(visual.painted[axis]===orientation)continue;
       for(let i=0;i<G.gridCurves[axis].length;i++)visual.paths[axis][i].setAttribute('d',G.path(G.gridCurves[axis][i],orientation));
       visual.painted[axis]=orientation;
     }
-    const phase=(((visual.phase%(16*scale))+(16*scale))%(16*scale))/scale;el('touch-ticks-Z').setAttribute('transform','translate(0 '+(-phase)+')');
+    const scale=lastScale??1;
+    const phase=(((visual.phase%(16*scale))+(16*scale))%(16*scale))/scale;
+    if(phase!==visual.paintedPhase){
+      visual.paintedPhase=phase;
+      el('touch-ticks-Z').setAttribute('transform','translate(0 '+(-phase)+')');
+    }
+  }
+  function render(){
+    if(!el('touch-xy'))return;
+    if(page==='touch'){
+      const scale=G.scale(rect());if(scale!==lastScale){el('touch-view').style.setProperty('--surface-scale',String(scale));lastScale=scale;}
+      scheduleMotionFrame();
+    }
     const axis=activeAxis(),touchLock=!!(contact||released||gestureWait||state?.touch?.active)&&!state?.capabilities?.recover;
     el('touch-xy').classList.toggle('x-chosen',axis==='X');el('touch-xy').classList.toggle('y-chosen',axis==='Y');el('touch-z').classList.toggle('z-chosen',axis==='Z');
     for(const pad of surfaces()){
@@ -471,24 +502,30 @@ window.PipNcTouch=(()=>{
     let note=null;if(!nativePolicy()&&fresh&&!supported())note={text:'Touchsteuerung veraltet · Server und Seite neu laden.',level:'error'};else if(!nativePolicy()&&fresh&&state?.motion_limits_ready===false)note={text:'Fahrgrenzen sind noch nicht bestätigt · Touchfahrt gesperrt.',level:'warning'};else if(state?.touch?.coasting)note={text:state.touch.axis+' Auslauf · '+Number(state.touch.coast_remaining_seconds??0).toFixed(1)+' s',level:'info'};else if(state?.touch?.limited)note={text:'Tempo begrenzt.',level:'warning'};api?.status(note);
   }
   function frame(now){
+    motionFramePending=false;
+    if(page!=='touch'){visual.lastFrame=null;return;}
     const dt=visual.lastFrame===null?0:Math.min(.05,Math.max(0,(now-visual.lastFrame)/1000));visual.lastFrame=now;
+    let animating=false;
     if(released?.wheel&&Number.isFinite(released.wheelFrom)){
       const fraction=Math.max(0,Math.min(1,(now-released.wheelAt)/50));
+      animating=fraction<1;
       const position=released.wheelFrom+(released.wheelTarget-released.wheelFrom)*fraction;
       const amount=(position-released.wheelDrawn)/released.wheelScale*released.wheelRatio;
       released.wheelDrawn=position;
       if(amount){
         if(released.axis==='Z')visual.phase+=amount;
         else visual.orientations[released.axis]=G.spin(visual.orientations[released.axis],released.axis,amount);
-        render();
       }
     }else if(released?.confirmed&&released.seed!==null&&state?.touch?.active){
       let rate=0;
       if(state.touch.coasting&&!released.brakeRequested&&released.progress<1&&state.touch.coast_remaining_seconds>0){const progress=Math.min(1,released.progress+(now-released.serverAt)/(released.duration*1000));rate=released.seed*(1-progress);}
       else{const initial=Math.abs(state.touch.coast_initial_velocity_mm_s??0),velocity=Math.abs(state.touch.velocity_mm_s??0);rate=released.seed*(initial?Math.min(1,velocity/initial):0);}
-      const amount=rate*dt;if(amount){if(released.axis==='Z')visual.phase+=amount;else visual.orientations[released.axis]=G.spin(visual.orientations[released.axis],released.axis,amount);render();}
+      animating=rate!==0;
+      const amount=rate*dt;if(amount){if(released.axis==='Z')visual.phase+=amount;else visual.orientations[released.axis]=G.spin(visual.orientations[released.axis],released.axis,amount);}
     }
-    requestAnimationFrame(frame);
+    paintMotion();
+    if(animating)scheduleMotionFrame();
+    else visual.lastFrame=null;
   }
   function mount(){
     const section=document.createElement('section');section.id='touch-view';section.className='content-page touch-page';section.setAttribute('aria-label','Touchachsen');section.hidden=true;
@@ -514,7 +551,7 @@ window.PipNcTouch=(()=>{
     el('touch-xy').addEventListener('wheel',scrollGain,{passive:false});
     document.addEventListener('pointermove',rotationMove,true);document.addEventListener('pointerup',rotationUp,true);document.addEventListener('pointercancel',rotationUp,true);document.addEventListener('lostpointercapture',event=>{if(gestureWait&&xyPointers.has(event.pointerId))end();},true);
     document.addEventListener('pointerdown',coastTap,true);document.addEventListener('click',event=>{if(!inStop(event)&&blockedClick){blockedClick=false;event.preventDefault();event.stopImmediatePropagation?.();}},true);
-    new ResizeObserver(()=>render()).observe(el('touch-xy'));requestAnimationFrame(frame);
+    new ResizeObserver(()=>render()).observe(el('touch-xy'));
   }
   return{mount,init(value){api=value;},active:()=>!!contact||!!released||gestureWait,token:()=>contact?.token??released?.token??null,end,
     commandSent(id,action,data){if(action==='touch_release'&&released?.token===data.token)released.releaseCommandId=id;},

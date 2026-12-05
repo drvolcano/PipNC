@@ -116,7 +116,7 @@ test('real WebSocket handlers deliver ACK/results immediately and ignore obsolet
     setTimeout:()=>1,clearTimeout(){},$:id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);},
     WebSocket:class {constructor(url){this.url=url;this.readyState=1;sockets.push(this);}close(){events.push('close');}},
     stateDisplay:{receive(state,accept){events.push(['state',state.seq]);accept(state);return true;},reset(){events.push('reset');}},
-    render:state=>events.push(['accept',state.seq]),showError:message=>events.push(message),activeJog:null,
+    render:state=>events.push(['accept',state.seq]),showError:message=>events.push(message),activeJog:null,closeStaleConnection(){},
     window:{PipNcPrograms:{connected:()=>events.push('connected')},PipNcTouch:{acknowledged:()=>events.push('ack')},PipNcControlGate:{reply:()=>events.push('gate')}}});
   runInContext(source.slice(source.indexOf('function httpRequestTransport('),source.indexOf('function numeric(')),c);
   runInContext(connectionSource,c);
@@ -141,7 +141,7 @@ function receiptHarness(uiVersion=11,storage=new Map()){
     $:key=>{if(!nodes.has(key))nodes.set(key,{classList:{remove(){}}});return nodes.get(key);},
     WebSocket:class{static OPEN=1;constructor(){this.readyState=1;sockets.push(this);}send(raw){events.push(['send',JSON.parse(raw)]);}close(){this.readyState=3;}},
     render(state){c.controllerEpoch=state.controller.epoch;events.push(['accept',state.seq]);},showError:message=>events.push(['error',message]),
-    controls(){},renderStatus(){},diagnosticViews:{reset(){}},
+    controls(){},renderStatus(){},closeStaleConnection(){},diagnosticViews:{reset(){}},
     window:{PipNcPrograms:{connected:()=>events.push(['connected']),updateState(){}}}});
   runInContext(queueSource,c);
   c.stateDisplay=c.createStateDisplay({now:()=>time,visible:()=>!c.document.hidden,

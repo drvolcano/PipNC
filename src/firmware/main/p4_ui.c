@@ -36,7 +36,7 @@
 typedef struct {
     P4UiSession session;
     char query_token[33];
-    uint64_t sequence,last_sent_us;
+    uint64_t sequence,last_sent_us,retry_state_after_us;
     uint64_t pending_state_sequence,pending_state_epoch,acked_state_sequence,acked_state_epoch;
     uint64_t acked_state_us;
     uint32_t public_id,requested_ui_version;
@@ -171,7 +171,7 @@ static bool accept_state_ack(UiClient *client,const cJSON *message){
     portEXIT_CRITICAL(&ui_lock);return accepted;
 }
 static bool state_eligible(const UiClient *client,uint64_t now,uint64_t interval){
-    return client->active&&!client->send_failed&&now-client->last_sent_us>=interval&&
+    return client->active&&!client->send_failed&&now>=client->retry_state_after_us&&now-client->last_sent_us>=interval&&
         (!client->pending_state_sequence||(client->session.ui_version_mismatch&&!client->reload_state_sent));
 }
 static void random_token(char out[33]){uint8_t value[16];esp_fill_random(value,sizeof(value));for(unsigned i=0;i<16;i++)snprintf(out+2*i,3,"%02x",value[i]);}
@@ -270,7 +270,7 @@ static bool send_ws_packet(UiClient *client,const unsigned char *packet,size_t t
         diagnostic_send_failure(P4_UI_REASON_WRONG_FD,0,client,kind,0,total);
         httpd_sess_trigger_close(ui_server,client->socket);return false;
     }
-    bool ok=false;
+    bool ok=false,skipped=false;
     const uint64_t began=(uint64_t)esp_timer_get_time(),until=began+100000;
     size_t sent=0,observed=0;int last_error=0;
     const int socket=client->socket;P4UiDiagnosticReason reason=P4_UI_REASON_SOCKET_SEND;
@@ -284,12 +284,19 @@ static bool send_ws_packet(UiClient *client,const unsigned char *packet,size_t t
         if(count>0){
             if((size_t)count>total-sent){last_error=EIO;break;}
             observed=sent+(size_t)count;
-            if((uint64_t)esp_timer_get_time()>=until){reason=P4_UI_REASON_SOCKET_DEADLINE;break;}
+            if((uint64_t)esp_timer_get_time()>=until&&
+               !(kind==P4_UI_MESSAGE_STATE&&observed==total)){reason=P4_UI_REASON_SOCKET_DEADLINE;break;}
             sent=observed;continue;
         }
         last_error=count<0?errno:0;
         if(count==0||(last_error!=EAGAIN&&last_error!=EWOULDBLOCK&&last_error!=EINTR))break;
         now=(uint64_t)esp_timer_get_time();
+        if(kind==P4_UI_MESSAGE_STATE&&observed==0&&(last_error==EAGAIN||last_error==EWOULDBLOCK)){
+            /* A snapshot which never entered TCP can be replaced. Leave the
+             * worker available for input and build a fresh snapshot later. */
+            client->retry_state_after_us=now+50000;
+            skipped=true;break;
+        }
         if(now>=until||until-now<1000){reason=P4_UI_REASON_SOCKET_DEADLINE;break;}
         if(socket<0||socket>=FD_SETSIZE){last_error=EBADF;break;}
         fd_set writable;FD_ZERO(&writable);FD_SET(socket,&writable);
@@ -305,8 +312,10 @@ static bool send_ws_packet(UiClient *client,const unsigned char *packet,size_t t
     diagnostic_time(&ui_diagnostics.send_last_us,&ui_diagnostics.send_max_us,(int64_t)began);
     portENTER_CRITICAL(&ui_lock);
     if(ok){if(ui_diagnostics.frames_sent<UINT32_MAX)ui_diagnostics.frames_sent++;}
+    else if(skipped){if(ui_diagnostics.states_skipped<UINT32_MAX)ui_diagnostics.states_skipped++;}
     else if(ui_diagnostics.send_failures<UINT32_MAX)ui_diagnostics.send_failures++;
     portEXIT_CRITICAL(&ui_lock);
+    if(skipped)return false;
     if(ok)httpd_sess_update_lru_counter(ui_server,socket);
     else{
         client->send_failed=true; /* No later frame after an incomplete write. */

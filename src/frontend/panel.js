@@ -1683,9 +1683,10 @@ function receiveReply(message,attempt,channel='WebSocket',boundEpoch=null){
     }
     if(message.type==='error'){
       if(sent?.touchToken){
+        if(window.PipNcTouch?.token()!==sent.touchToken)return;
         if(message.message?.id===20013)return; // An old sample cannot authorize motion.
         if(message.message?.id===20012){
-          if(window.PipNcTouch?.token()===sent.touchToken)window.PipNcTouch.end();
+          window.PipNcTouch.end();
           return;
         }
       }
@@ -1999,6 +2000,7 @@ function connect() {
         window.PipNcPrograms?.updateState(null,{details:false});controls();renderStatus();
         maybeAutoReloadGui();return;
       }
+      if(advertised?.runtime==='esp32-p4'&&advertised.epoch===controllerEpoch)closeStaleConnection(performance.now(),true);
       if(stateDisplay.receive(message,render)){
         const controller=message.controller;
         if(!guiRevisionConfirmed&&controller?.runtime==='esp32-p4'&&validGuiRevision(localRevision)&&controller.gui_revision===localRevision){
@@ -2164,11 +2166,29 @@ function freshnessWindow(view){
   const value=view.controller.fresh_ms;
   return typeof value==='number'&&Number.isFinite(value)?Math.max(100,Math.min(250,value)):250;
 }
-function closeStaleConnection(now){
+let handledStateGapAt=0;
+function closeStaleConnection(now,receiving=false){
   if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)return false;
-  if(!lastStateAt||now-lastStateAt<=freshnessWindow(state)||socket?.readyState!==WebSocket.OPEN)return false;
-  if(activeJog)endJog();window.PipNcTouch?.end();
-  renderStatus();controls();socket.close();return true;
+  const age=now-lastStateAt,freshness=freshnessWindow(state);
+  if(!lastStateAt||age<freshness||socket?.readyState!==WebSocket.OPEN)return false;
+  if(state?.controller?.runtime!=='esp32-p4'){
+    if(activeJog)endJog();
+    window.PipNcTouch?.end();
+    renderStatus();controls();socket.close();return true;
+  }
+  if(handledStateGapAt!==lastStateAt){
+    handledStateGapAt=lastStateAt;
+    if(state?.can_control&&(activeJog||window.PipNcTouch?.token()||state.touch?.active))stopAll('manual');
+    else{
+      if(activeJog){activeJog.button.classList.remove('held');activeJog=null;}
+      window.PipNcTouch?.end(false);
+    }
+    stateDisplay.resume();
+  }
+  // Withdraw manual input at the freshness cutoff. Give TCP time to recover
+  // without reconnecting or renewing any old contact during this gap.
+  if(age>=1000&&!receiving)socket.close();
+  return true;
 }
 let lastHeartbeatAt=performance.now();
 setInterval(() => {
@@ -2184,7 +2204,12 @@ setInterval(() => {
 setInterval(() => {
   closeStaleConnection(performance.now());
   for (const [id, sent] of pending) if (performance.now() - sent.at > 2000) {
-    pending.delete(id); showError("Befehl nicht bestätigt. Bitte Verbindung prüfen.");
+    pending.delete(id);
+    if(sent.touchToken){
+      if(window.PipNcTouch?.token()===sent.touchToken)stopAll('manual');
+      continue;
+    }
+    showError("Befehl nicht bestätigt. Bitte Verbindung prüfen.");
     if (socket?.readyState === WebSocket.OPEN) { command("stop",{scope:'manual'}); socket.close(); }
     break;
   }

@@ -280,7 +280,7 @@ static cJSON *ui_transport_json(void) {
     cJSON *o=cJSON_CreateObject();if(!o)return NULL;
 #define UI_NUMBER(field) if(!cJSON_AddNumberToObject(o,#field,d.field))goto bad
     UI_NUMBER(build_last_us);UI_NUMBER(build_max_us);UI_NUMBER(format_last_us);UI_NUMBER(format_max_us);
-    UI_NUMBER(send_last_us);UI_NUMBER(send_max_us);UI_NUMBER(frames_sent);UI_NUMBER(send_failures);
+    UI_NUMBER(send_last_us);UI_NUMBER(send_max_us);UI_NUMBER(frames_sent);UI_NUMBER(states_skipped);UI_NUMBER(send_failures);
     UI_NUMBER(failures);UI_NUMBER(client_frees);UI_NUMBER(last_error);UI_NUMBER(last_failure_error);
     UI_NUMBER(last_reason);UI_NUMBER(last_failure_reason);
     UI_NUMBER(last_failure_sent_bytes);UI_NUMBER(last_failure_total_bytes);UI_NUMBER(last_failure_fd);
