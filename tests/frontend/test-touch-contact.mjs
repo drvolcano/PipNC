@@ -169,8 +169,9 @@ test('a handwheel resumes after an expired unsent batch without replaying its di
  h.buffer(true);h.advance(49);h.move(500,185);h.advance(90);
  assert.equal(h.count('touch_delta'),1);
  h.buffer(false);h.move(500,180);
- close(h.last('touch_delta').data.displacement_mm,.10);
- close(h.last('touch_delta').data.delta_mm,.05);
+ const sample=h.last('touch_delta').data;
+ close(sample.displacement_mm,.10);
+ assert.deepEqual(Object.keys(sample).sort(),['age_ms','displacement_mm','sequence','ticket','token','velocity_mm_s']);
 });
 test('release during buffered handwheel input sends no late sample or coast',()=>{
  const h=create({native:true,wheel:true});h.down('z');h.advance(26);h.move(500,195);

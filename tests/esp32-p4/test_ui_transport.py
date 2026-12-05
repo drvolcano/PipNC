@@ -266,7 +266,7 @@ static bool copy_request_session(UiClient *,unsigned,P4UiSession *,const cJSON *
 TESTS = r'''
 static UiClient storage[UI_CLIENTS];
 static unsigned char scratch[UI_SEND_BYTES+UI_SEND_HEADER];
-static void setup(void){memset(storage,0,sizeof(storage));clients=storage;send_scratch=scratch;send_scratch_busy=false;ui_server=(void*)1;snapshot.controller_epoch=23;snapshot.master.state=HTTPD_WS_CLIENT_WEBSOCKET;}
+static void setup(void){memset(storage,0,sizeof(storage));clients=storage;ws_scratch=scratch;ui_server=(void*)1;snapshot.controller_epoch=23;snapshot.master.state=HTTPD_WS_CLIENT_WEBSOCKET;}
 static httpd_req_t request(const char *body){httpd_req_t r={0};r.method=HTTP_POST;r.handle=ui_server;r.uri="/api/ui-request";r.socket=7;r.origin_ok=true;r.input=body;r.content_len=(int)strlen(body);return r;}
 static void connect_client(bool observer){httpd_req_t r=request("");r.method=HTTP_GET;r.uri=observer?"/ws?observe=1":"/ws";CHECK(p4_ui_ws_handler(&r)==ESP_OK);CHECK(r.sess_ctx==&clients[0]&&r.free_ctx==client_free);CHECK(clients[0].active&&clients[0].references==1);CHECK(!clients[0].session.ready&&!clients[0].session.owner_token[0]);clients[0].session.ready=true;if(!observer)strcpy(clients[0].session.owner_token,"synthetic-owner");}
 static bool ack(UiClient *client,uint64_t seq,uint64_t epoch){char text[256];snprintf(text,sizeof(text),"{\"type\":\"state_ack\",\"seq\":%llu,\"controller_epoch\":\"p4-%016llx\"}",(unsigned long long)seq,(unsigned long long)epoch);cJSON *message=cJSON_Parse(text);CHECK(message);bool ok=accept_state_ack(client,message);cJSON_Delete(message);return ok;}
@@ -277,7 +277,8 @@ static void test_session(void){
  connect_client(false);CHECK(clients[0].session.authenticated&&!clients[0].session.observer);unsigned gen=clients[0].generation;client_free(&clients[0]);CHECK(!clients[0].active&&!clients[0].references);CHECK(command_closed_calls==1&&program_closed_calls==1);connect_client(true);CHECK(clients[0].generation>gen&&clients[0].session.observer&&!clients[0].session.authenticated);
 }
 static void test_barrier(void){
- setup();connect_client(false);httpd_req_t r=request("{\"type\":\"request\",\"id\":\"barrier\",\"action\":\"state_barrier\",\"controller_epoch\":\"p4-0000000000000017\"}");r.sess_ctx=&clients[0];CHECK(p4_ui_ws_handler(&r)==ESP_OK);CHECK(wire_size>2&&wire[0]==0x81);cJSON *j=cJSON_Parse((char*)wire+2);CHECK(j);CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"ok")));cJSON_Delete(j);CHECK(!query_calls&&!program_calls&&!command_calls);
+ setup();connect_client(false);httpd_req_t r=request("{\"type\":\"request\",\"id\":\"barrier\",\"action\":\"state_barrier\",\"controller_epoch\":\"p4-0000000000000017\"}");r.sess_ctx=&clients[0];CHECK(p4_ui_ws_handler(&r)==ESP_OK);CHECK(wire_size>2&&wire[0]==0x81);cJSON *j=cJSON_Parse((char*)wire+2);CHECK(j);CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"ok")));CHECK(!strcmp(cJSON_GetObjectItemCaseSensitive(j,"id")->valuestring,"barrier"));cJSON_Delete(j);
+ CHECK(!query_calls&&!program_calls&&!command_calls&&!heap_calls);
 }
 static void test_rpc_guards(void){
  setup();connect_client(false);httpd_req_t r=request(read_json);r.query=clients[0].query_token;r.origin_ok=false;CHECK(p4_ui_rpc(&r)==ESP_OK);CHECK(!strcmp(r.status,"403 Forbidden")&&!query_calls&&clients[0].references==1);
@@ -334,11 +335,11 @@ static void test_ws_send_failure(void){setup();connect_client(false);fail_ws_sen
 static void test_scratch_fresh_values(void){
  setup();connect_client(false);unsigned before=heap_calls;
  cJSON *message=cJSON_Parse("{\"seq\":1,\"controller\":{\"epoch\":\"old\",\"request_token\":\"client-one\"},\"can_control\":true}");CHECK(message);
- CHECK(send_ws(&clients[0],message));CHECK(bounded_calls==1&&!grow_calls&&heap_calls==before&&!send_scratch_busy);
+ CHECK(send_ws(&clients[0],message));CHECK(bounded_calls==1&&!grow_calls&&heap_calls==before);
  CHECK(wire[0]==0x81&&wire[1]<126&&strstr((char*)wire+2,"client-one"));
  wire_size=0;memset(wire,0,sizeof(wire));clients[1]=(UiClient){.active=true,.socket=8,.generation=9};
  message=cJSON_Parse("{\"seq\":2,\"controller\":{\"epoch\":\"new\",\"request_token\":\"client-two\"},\"can_control\":false}");CHECK(message);
- CHECK(send_ws(&clients[1],message));CHECK(bounded_calls==2&&!grow_calls&&heap_calls==before&&!send_scratch_busy);
+ CHECK(send_ws(&clients[1],message));CHECK(bounded_calls==2&&!grow_calls&&heap_calls==before);
  CHECK(strstr((char*)wire+2,"client-two")&&!strstr((char*)wire+2,"client-one")&&strstr((char*)wire+2,"false"));
  wire_size=0;message=cJSON_Parse("{\"seq\":3}");CHECK(message);CHECK(send_ws(&clients[1],message));
  CHECK(wire_size==11&&wire[1]==9&&!memcmp(wire+2,"{\"seq\":3}",9)&&bounded_calls==3&&!grow_calls&&heap_calls==before);
@@ -358,13 +359,13 @@ static void test_header_boundaries(void){
 static void test_large_reply_fallback(void){
  setup();connect_client(false);send_limit=16384;char *value=malloc(70001);CHECK(value);memset(value,'a',70000);value[70000]=0;
  cJSON *message=cJSON_CreateObject();CHECK(message&&cJSON_AddStringToObject(message,"source",value));char *expected=cJSON_PrintUnformatted(message);CHECK(expected);
- CHECK(send_ws(&clients[0],message));CHECK(bounded_calls==1&&grow_calls==1&&heap_calls==1&&wire[1]==127&&!send_scratch_busy&&ws_send_calls==5);
+ CHECK(send_ws(&clients[0],message));CHECK(bounded_calls==1&&grow_calls==1&&heap_calls==1&&wire[1]==127&&ws_send_calls==5);
  CHECK(wire_size==strlen(expected)+10&&!memcmp(wire+10,expected,strlen(expected)));cJSON_free(expected);free(value);
 }
 static void test_partial_scratch_never_replayed(void){
  setup();connect_client(false);send_limit=12;send_delay_us=100000;
  cJSON *message=cJSON_Parse("{\"seq\":1,\"state\":\"partial\"}");CHECK(message);CHECK(!send_ws(&clients[0],message));
- CHECK(clients[0].send_failed&&ws_close_calls==1&&!send_scratch_busy&&wire_size==12);
+ CHECK(clients[0].send_failed&&ws_close_calls==1&&wire_size==12);
  unsigned sends=ws_send_calls;size_t old_size=wire_size;send_limit=0;send_delay_us=0;
  message=cJSON_Parse("{\"seq\":2}");CHECK(message);CHECK(!send_ws(&clients[0],message));CHECK(ws_send_calls==sends&&wire_size==old_size);
  CHECK(!send_ws_text(&clients[0],"{}",2,P4_UI_MESSAGE_UNKNOWN)&&ws_send_calls==sends);
@@ -372,17 +373,17 @@ static void test_partial_scratch_never_replayed(void){
   * scratch, while the broken connection remains irrevocably write-closed. */
  clients[1]=(UiClient){.active=true,.socket=8,.generation=3};wire_size=0;memset(wire,0,sizeof(wire));
  message=cJSON_Parse("{\"seq\":7,\"state\":\"fresh\"}");CHECK(message);CHECK(send_ws(&clients[1],message));
- CHECK(strstr((char*)wire+2,"fresh")&&!strstr((char*)wire+2,"partial")&&clients[0].send_failed&&!send_scratch_busy);
+ CHECK(strstr((char*)wire+2,"fresh")&&!strstr((char*)wire+2,"partial")&&clients[0].send_failed);
 }
 static void test_stale_and_fallback_oom(void){
  setup();connect_client(false);clients[0].active=false;cJSON *message=cJSON_CreateObject();CHECK(message);CHECK(!send_ws(&clients[0],message)&&!bounded_calls&&!grow_calls&&!ws_send_calls);
  clients[0].active=true;char *value=malloc(UI_SEND_BYTES+100);CHECK(value);memset(value,'x',UI_SEND_BYTES+99);value[UI_SEND_BYTES+99]=0;
- message=cJSON_CreateString(value);CHECK(message);heap_fail_count=2;CHECK(!send_ws(&clients[0],message));CHECK(clients[0].send_failed&&ws_close_calls==1&&!ws_send_calls&&!send_scratch_busy);CHECK(ui_diagnostics.last_failure_reason==P4_UI_REASON_OOM&&ui_diagnostics.failures==1);free(value);
+ message=cJSON_CreateString(value);CHECK(message);heap_fail_count=2;CHECK(!send_ws(&clients[0],message));CHECK(clients[0].send_failed&&ws_close_calls==1&&!ws_send_calls);CHECK(ui_diagnostics.last_failure_reason==P4_UI_REASON_OOM&&ui_diagnostics.failures==1);free(value);
 }
 static void test_nonblocking_partial_recovery(void){
  setup();connect_client(false);send_limit=5;retry_send_at=2;retry_send_count=1;
  const char *json="{\"seq\":1,\"state\":\"partial-then-ready\"}";cJSON *message=cJSON_Parse(json);CHECK(message);
- CHECK(send_ws(&clients[0],message)&&select_calls==1&&ws_send_calls>3&&!ws_close_calls&&!socket_option_calls&&!send_scratch_busy);
+ CHECK(send_ws(&clients[0],message)&&select_calls==1&&ws_send_calls>3&&!ws_close_calls&&!socket_option_calls);
  CHECK(wire_size==strlen(json)+2&&wire[1]==strlen(json)&&!memcmp(wire+2,json,strlen(json))&&ui_diagnostics.frames_sent==1&&!ui_diagnostics.failures);
 }
 static void test_nonblocking_no_socket_options(void){
@@ -647,7 +648,9 @@ static void test_diagnostic_input_reject(void){
  setup();connect_client(true);httpd_req_t r=request("{bad");r.sess_ctx=&clients[0];CHECK(p4_ui_ws_handler(&r)==ESP_FAIL);P4UiDiagnostics d;p4_ui_diagnostics(&d);
  CHECK(d.last_failure_reason==P4_UI_REASON_INPUT_FRAME&&d.failures==1&&!d.frames_sent&&!d.send_failures&&!command_calls);
  r=request("{}");r.sess_ctx=&clients[0];r.fragment=true;CHECK(p4_ui_ws_handler(&r)==ESP_FAIL);p4_ui_diagnostics(&d);CHECK(d.failures==2&&d.last_failure_reason==P4_UI_REASON_INPUT_FRAME);
- r=request("{}");r.sess_ctx=&clients[0];heap_fail_count=1;CHECK(p4_ui_ws_handler(&r)==ESP_FAIL);p4_ui_diagnostics(&d);CHECK(d.failures==3&&d.last_failure_reason==P4_UI_REASON_OOM);
+ r=request("{\"type\":\"heartbeat\",\"jog_token\":null,\"touch_token\":null}");r.sess_ctx=&clients[0];
+ heap_fail_count=1;CHECK(p4_ui_ws_handler(&r)==ESP_OK);p4_ui_diagnostics(&d);
+ CHECK(d.failures==2&&command_calls==1&&!heap_calls&&heap_fail_count==1&&!ws_send_calls);
 }
 static void test_short_program_rpc(void){
  setup();connect_client(false);mock_owned=true;

@@ -6,6 +6,10 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.58 ist lokal für Rev3 vorbereitet.** Die Handrad-GUI sendet
+Gesamtweg und Geschwindigkeit je Eingabeprobe. Der WebSocket verwendet
+einen gemeinsamen Puffer für Ein- und Ausgabe.
+
 **0.3.57 ist lokal für Rev3 vorbereitet.** Eine Lücke bei den Statusdaten
 beendet nach der bisherigen Frischefrist den Touchkontakt. Die Webapp
 verbindet sich erst nach einer Sekunde ohne Statusdaten neu. Bei einem

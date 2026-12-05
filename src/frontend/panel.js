@@ -853,7 +853,6 @@ window.PipNcCommitReceipt=(()=>{
     if(typeof renderStatus==='function')renderStatus();return true;
   },notice(){return pending.values().next().value??saved;}});
 })();
-function recordCommitReceipt(commit,resource){return window.PipNcCommitReceipt.record(commit,resource);}
 const $ = id => document.getElementById(id);
 const pipncGuiRevision='__PIPNC_GUI_REVISION__';
 const all = selector => [...document.querySelectorAll(selector)];

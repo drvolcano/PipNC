@@ -186,18 +186,19 @@ static uint64_t touch_deadline(uint64_t now,uint64_t grant,double age){
     return grant<until?grant:until;
 }
 static bool touch_delta(P4UiSession *s,const cJSON *j,const P4RuntimeSnapshot *r,uint64_t now,PipNcDiagnostic *error){
-    P4UiManual *m=&s->manual;const char *token=text(j,"token");uint64_t seq;double age,v,delta,dt;
-    if(!fields(j,m->handwheel?"type,id,action,controller_epoch,token,sequence,delta_mm,dt_ms,age_ms,ticket,velocity_mm_s,displacement_mm":
-        "type,id,action,controller_epoch,token,sequence,delta_mm,dt_ms,age_ms,ticket,velocity_mm_s"))return fail(error,PIPNC_DIAG_UI_TOUCH_SCHEMA);
+    P4UiManual *m=&s->manual;const char *token=text(j,"token");uint64_t seq;double age,v,legacy_value;
+    if(!fields(j,"type,id,action,controller_epoch,token,sequence,age_ms,ticket,velocity_mm_s,displacement_mm,delta_mm,dt_ms")||
+       (!m->handwheel&&get(j,"displacement_mm")))return fail(error,PIPNC_DIAG_UI_TOUCH_SCHEMA);
     if(m->kind!=P4_UI_MANUAL_TOUCH||m->released||!same(token,m->token))return fail(error,PIPNC_DIAG_UI_TOUCH_CONTACT_INVALID);
     if(!integer(j,"sequence",SAFE_INTEGER,&seq)||!seq||seq<=m->sequence||(!m->sequence&&seq!=1))
         return fail(error,PIPNC_DIAG_UI_TOUCH_INPUT_STALE);
     /* Even a discarded sample counts toward the sequence of this contact. */
     m->sequence=seq;
     const uint64_t grant=grant_until(s,j,now);
-    if(!grant||!number(j,"age_ms",0,80,&age)||!number(j,"velocity_mm_s",-1e9,1e9,&v)||!number(j,"delta_mm",-1e9,1e9,&delta)||!number(j,"dt_ms",1,100,&dt))
+    const bool legacy_metrics=!m->handwheel||get(j,"delta_mm")||get(j,"dt_ms");
+    if(!grant||!number(j,"age_ms",0,80,&age)||!number(j,"velocity_mm_s",-1e9,1e9,&v)||
+       (legacy_metrics&&(!number(j,"delta_mm",-1e9,1e9,&legacy_value)||!number(j,"dt_ms",1,100,&legacy_value))))
         return fail(error,PIPNC_DIAG_UI_TOUCH_INPUT_STALE);
-    (void)delta;(void)dt;
     if(m->stopping)return true; /* Wait for tick to observe HOLD for this motion ID. */
     const uint64_t until=touch_deadline(now,grant,age);
     if(m->handwheel){

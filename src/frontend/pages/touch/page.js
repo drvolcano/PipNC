@@ -96,7 +96,7 @@ window.PipNcTouchGeometry=(()=>{
   function path(points,q){return segments(points,q).map(segment=>segment.map((p,i)=>(i?'L':'M')+(200+radius*p[0]).toFixed(2)+' '+(200-radius*p[1]).toFixed(2)).join('')).join('');}
   function scale(rect){return Math.max(.01,Math.min((rect.width-8)/400,(rect.height-8)/400));}
   function geometry(rect){return{cx:rect.left+rect.width/2,cy:rect.top+rect.height/2,radius:radius*scale(rect)};}
-  function fromOffsets(horizontal,upward,g){const r=g.radius;if(!Number.isFinite(horizontal)||!Number.isFinite(upward)||Math.hypot(horizontal,upward)>r+1e-8)return null;const rhoX=Math.sqrt(Math.max(0,r*r-upward*upward)),rhoY=Math.sqrt(Math.max(0,r*r-horizontal*horizontal));return{geometry:g,fixedX:horizontal,fixedY:upward,coordinateX:horizontal,coordinateY:upward,rhoX,rhoY,angleX:rhoX>1e-8?Math.asin(Math.max(-1,Math.min(1,horizontal/rhoX))):0,angleY:rhoY>1e-8?Math.asin(Math.max(-1,Math.min(1,upward/rhoY))):0};}
+  function fromOffsets(horizontal,upward,g){const r=g.radius;if(!Number.isFinite(horizontal)||!Number.isFinite(upward)||Math.hypot(horizontal,upward)>r+1e-8)return null;const rhoX=Math.sqrt(Math.max(0,r*r-upward*upward)),rhoY=Math.sqrt(Math.max(0,r*r-horizontal*horizontal));return{geometry:g,coordinateX:horizontal,coordinateY:upward,rhoX,rhoY,angleX:rhoX>1e-8?Math.asin(Math.max(-1,Math.min(1,horizontal/rhoX))):0,angleY:rhoY>1e-8?Math.asin(Math.max(-1,Math.min(1,upward/rhoY))):0};}
   function grab(rect,x,y){const g=geometry(rect);return fromOffsets(x-g.cx,g.cy-y,g);}
   function motion(grab,axis,pixels){const key='coordinate'+axis,rho=grab['rho'+axis],angle='angle'+axis,old=grab[key],next=Math.max(-rho,Math.min(rho,old+pixels)),nextAngle=rho>1e-8?Math.asin(Math.max(-1,Math.min(1,next/rho))):0,result={pixels:next-old,radians:nextAngle-grab[angle]};grab[key]=next;grab[angle]=nextAngle;return result;}
   function dominant(dx,dy){return !dx&&!dy?null:Math.abs(dx)>=Math.abs(dy)?'X':'Y';}
@@ -143,7 +143,7 @@ window.PipNcTouch=(()=>{
     xyPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
     if(!gestureWait)return;
     event.preventDefault();event.stopImmediatePropagation?.();
-    if(twist&&xyPointers.size===2){const points=[...xyPointers.values()];multiplier=twist.move(points[0],points[1]);render();}
+    if(twist&&xyPointers.size===2){const points=[...xyPointers.values()];multiplier=twist.move(points[0],points[1]);renderGain();}
   }
   function rotationUp(event){
     if(!xyPointers.has(event.pointerId))return;
@@ -189,7 +189,7 @@ window.PipNcTouch=(()=>{
       old.stroke?.end();
       if(old.token){
         const age=event?performance.now()-event.timeStamp:Infinity;
-        const validRelease=send&&event?.type==='pointerup'&&event.pointerId===old.pointer&&!old.brakeOnly&&state?.touch?.inertia_enabled&&age>=0&&age<=80&&ticket()&&api.connectionFresh();
+        const validRelease=send&&event?.type==='pointerup'&&event.pointerId===old.pointer&&state?.touch?.inertia_enabled&&age>=0&&age<=80&&ticket()&&api.connectionFresh();
         const coast=!!(validRelease&&(old.wheel?performance.now()-old.lastMotionRaw<80:
           old.hadMotion&&performance.now()-old.lastMotionRaw<75&&old.lastIntentVelocity&&old.lastSentVelocity&&Math.sign(old.lastIntentVelocity)===Math.sign(old.lastSentVelocity)));
         if(send){
@@ -208,9 +208,9 @@ window.PipNcTouch=(()=>{
     if(!send)released=null;
     pruneTimer();render();api?.changed();
   }
-  function changeAxis(old,now){
+  function changeAxis(old){
     if(old.token){old.stroke.end();remember(old,false);api.command('touch_release',{token:old.token});old.token=null;old.stroke=null;}
-    old.waiting=true;old.axis=null;old.hadMotion=false;old.at=now;render();
+    old.waiting=true;old.axis=null;old.hadMotion=false;render();
   }
   function startAxis(axis,now,age,resuming=false){
     if(!contact||!ticket()||(resuming?regrabAxis(contact.kind)!==axis:!idle()||!allowed(axis)))return false;
@@ -265,8 +265,9 @@ window.PipNcTouch=(()=>{
     }
     if(data.velocity_mm_s===0)contact.lastIntentVelocity=0;
     if(!transportReady)return;
-    const position=contact.wheel?{displacement_mm:contact.accepted*contact.wheelScale}:{};
-    if(api.command('touch_delta',{...data,...position,token:contact.token,sequence:++contact.sequence})){
+    const sample=contact.wheel?{ticket:data.ticket,age_ms:data.age_ms,velocity_mm_s:data.velocity_mm_s,
+      displacement_mm:contact.accepted*contact.wheelScale}:data;
+    if(api.command('touch_delta',{...sample,token:contact.token,sequence:++contact.sequence})){
       contact.lastSentAt=now;contact.lastSentVelocity=data.velocity_mm_s;contact.lastSentAccepted=contact.accepted;contact.brakePending=false;
     }else end();
   }
@@ -281,7 +282,7 @@ window.PipNcTouch=(()=>{
     return Math.max(low,Math.min(high,distance))/old.wheelScale;
   }
   function rebase(old){
-    old.at=performance.now();old.rawAt=old.at;old.anchorX=old.x;old.anchorY=old.y;old.anchorAt=old.at;old.anchorRaw=old.rawAt;old.switchAnchor=null;old.waiting=false;old.hadMotion=false;
+    old.rawAt=old.anchorAt=old.anchorRaw=performance.now();old.anchorX=old.x;old.anchorY=old.y;old.switchAnchor=null;old.waiting=false;old.hadMotion=false;
     if(old.kind==='xy'){
       const current=G.grab(rect(),old.x,old.y);
       if(current)old.grab=current;
@@ -301,7 +302,7 @@ window.PipNcTouch=(()=>{
     const now=performance.now(),age=now-event.timeStamp;
     if(!ticket()||!Number.isFinite(age)||age<0||age>80)return;
     const grab=kind==='xy'?G.grab(rect(),event.clientX,event.clientY):null;if(kind==='xy'&&!grab)return;
-    event.preventDefault();api.endJog();contact={pad,kind,pointer:event.pointerId,x:event.clientX,y:event.clientY,anchorX:event.clientX,anchorY:event.clientY,at:now,rawAt:now-age,anchorAt:now,anchorRaw:now-age,grab,axis:null,token:null,stroke:null,waiting:false,switchAnchor:null,hadMotion:false,accepted:0,lastMotionRaw:-Infinity,visualRate:0,lastSentVelocity:0,lastIntentVelocity:0};
+    event.preventDefault();api.endJog();contact={pad,kind,pointer:event.pointerId,x:event.clientX,y:event.clientY,anchorX:event.clientX,anchorY:event.clientY,rawAt:now-age,anchorAt:now,anchorRaw:now-age,grab,axis:null,token:null,stroke:null,waiting:false,switchAnchor:null,hadMotion:false,accepted:0,lastMotionRaw:-Infinity,visualRate:0,lastSentVelocity:0,lastIntentVelocity:0};
     if(resume&&startAxis(resume,now,age,true)){released=null;flush();}
     pad.setPointerCapture(event.pointerId);pad.classList.add('held');ensureTimer();render();api.changed();
   }
@@ -323,7 +324,7 @@ window.PipNcTouch=(()=>{
       }else if(!old.waiting)rebase(old);
       return;
     }
-    if(old.waiting||old.brakeOnly){old.x=event.clientX;old.y=event.clientY;old.at=now;old.rawAt=now-age;return;}
+    if(old.waiting){old.x=event.clientX;old.y=event.clientY;old.rawAt=now-age;return;}
     if(old.wheel&&old.stroke?.dirty&&now-old.stroke.first>80)discardWheelInput(old,now,old.stroke.rawTime);
     const first=!old.axis,totalX=event.clientX-old.anchorX,totalY=event.clientY-old.anchorY;
     const beforeSelection=old.kind==='z'&&wheelMode()?totalY===0:
@@ -332,7 +333,7 @@ window.PipNcTouch=(()=>{
       old.x=event.clientX;old.y=event.clientY;return;
     }
     const candidate=old.kind==='z'?'Z':G.dominant(totalX,totalY);if(first&&!candidate)return;
-    if(!first&&old.kind==='xy'&&old.switchAnchor&&state?.touch?.stationary===true){const sx=event.clientX-old.switchAnchor.x,sy=event.clientY-old.switchAnchor.y;if(Math.max(Math.abs(sx),Math.abs(sy))>=3&&G.dominant(sx,sy)!==old.axis){changeAxis(old,now);old.x=event.clientX;old.y=event.clientY;old.rawAt=now-age;return;}}
+    if(!first&&old.kind==='xy'&&old.switchAnchor&&state?.touch?.stationary===true){const sx=event.clientX-old.switchAnchor.x,sy=event.clientY-old.switchAnchor.y;if(Math.max(Math.abs(sx),Math.abs(sy))>=3&&G.dominant(sx,sy)!==old.axis){changeAxis(old);old.x=event.clientX;old.y=event.clientY;old.rawAt=now-age;return;}}
     if(first&&!startAxis(candidate,now,age)){old.x=event.clientX;old.y=event.clientY;rebase(old);return;}
     let pixels=old.axis==='X'?(first?totalX:dx):-(first?totalY:dy),amount=pixels;
     if(nativePolicy()&&pixels===0){old.x=event.clientX;old.y=event.clientY;return;}
@@ -349,7 +350,7 @@ window.PipNcTouch=(()=>{
     if(!old.stroke.move(-old.accepted,now,nextTicket,age)){end();return;}
     old.visualRate=amount/dt;old.lastIntentVelocity=pixels*.001*multiplier/dt;if(pixels){old.hadMotion=true;old.lastMotionRaw=rawNow;old.switchAnchor=null;}
     if(amount){if(old.axis==='Z')visual.phase+=amount;else visual.orientations[old.axis]=G.spin(visual.orientations[old.axis],old.axis,amount);}
-    old.x=event.clientX;old.y=event.clientY;old.at=now;old.rawAt=rawNow;
+    old.x=event.clientX;old.y=event.clientY;old.rawAt=rawNow;
     if(nativePolicy())flush();
     if(first)render();
     else scheduleMotionFrame();
@@ -498,7 +499,7 @@ window.PipNcTouch=(()=>{
     const locked=gainsLocked();
     if(locked||page!=='touch'||!wheelMode())activeDial?.cancel();
     for(const name of Object.keys(gainDials))el('touch-regulator-'+name).setAttribute('aria-disabled',String(locked));
-    renderGain();el('touch-xy').classList.toggle('gain-adjusting',gestureWait);
+    el('touch-xy').classList.toggle('gain-adjusting',gestureWait);
     let note=null;if(!nativePolicy()&&fresh&&!supported())note={text:'Touchsteuerung veraltet · Server und Seite neu laden.',level:'error'};else if(!nativePolicy()&&fresh&&state?.motion_limits_ready===false)note={text:'Fahrgrenzen sind noch nicht bestätigt · Touchfahrt gesperrt.',level:'warning'};else if(state?.touch?.coasting)note={text:state.touch.axis+' Auslauf · '+Number(state.touch.coast_remaining_seconds??0).toFixed(1)+' s',level:'info'};else if(state?.touch?.limited)note={text:'Tempo begrenzt.',level:'warning'};api?.status(note);
   }
   function frame(now){
@@ -531,6 +532,7 @@ window.PipNcTouch=(()=>{
     const section=document.createElement('section');section.id='touch-view';section.className='content-page touch-page';section.setAttribute('aria-label','Touchachsen');section.hidden=true;
     section.innerHTML=`<div class="touch-layout"><div class="touch-surfaces"><div class="touch-surface touch-sphere" id="touch-xy" tabindex="0" role="group" aria-label="X und Y Touchfläche. Faktor mit Mausrad oder durch Drehen mit zwei Fingern ändern." aria-disabled="true"><svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><circle class="outline" cx="200" cy="200" r="156"/><g id="touch-globe-X"></g><g id="touch-globe-Y"></g><g class="touch-gain" aria-hidden="true"><path class="gain-track" d="M200 28A172 172 0 0 1 372 200"/><path id="touch-gain-progress" class="gain-progress" d="M200 28A172 172 0 0 1 372 200"/><text id="touch-gain-value" x="365" y="32">×10</text></g><path class="axis-stub stub-X" d="M25 200H39 M361 200H375"/><path class="axis-stub stub-Y" d="M200 25V39 M200 361V375"/><text class="label-X" x="12" y="200">X−</text><text class="label-X" x="388" y="200">X+</text><text class="label-Y" x="200" y="12">Y+</text><text class="label-Y" x="200" y="388">Y−</text></svg></div><div class="touch-surface touch-z" id="touch-z" tabindex="0" role="group" aria-label="Z Touchfläche" aria-disabled="true"><svg viewBox="0 0 160 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><defs><clipPath id="touch-z-rib-clip" clipPathUnits="userSpaceOnUse"><rect x="0" y="44" width="160" height="312"/></clipPath></defs><path class="z-rail" d="M80 44V356 M73 51L80 44L87 51 M73 349L80 356L87 349"/><g clip-path="url(#touch-z-rib-clip)"><g class="z-ribs" id="touch-ticks-Z"></g></g><text class="label-Z" x="80" y="12">Z+</text><text class="label-Z" x="80" y="388">Z−</text></svg></div></div><div id="touch-regulator" role="group" aria-label="Handrad-Regelparameter" hidden>${gainMarkup()}</div><div class="touch-toolbar"><small id="touch-axis-speed-limits" class="axis-speed-limits" aria-label="Achsgrenzen" hidden></small></div></div>`;
     el('manual-view').after(section);
+    renderGain();
     for(const axis of ['X','Y'])for(const points of G.gridCurves[axis]){const path=document.createElementNS(NS,'path');path.setAttribute('class','ring');el('touch-globe-'+axis).append(path);visual.paths[axis].push(path);}
     for(let i=-12;i<=12;i++){const line=document.createElementNS(NS,'line');line.setAttribute('x1',64);line.setAttribute('x2',96);line.setAttribute('y1',200+i*16);line.setAttribute('y2',200+i*16);el('touch-ticks-Z').append(line);}
     const tab=document.createElement('button');tab.type='button';tab.className='nav-button';tab.dataset.page='touch';tab.setAttribute('aria-controls','touch-view');tab.textContent='Touch';document.querySelector('[data-page="manual"]').after(tab);

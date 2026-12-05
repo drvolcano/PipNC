@@ -227,6 +227,10 @@ AL-Zustand und Zeitgrenzen, bevor er Eingangsdaten als frisch freigibt.
   führen eigene Zähler. Expliziter STOP bleibt auch vor der normalen
   Bedienfreigabe möglich. Der Server antwortet mit `ack` oder `error` und
   derselben `id`.
+- `touch_delta` übergibt beim Handrad `displacement_mm` seit dem Greifen
+  und `velocity_mm_s`. `token`, `sequence`, `ticket` und `age_ms`
+  binden die Probe an Kontakt, Reihenfolge und Eingabefrist. Das frühere
+  Feldpaar `delta_mm` und `dt_ms` wird beim Handrad optional akzeptiert.
 - Programmstart und Datenanfragen verwenden `request` mit `id`, `action`,
   `controller_epoch` und `data`. Der größere Transfer läuft über
   `POST /api/ui-request` mit einem Ticket der aktuellen Sitzung. Die kleinen

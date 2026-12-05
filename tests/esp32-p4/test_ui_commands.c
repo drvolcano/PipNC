@@ -233,7 +233,7 @@ static void touch_continuous_velocity(void){
         CHECK(!releases&&!session.manual.stopping&&received_until==now+100000);
     }
 }
-static void handwheel_commands(void){
+static void handwheel_commands(bool legacy){
     reset();acquire();grant();
     char args[512];
     snprintf(args,sizeof(args),",\"axis\":\"X\",\"token\":\"wheel\",\"ticket\":\"%s\",\"drive_mode\":\"handwheel\",\"p\":31,\"v\":0",ticket);
@@ -244,7 +244,8 @@ static void handwheel_commands(void){
     CHECK(!command("touch_begin",args)&&!controls);
     snprintf(args,sizeof(args),",\"axis\":\"X\",\"token\":\"wheel\",\"ticket\":\"%s\",\"drive_mode\":\"handwheel\",\"p\":12,\"v\":1.5,\"d\":0.65,\"f\":25",ticket);
     CHECK(command("touch_begin",args)&&!controls);
-    snprintf(args,sizeof(args),",\"token\":\"wheel\",\"sequence\":1,\"delta_mm\":0.1,\"displacement_mm\":0.3,\"velocity_mm_s\":4,\"dt_ms\":25,\"age_ms\":2,\"ticket\":\"%s\"",ticket);
+    snprintf(args,sizeof(args),",\"token\":\"wheel\",\"sequence\":1,\"displacement_mm\":0.3,\"velocity_mm_s\":4,\"age_ms\":2,\"ticket\":\"%s\"%s",
+        ticket,legacy?",\"delta_mm\":0.1,\"dt_ms\":25":"");
     CHECK(command("touch_delta",args));
     CHECK(received.wheel_action==P4_WHEEL_TRACK&&received.wheel_displacement_mm==.3&&received.wheel_p==12.&&received.wheel_v==1.5&&received.wheel_d==.65);
     CHECK(received.wheel_filter_ms==25.);
@@ -404,6 +405,6 @@ static void typed_range_diagnostics(void){
 }
 int main(int argc,char **argv){
     CHECK(argc==2);char fixture_error[128];CHECK(p4_test_machine_fixture(&initial,argv[1],fixture_error,sizeof(fixture_error)));
-    identity();ui_major();subscriptions();home_and_gates();jog_and_old_hold();quick_touch_and_release();touch_input();touch_wait_for_input();touch_continuous_velocity();handwheel_commands();touch_zero_resume();ticket_and_scope_guards();aux_and_limits();workspace_actions();motion_lock();operator_stop_keeps_grant();core_event_ack();typed_range_diagnostics();
+    identity();ui_major();subscriptions();home_and_gates();jog_and_old_hold();quick_touch_and_release();touch_input();touch_wait_for_input();touch_continuous_velocity();handwheel_commands(false);handwheel_commands(true);touch_zero_resume();ticket_and_scope_guards();aux_and_limits();workspace_actions();motion_lock();operator_stop_keeps_grant();core_event_ack();typed_range_diagnostics();
     printf("UI commands: %u checks passed\n",checks);return 0;
 }

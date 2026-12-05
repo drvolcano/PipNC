@@ -30,6 +30,7 @@
 #define UI_RPC_MAX (2U*524288U+4096U)
 #define UI_SEND_BYTES 16384U
 #define UI_SEND_HEADER 10U
+_Static_assert(UI_FRAME_MAX + 1U <= UI_SEND_BYTES + UI_SEND_HEADER,"WebSocket receive frame must fit the shared buffer");
 #if !defined(CONFIG_HTTPD_WS_SUPPORT) || !defined(CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT)
 #error "The original UI requires WebSocket support and same-origin pre-handshake checks"
 #endif
@@ -48,10 +49,9 @@ typedef struct {
 static UiClient *clients;
 static httpd_handle_t ui_server;
 static portMUX_TYPE ui_lock=portMUX_INITIALIZER_UNLOCKED;
-/* Only the synchronous HTTPD worker calls send_ws. Bulk HTTP RPCs use their
- * separate response buffers. No values/tokens/authority are cached here. */
-static unsigned char *send_scratch;
-static bool send_scratch_busy;
+/* The HTTPD worker owns this buffer. cJSON copies the input before the same
+ * worker formats a reply. Bulk HTTP RPCs use their own buffers. */
+static unsigned char *ws_scratch;
 static P4UiDiagnostics ui_diagnostics={.last_failure_fd=-1};
 static atomic_bool pump_pending;
 /* Published before queue_work: its callback may run before that call returns.
@@ -341,17 +341,12 @@ static bool send_ws(UiClient *client,cJSON *message){
     const P4UiMessageKind kind=same(type,"state")?P4_UI_MESSAGE_STATE:same(type,"ack")?P4_UI_MESSAGE_ACK:
         same(type,"error")?P4_UI_MESSAGE_ERROR:same(type,"result")?P4_UI_MESSAGE_RESULT:P4_UI_MESSAGE_UNKNOWN;
     int64_t began=esp_timer_get_time();
-    if(send_scratch&&!send_scratch_busy){
-        send_scratch_busy=true;size_t size=0;
-        char *payload=(char*)send_scratch+UI_SEND_HEADER;
-        if(native_program_json_write_precise(message,payload,UI_SEND_BYTES,&size)){
-            diagnostic_time(&ui_diagnostics.format_last_us,&ui_diagnostics.format_max_us,began);
-            cJSON_Delete(message);
-            size_t header=ws_header(NULL,size);unsigned char *packet=send_scratch+UI_SEND_HEADER-header;
-            ws_header(packet,size);bool result=send_ws_packet(client,packet,size+header,kind);
-            send_scratch_busy=false;return result;
-        }
-        send_scratch_busy=false;
+    size_t size=0;char *payload=(char*)ws_scratch+UI_SEND_HEADER;
+    if(native_program_json_write_precise(message,payload,UI_SEND_BYTES,&size)){
+        diagnostic_time(&ui_diagnostics.format_last_us,&ui_diagnostics.format_max_us,began);
+        cJSON_Delete(message);
+        size_t header=ws_header(NULL,size);unsigned char *packet=ws_scratch+UI_SEND_HEADER-header;
+        ws_header(packet,size);return send_ws_packet(client,packet,size+header,kind);
     }
     /* Preserve UI_RPC_MAX and the same precise formatter for rare replies
      * larger than the scratch capacity; never send the failed partial buffer. */
@@ -450,10 +445,10 @@ static void pump_task(void *unused){
 esp_err_t p4_ui_start(httpd_handle_t server){
     if(clients||!server)return ESP_ERR_INVALID_STATE;
     clients=heap_caps_calloc(UI_CLIENTS,sizeof(*clients),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!clients)return ESP_ERR_NO_MEM;
-    send_scratch=heap_caps_malloc(UI_SEND_BYTES+UI_SEND_HEADER,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    if(!send_scratch){heap_caps_free(clients);clients=NULL;return ESP_ERR_NO_MEM;}
+    ws_scratch=heap_caps_malloc(UI_SEND_BYTES+UI_SEND_HEADER,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    if(!ws_scratch){heap_caps_free(clients);clients=NULL;return ESP_ERR_NO_MEM;}
     ui_server=server;
-    if(xTaskCreatePinnedToCore(pump_task,"p4_ui_pump",4096,NULL,4,NULL,0)!=pdPASS){heap_caps_free(send_scratch);send_scratch=NULL;heap_caps_free(clients);clients=NULL;ui_server=NULL;return ESP_ERR_NO_MEM;}
+    if(xTaskCreatePinnedToCore(pump_task,"p4_ui_pump",4096,NULL,4,NULL,0)!=pdPASS){heap_caps_free(ws_scratch);ws_scratch=NULL;heap_caps_free(clients);clients=NULL;ui_server=NULL;return ESP_ERR_NO_MEM;}
     return ESP_OK;
 }
 static esp_err_t rpc_status_error(httpd_req_t *r,const char *status,PipNcDiagnostic error);
@@ -467,6 +462,7 @@ static bool short_program_request(const char *action){
     return same(action,"program_pause")||same(action,"program_resume")||same(action,"program_abort")||same(action,"program_override");
 }
 esp_err_t p4_ui_ws_handler(httpd_req_t *r){
+    if(!ui_server)return ESP_FAIL;
     if(r->method==HTTP_GET){
         if(httpd_ws_get_fd_info(ui_server,httpd_req_to_sockfd(r))!=HTTPD_WS_CLIENT_WEBSOCKET)return ESP_FAIL;
         P4RuntimeSnapshot snapshot;p4_runtime_snapshot(&snapshot);UiClient *client=NULL;
@@ -485,9 +481,8 @@ esp_err_t p4_ui_ws_handler(httpd_req_t *r){
     UiClient *client=r->sess_ctx;if(!client||!client->active)return ESP_FAIL;
     httpd_ws_frame_t frame={0};esp_err_t result=httpd_ws_recv_frame(r,&frame,0);
     if(result!=ESP_OK||frame.type!=HTTPD_WS_TYPE_TEXT||!frame.final||!frame.len||frame.len>UI_FRAME_MAX){diagnostic(P4_UI_REASON_INPUT_FRAME,result,true);return ESP_FAIL;}
-    char *raw=heap_caps_malloc(frame.len+1,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);if(!raw){diagnostic(P4_UI_REASON_OOM,0,true);return ESP_FAIL;}
-    frame.payload=(uint8_t*)raw;result=httpd_ws_recv_frame(r,&frame,frame.len);raw[frame.len]=0;
-    cJSON *message=result==ESP_OK?parse_message(raw,frame.len):NULL;heap_caps_free(raw);
+    frame.payload=ws_scratch;result=httpd_ws_recv_frame(r,&frame,frame.len);ws_scratch[frame.len]=0;
+    cJSON *message=result==ESP_OK?parse_message((char*)ws_scratch,frame.len):NULL;
     if(!message){diagnostic(P4_UI_REASON_INPUT_FRAME,result,true);return ESP_FAIL;}
     const char *type=string(message,"type");
     bool sent=true;
