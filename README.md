@@ -59,15 +59,27 @@ hält den Auftrag zum Fortsetzen bereit. STOP bricht die Bewegung ab.
 
 ### 1. Hardware und Firmware vorbereiten
 
-Der dokumentierte Aufbau verwendet das **Waveshare ESP32-P4-Module-DEV-KIT**
-mit ESP32-C6 für WLAN. Der RJ45-Anschluss führt zum Beckhoff EtherCAT-Strang
-mit **EK1100, EL1018, EL2008 und drei EL7041** für X, Y und Z.
+#### Stückliste der Steuerung
+
+| Anzahl | Hersteller | Artikel | Aufgabe im Aufbau |
+| ---: | --- | --- | --- |
+| 1 | Waveshare | [ESP32-P4-Module-DEV-KIT](https://docs.waveshare.com/ESP32-P4-Module-DEV-KIT), SKU 30560 | PipNC-Steuerung mit ESP32-C6 für WLAN, 16 MB Flash und 32 MB PSRAM |
+| 1 | Beckhoff | [EK1100](https://www.beckhoff.com/de-de/produkte/i-o/ethercat-klemmen/ek-ec1xxx-bk1xx0-ethercat-koppler/ek1100.html) | EtherCAT-Koppler für die Klemmenstation |
+| 1 | Beckhoff | [EL1018](https://www.beckhoff.com/de-de/produkte/i-o/ethercat-klemmen/el-ed1xxx-digital-eingang/el1018.html) | Acht digitale 24-V-Eingänge für Maschinensignale |
+| 1 | Beckhoff | [EL2008](https://www.beckhoff.com/de-de/produkte/i-o/ethercat-klemmen/el-ed2xxx-digital-ausgang/el2008.html) | Acht digitale 24-V-Ausgänge, davon drei für Alive, Spindel und Kühlung |
+| 3 | Beckhoff | [EL7041](https://www.beckhoff.com/de-de/produkte/motion/kompakte-antriebstechnik/i-o-komponenten/el7041.html) | Je eine Schrittmotorklemme für X, Y und Z in dieser Reihenfolge |
+
+Der RJ45-Anschluss des Controllers führt zum EK1100. Die Klemmen folgen in
+der Reihenfolge der Tabelle. Zum Abschluss der Station gehört eine E-Bus-Endkappe,
+zum Beispiel die [Beckhoff EL9011](https://www.beckhoff.com/de-de/produkte/i-o/ethercat-klemmen/el-ed9xxx-system/el9011.html).
 
 ![Elektronikfach der CNC mit Beckhoff-EtherCAT-Klemmen und Stromversorgung](docs/images/pipnc-elektronikfach.jpg)
 
 *Der EtherCAT-Strang im Elektronikfach der Testmaschine.*
 
-[Hardware und geprüfter Aufbau](docs/ESP32-P4.md)
+[Hardware und geprüfter Aufbau](docs/ESP32-P4.md#feste-hardware)
+
+#### Firmware bauen und installieren
 
 ```sh
 git clone https://github.com/drvolcano/PipNC.git
