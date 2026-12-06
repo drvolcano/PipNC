@@ -79,6 +79,32 @@ zum Beispiel die [Beckhoff EL9011](https://www.beckhoff.com/de-de/produkte/i-o/e
 
 [Hardware und geprüfter Aufbau](docs/ESP32-P4.md#feste-hardware)
 
+#### Klemmenbelegung der Beckhoff-Station
+
+| Gerät | Kanal | Klemmstelle | Verwendung im PipNC-Aufbau |
+| --- | --- | --- | --- |
+| EK1100 | EtherCAT-Eingang | Obere RJ45-Buchse | Verbindung zum Waveshare-Controller |
+| EL1018 | Input 1 | 1 | Abschaltzweig OK, aktiv high |
+| EL1018 | Input 2 | 5 | Ansteuerung des Hauptschützes, aktiv high |
+| EL2008 | Output 1 | 1 | Alive bei intakter EtherCAT-Kommunikation |
+| EL2008 | Output 2 | 5 | Spindel schalten |
+| EL2008 | Output 3 | 2 | Kühlung schalten |
+| EL7041, je Achse | Input 1 | 4 links | Referenzschalter der jeweiligen Achse, aktiv high |
+| EL7041, je Achse | A1 / A2 | 1′ / 5′ rechts | Motorwicklung A |
+| EL7041, je Achse | B1 / B2 | 2′ / 6′ rechts | Motorwicklung B |
+| EL7041, je Achse | Motorversorgung + / 0 V | 3′/4′ und 7′/8′ rechts | Separate Versorgung der Motorendstufe |
+
+[Anschlussbilder von Beckhoff für EK1100](https://infosys.beckhoff.com/content/1031/ek110x_ek15xx/7636124939.html) · [EL1018](https://infosys.beckhoff.com/content/1031/el10xx_el11xx/1630717451.html) · [EL2008](https://infosys.beckhoff.com/content/1031/el20xx_el2124/1636470795.html) · [EL7041](https://infosys.beckhoff.com/content/1031/el70x1/2326148235.html) · [Signalverarbeitung im CORE](docs/ESP32-P4-CORE.md#wiederverbindung-und-externe-freigabe)
+
+#### Netzteile und Schrittmotoren
+
+Netzteile und Motoren werden passend zur Maschine ausgewählt. Die
+[Beispielkonfiguration](src/firmware/Machine.example.ini) sieht für die
+Motorendstufen eine separate 48-V-Versorgung vor.
+
+- **24-V-Versorgung der Beckhoff-Station.** Die Testmaschine nutzt ein Netzteil von Mean Well. [Mean Well Hutschienen-Netzteile](https://www.meanwell.com/productSeries.aspx?c=6&i=17)
+- **Schrittmotoren für X, Y und Z.** Die EL7041 treibt je einen Zweiphasen-Schrittmotor. Die Herstellerübersicht und die Anschlussbeispiele dienen zur Auswahl für den eigenen Aufbau. [Beckhoff-Schrittmotoren](https://www.beckhoff.com/de-de/produkte/motion/kompakte-antriebstechnik/asxxxx-schrittmotoren/tabellarische-produktuebersicht/) · [Anschlussbeispiele für EL7041](https://infosys.beckhoff.com/content/1031/el70x1/2257886475.html)
+
 #### Firmware bauen und installieren
 
 ```sh
