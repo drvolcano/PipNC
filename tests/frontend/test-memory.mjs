@@ -33,6 +33,10 @@ class Element {
     if (enabled) this.attributes.set(key, ''); else this.attributes.delete(key);
   }
   addEventListener(type, handler) { this.handlers.set(type, handler); }
+  getBoundingClientRect() { return {left: 0, top: 0, right: 20, bottom: 20}; }
+  setPointerCapture(pointer) { this.capturedPointer = pointer; }
+  hasPointerCapture(pointer) { return this.capturedPointer === pointer; }
+  releasePointerCapture() { this.capturedPointer = undefined; }
 }
 
 function cell(axis) {
@@ -90,8 +94,9 @@ function harness() {
   });
   const calls = [];
   const windowHandlers = new Map();
+  let now = 0;
   const context = createContext({window: {addEventListener(type, handler) {windowHandlers.set(type, handler);}}, document: {getElementById: id => ids[id]},
-    performance: {now: () => 0}, requestAnimationFrame() {}, cancelAnimationFrame() {}});
+    performance: {now: () => now}, requestAnimationFrame() {}, cancelAnimationFrame() {}});
   installStatusText(context);
   runInContext(source, context);
   const memory = context.window.PipNcMemory;
@@ -108,7 +113,7 @@ function harness() {
   const view = {page: 'memory', idle: true, fresh: true};
   const update = () => memory.update(JSON.parse(JSON.stringify(state)), {...view});
   update();
-  return {ids, slots, calls, state, view, update, windowHandlers,
+  return {ids, slots, calls, state, view, update, windowHandlers, advance: ms => { now += ms; },
     select: (axis, side = 'min') => ids['mem-machine-' + side].cells[axes.indexOf(axis)].querySelector('.mem-pick').onclick(),
     marker: axis => ids['mem-machine-min'].cells[axes.indexOf(axis)].querySelector('.mem-zero-marker'),
   };
@@ -378,6 +383,33 @@ test('UI12 POS commit eligibility is native policy, with current details and fin
  assert.equal(h.ids['mem-machine-frame'].disabled,false);h.state.controller.permissions.workspace_save.allowed=false;h.update();assert.equal(h.ids['mem-machine-frame'].disabled,true);
  h.state.controller.permissions.workspace_save.allowed=true;h.state.absolute.X=null;h.update();assert.equal(h.ids['mem-machine-frame'].disabled,true,'an unknown shown position is never a writable coordinate');
  h.state.absolute.X=400;h.view.details=false;h.update();assert.equal(h.ids['mem-machine-frame'].disabled,true);assert.equal(h.calls.length,0);
+});
+test('ESP POS overwrites a selected zero after a full one-second press and preserves limit slot protection', () => {
+  const h = harness();
+  Object.assign(h.state.controller, {runtime:'esp32-p4', ui_version:12, permissions:{workspace_save:{allowed:true}}});
+  h.state.slot_zeros = {X:'A', Y:'A', Z:'A'};
+  h.update();
+  const store = h.slots.A.querySelector('.mem-save button');
+  const event = {button:0, pointerId:1, clientX:5, clientY:5};
+  const press = () => store.handlers.get('pointerdown')(event);
+  const release = () => store.handlers.get('pointerup')(event);
+  assert.equal(store.disabled, false);
+  assert.match(store.title, /1 Sekunde.*Aktive Nullpunkte/);
+  assert.match(h.ids['memory-view'].innerHTML, /1 Sekunde halten/);
+  press(); h.advance(999); release();
+  assert.deepEqual(h.calls, []);
+  press(); h.advance(1000); release();
+  assert.deepEqual(h.calls, [{action:'slot_store', slot:'A', overwrite:true, shown_position:{X:20,Y:30,Z:40}}]);
+
+  press(); h.advance(1000);
+  h.state.position_slots.A.X = 21; h.update(); release();
+  assert.equal(h.calls.length, 1, 'a stale press cannot overwrite unseen values');
+
+  h.state.slot_limits = {X:{min:{slot:'A'}}}; h.update();
+  assert.equal(store.disabled, true);
+  assert.match(store.title, /Grenze abwählen/);
+  press(); h.advance(1000); release();
+  assert.equal(h.calls.length, 1);
 });
 test('UI12 typed workspace failure remains in the one canonical global diagnosis instead of becoming a second POS cause',()=>{
  const h=harness();h.state.controller={runtime:'esp32-p4',ui_version:12,epoch:'one',permissions:{workspace_save:{allowed:false}}};h.state.pos_limits={error:{id:21108,params:{axis:2}},pending:true};h.state.motion_limits_ready=false;h.update();

@@ -6,6 +6,158 @@ Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
 
 ## Implementierung und Bereitstellung unterscheiden
 
+**0.3.75 ist per WLAN-OTA auf dem Rev3 installiert.** Der Browser bindet den
+Quittierklick an das angezeigte Ereignis und aktiviert die Taste im ersten
+Status mit bestätigter Bedienfreigabe. Bis zur Antwort zeigt die Taste
+„Quittieren …“. Die Firmware liest bei Status und Quittierung die Zeit unter
+derselben Sperre wie die aktuellen Prozessdaten. Nach dem Neustart waren
+EtherCAT OP mit WKC 12 und die neue GUI bestätigt. Die Startmeldung war vor
+dem Bedienertest offen und danach quittiert. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-start-quittieren/release-0.3.75.json`.
+
+**0.3.74 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Die Statuszeile zeigt den
+aktuellen Maschinenzustand und den laufenden G-Code. Bedienfehler erscheinen
+bei der betreffenden Seite und laufen ab. Erfolgreiche Speicherungen
+erzeugen keine Meldung in der Statuszeile. Das globale Geschwindigkeitsfeld
+entfällt. MAN prüft die eingegebene Geschwindigkeit für die gewählte Achse.
+Unter POS aktualisiert das Überschreiben des aktiven Slots im Stillstand die
+darauf verweisenden Werkstücknullpunkte. Die Haltebestätigung dauert eine
+Sekunde. Als Fahrgrenze verwendete Slots bleiben gegen Überschreiben gesperrt.
+Nach dem Neustart sind EtherCAT OP mit WKC 12 und die ausgelieferte GUI
+bestätigt. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-status-pos/release-0.3.74.json`.
+
+**0.3.73 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Ein vor der Übergabe an
+den CORE abgelehnter Programmstart erhält eine eigene Rückmeldung. Nur der
+auslösende Browser zeigt den OK-Dialog. Bei einer Fahrgrenze enthält er
+die G-Code-Zeile und bei einem außerhalb liegenden Endpunkt die Achse, das
+Maschinenziel und die Grenze. OK schließt den Dialog. Eine Ablehnung oder
+ein verworfener vorbereiteter Auftrag gibt die Browser-Bedienfreigabe nicht
+frei. Die Statuszeile zeigt währenddessen den Maschinenzustand. Beim ersten
+OTA-Versuch brach die Übertragung ab. Nach einem manuellen Neustart gelang
+die Wiederholung mit 128 KiB/s. EtherCAT OP mit WKC 12 und ausgeschaltete
+Achsfreigaben sind nach dem Neustart bestätigt. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-gen-startmeldung/release-0.3.73.json`.
+
+**0.3.72 war zuvor per WLAN-OTA auf dem Rev3 am Mac installiert.** Die WLAN-Task
+startet eine unerwartet gestoppte Station mit Wartezeit zwischen den
+Versuchen erneut. Sie fragt die WLAN-Verbindung am C6 alle 20 Sekunden ab
+und veranlasst bei bestätigtem Verbindungsverlust einen Neuaufbau.
+`/api/status` enthält dazu `network.link_checks`,
+`network.last_link_check_result` und `network.station_restart_attempts`.
+Der neue Start wurde am Mac ohne EtherCAT-Link bestätigt. Die Ursache des
+Ausfalls an der Maschine ist offen. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-wlan-wiederanlauf/release-0.3.72.json`.
+
+**0.3.71 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Der Vorlauf liefert
+XYZ-Sollpunkte im 1-ms-Raster. Der CORE startet mit 100 ms im Puffer oder
+mit einem vollständig vorbereiteten kürzeren Auftrag. Die Abspielrate ist
+im laufenden und pausierten Auftrag zwischen 1 und 100 % einstellbar. Der
+Faktor wirkt auf den gesamten Auftrag einschließlich G0. Die nominale
+Planung verwendet 75 % des Beschleunigungsbudgets für Reserve beim Ändern
+der Abspielrate. Im Modell erreichte der aufgezeichnete 218-Bewegungen-
+Auftrag auch nach einer 80-ms-Nachfüllpause und mit Override, Pause und
+Fortsetzen den Endpunkt. Am Gerät sind EtherCAT OP mit WKC 12 und die
+GUI nach dem Neustart bestätigt. WLAN erhielt die IP nach rund 80 Sekunden.
+Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-sollwertpuffer/release-0.3.71.json`.
+
+**0.3.70 war lokal für Rev3 gebaut.** Der Vorlauf erzeugt die XYZ- und
+Tangentenstützpunkte für G64-Übergänge in jedem Bahnfenster. Der CORE
+interpoliert sie nach Wegstrecke. Die zeitliche Abtastung der Bahn liegt
+weiter im CORE. Im Offline-Lauf des betroffenen Auftrags erreichte die
+Version denselben Endpunkt. Die größte Abweichung der Sollposition
+gegenüber 0.3.69 betrug 0,019 µm pro Achse.
+
+**0.3.69 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Im Regeltakt
+berechnet der CORE G64-Übergänge mit weniger Aufwand. Der Offline-Lauf
+mit dem betroffenen Programm lieferte über 328.481 Zyklen dieselben
+quantisierten Antriebswerte. Bei einem Zeitfehler 3004 erfasst
+`realtime_timing.last_control_overrun` in `/api/status` die einzelnen
+Abschnitte vor dem Abbruch samt Programmzeile und Kurventyp. Am Gerät
+wurden der Neustart, EtherCAT OP mit WKC 12 und die GUI im Stillstand
+bestätigt. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-g64-reglerzeit/release-0.3.69.json`.
+
+**0.3.68 war zuvor per WLAN-OTA auf dem Rev3 installiert.** CARD erlaubt
+Speichern und Löschen aus der regulären GUI im Stillstand auch bei
+aktivem „Sperren“. Der Beobachtermodus bleibt lesend. Nach dem Neustart
+waren EtherCAT OP mit WKC 12 und die Schreibfreigabe ohne reservierte
+Steuerung bestätigt. Speichern und Löschen wurden mit Testdateien im
+Browser geprüft. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-card-ohne-bedienen/release-0.3.68.json`.
+
+**0.3.67 war zuvor per WLAN-OTA auf dem Rev3 installiert.** CARD zeigt
+Dateien mit feinen Trennlinien und hebt die Auswahl in Amber hervor.
+„Löschen“ öffnet eine separate Bestätigung für die gewählte SD-Datei.
+Neustart, EtherCAT OP mit WKC 12 und die ausgelieferte GUI wurden
+bestätigt. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-card-loeschen/release-0.3.67.json`.
+
+**0.3.66 war zuvor per WLAN-OTA auf dem Rev3 installiert.** GEN nutzt beim
+Fräsen `G64 P0.002` und schaltet vor dem Rückzug auf `G61`. CARD
+zeigt die SD-Dateien mit Laden und Speichern. Nach erfolgreichem Laden
+öffnet sich die Datei in CODE. Import und Export bleiben die
+Dateifunktionen in CODE. Der Neustart, EtherCAT OP mit WKC 12 und
+die ausgelieferte GUI wurden bestätigt.
+Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-gen-g64-card/release-0.3.66.json`.
+
+**0.3.65 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Kugel und
+Z-Schiene haben eigene Kontakte und lassen sich gleichzeitig bedienen.
+Loslassen, Auslauf und Eingabefrist wirken auf die jeweilige Fläche.
+Die andere Fläche bleibt sichtbar und bedienbar. „XY gleichzeitig“
+betrifft weiterhin nur die Achsauswahl der Kugel. Nach dem Neustart
+waren EtherCAT OP mit WKC 12 und die ausgelieferte GUI bestätigt.
+Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-parallel-touch/release-0.3.65.json`.
+
+**0.3.64 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Die Checkboxen
+verwenden eine gemeinsame kantige Darstellung. Grün steht für aus,
+Amber für an und gedämpftes Grün für gesperrt. Die Beschriftung bleibt
+Teil der Tippfläche. Nach dem Neustart waren EtherCAT OP mit WKC 12
+und die ausgelieferten GUI-Dateien bestätigt.
+Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-checkboxen/release-0.3.64.json`.
+
+**0.3.63 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Im MAN-Dauertippbetrieb
+haben X, Y und Z eigene Tastenkontakte. Beim Loslassen bremst die
+zugehörige Achse. Unter TOUCH schaltet „XY gleichzeitig“ auf zwei
+Geschwindigkeitskomponenten pro Kugelgeste einschließlich Auslauf um.
+Die Option startet ausgeschaltet und speichert die Auswahl im Browser.
+An einer Fahrgrenze endet der Vorschub in der gesperrten Richtung je Achse.
+Nach dem Neustart waren EtherCAT OP mit WKC 12 und fortlaufende
+Prozessdaten bestätigt. Der CORE wartete mit ausgeschalteten
+Antriebsfreigaben auf „Start quittieren“. Fünf binäre Statusframes
+und die ausgelieferten GUI-Dateien wurden im Beobachtermodus geprüft.
+Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-parallel-tippen/release-0.3.63.json`.
+
+**0.3.62 ist lokal für Rev3 vorbereitet.** MAN und TOUCH verwenden
+dieselbe Richtungsmaske für die bestätigten Maschinen- und POS-Grenzen.
+Am Anschlag endet ein gehaltenes MAN-Tippen. Die Kugel verwirft dort
+weitere Bewegung in dieselbe Richtung, auch im Auslauf. Ein Umkehren
+an der Kugel braucht keinen neuen Kontakt.
+
+**0.3.61 ist lokal für Rev3 vorbereitet.** Die Kugel berechnet die
+Bewegung samt Auslauf im GUI. TOUCH überträgt die Sollgeschwindigkeit
+und nutzt die konfigurierten Rampenobergrenzen der jeweils gewählten Achse.
+Der Faktor × bleibt in der Kugel. Die vier P/V/D/F-Drehregler entfallen.
+Die Statuskorrektur aus 0.3.60 ist enthalten.
+
+**0.3.60 ist lokal für Rev3 vorbereitet.** Die Statuszeile behandelt
+die Ablehnung eines Tippbefehls (20040) als vorübergehenden Hinweis.
+Der nächste bestätigte Tippbefehl blendet den Hinweis aus.
+
+**0.3.59 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Nach bestätigtem
+Neustart erreichte EtherCAT OP mit WKC 12 und weiterlaufenden gültigen
+Zyklen. Die Antriebsfreigaben waren aus, der CORE wartete auf
+„Start quittieren“. Fünf binäre HMI-Statusframes und die ausgelieferten
+GUI-Dateien wurden im Beobachtermodus geprüft. Der Legacy-Build liegt lokal.
+Der [Telegrammaufbau](ESP32-P4-CORE.md#befehlsformat) beschreibt das Format.
+Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-hmi/release-0.3.59.json`.
+
 **0.3.58 ist lokal für Rev3 vorbereitet.** Die Handrad-GUI sendet
 Gesamtweg und Geschwindigkeit je Eingabeprobe. Der WebSocket verwendet
 einen gemeinsamen Puffer für Ein- und Ausgabe.
@@ -18,7 +170,7 @@ Status durch einen frischen ersetzen. `/api/status` zählt diese Fälle unter
 `ui_transport.states_skipped`. Die Kugelgrafik zeichnet höchstens einmal
 pro Bildschirmbild. Abgelaufene, ungesendete Fingerwege werden verworfen.
 
-**0.3.56 ist per WLAN-OTA auf dem Rev3 installiert.** TOUCH startet mit
+**0.3.56 war zuvor per WLAN-OTA auf dem Rev3 installiert.** TOUCH startet mit
 P=5, V=0,60, D=0,50 und F=0 ms bei ×10 und ×100. Die vier Regler bleiben
 verfügbar. Boot-Selbsttest, GUI und EtherCAT OP mit WKC 12 wurden verifiziert.
 Der Gerätebeleg liegt unter

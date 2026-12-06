@@ -236,6 +236,146 @@ static void repeat_home_and_manual_limit(void){
     p4_control_snapshot(&f.c,&s);
     CHECK(s.axis==0&&s.status_step==P4_PHASE_MANUAL_LIMIT&&!s.fault&&!s.output.velocity[0]);
 }
+static int jog_vector(Fixture *f,uint64_t id,double x,double y,double z,bool touch){
+    f->r=(P4ControlRequest){.epoch=42,.sequence=f->c.sequence+1,.id=id,
+        .deadline_us=f->c.sample_us+200000,.mode=P4_CONTROL_JOG,.axis=-1,
+        .jog_velocity_mm_s={x,y,z},.jog_touch=touch};
+    return p4_control_request(&f->c,&f->r);
+}
+static int jog(Fixture *f,uint64_t id,double x,double y,double z){return jog_vector(f,id,x,y,z,false);}
+static void jog_ticks(Fixture *f,unsigned cycles){
+    for(unsigned n=0;n<cycles;n++){
+        if(n%20==0)renew(f);
+        CHECK(tick(f)==0);
+    }
+}
+static void parallel_jog(void){
+    Fixture f;initialize(&f);home(&f);f.use_switches=false;
+    CHECK(jog(&f,2,-4.,0.,0.)==0);jog_ticks(&f,100);
+    CHECK(f.c.jog_mask==1&&f.out.velocity[0]<0&&f.out.control[1]==5&&f.out.control[2]==5);
+    const uint64_t x_id=f.c.motion[0].command_id;
+    const double x_target=f.c.motion[0].target_mm,x_velocity=f.c.motion[0].output_velocity;
+    CHECK(jog(&f,3,-4.,5.,0.)==0);
+    CHECK(f.c.jog_mask==3&&f.c.motion[0].command_id==x_id&&f.c.motion[0].target_mm==x_target&&f.c.motion[0].output_velocity==x_velocity);
+    jog_ticks(&f,100);
+    CHECK(f.out.velocity[0]<0&&f.out.velocity[1]>0&&f.out.control[2]==5);
+    CHECK(jog(&f,4,-4.,5.,-3.)==0);jog_ticks(&f,100);
+    P4ControlSnapshot s;p4_control_snapshot(&f.c,&s);
+    CHECK(s.mode==P4_CONTROL_JOG&&s.axis==-1&&s.jog_mask==7&&s.status_step==P4_PHASE_MANUAL_DRIVING);
+    CHECK(s.output.velocity[0]<0&&s.output.velocity[1]>0&&s.output.velocity[2]<0);
+    const uint64_t y_id=f.c.motion[1].command_id;
+    CHECK(jog(&f,5,0.,5.,-3.)==0);
+    double previous_x=f.c.motion[0].output_velocity;
+    unsigned n=0;
+    for(;n<1000&&(f.c.jog_mask&1);n++){
+        if(n%20==0)renew(&f);
+        CHECK(tick(&f)==0);
+        CHECK(f.c.motion[0].output_velocity>=previous_x-1e-12&&f.out.velocity[0]<=0);
+        CHECK(f.out.velocity[1]>0&&f.out.velocity[2]<0&&f.c.motion[1].command_id==y_id);
+        previous_x=f.c.motion[0].output_velocity;
+    }
+    CHECK(n>0&&n<1000&&f.c.jog_mask==6&&f.out.control[0]==5&&!f.out.velocity[0]);
+    CHECK(tick(&f)==0&&f.c.input.actual_control[0]==5&&!f.c.input.actual_velocity[0]);
+    CHECK(jog(&f,6,2.,5.,-3.)==0);jog_ticks(&f,20);
+    CHECK(f.c.jog_mask==7&&f.c.motion[0].command_id>x_id&&f.out.velocity[0]>0);
+    CHECK(jog(&f,7,0.,0.,0.)==0);
+    for(n=0;n<1000&&f.c.mode==P4_CONTROL_JOG;n++){
+        if(n%20==0)renew(&f);
+        CHECK(tick(&f)==0);
+    }
+    CHECK(n>0&&n<1000&&f.c.mode==P4_CONTROL_HOLD&&f.c.finished&&!f.c.jog_mask);
+    renew(&f);CHECK(tick(&f)==0&&f.c.home.reference_mask==7);
+    for(unsigned a=0;a<3;a++)CHECK(f.out.control[a]==5&&!f.out.velocity[a]);
+    CHECK(jog(&f,7,-4.,5.,0.)<0&&f.c.fault&&!f.c.jog_mask); /* No reuse of a terminal ID. */
+}
+static void parallel_jog_protection(void){
+    Fixture f;initialize(&f);home(&f);f.use_switches=false;
+    /* X is already at its positive machine face. Y still follows its own request. */
+    CHECK(jog(&f,2,2.,5.,0.)==0);jog_ticks(&f,100);
+    CHECK(!f.out.velocity[0]&&f.out.velocity[1]>0&&f.out.control[2]==5);
+    CHECK(request(&f,P4_CONTROL_STOP,0,-1,0.)==0&&tick(&f)==0);
+    CHECK(f.c.mode==P4_CONTROL_STOP&&!f.c.jog_mask&&!f.c.home.reference_mask);
+    for(unsigned a=0;a<3;a++)CHECK(!f.out.control[a]&&!f.out.velocity[a]);
+    initialize(&f);home(&f);f.use_switches=false;
+    CHECK(jog(&f,2,-2.,f.c.config.motion[1].max_speed+1.,0.)<0);
+    CHECK(f.c.fault&&f.c.fault_axis==1&&!f.c.jog_mask&&!f.out.velocity[0]);
+    initialize(&f);home(&f);f.use_switches=false;
+    CHECK(jog(&f,2,-2.,5.,0.)==0);jog_ticks(&f,100);
+    CHECK(jog(&f,2,-2.,0.,0.)<0&&f.c.fault&&!f.c.jog_mask); /* A renewal cannot change the vector. */
+    initialize(&f);home(&f);f.use_switches=false;
+    CHECK(jog(&f,2,-2.,0.,0.)==0);jog_ticks(&f,50);
+    CHECK(jog(&f,3,0.,5.,0.)==0);jog_ticks(&f,5);
+    CHECK(jog(&f,4,-2.,5.,0.)<0&&f.c.fault&&!f.c.jog_mask); /* X is still braking. */
+}
+static void parallel_touch_jog(void){
+    Fixture f;initialize(&f);home(&f);f.use_switches=false;
+    const double z_position=f.physical[2];
+    CHECK(jog_vector(&f,2,-4.,5.,0.,true)==0);
+    for(unsigned a=0;a<2;a++){
+        CHECK(f.c.motion[a].config.acceleration==f.c.config.acceleration_cap[a]);
+        CHECK(f.c.motion[a].config.deceleration==f.c.config.deceleration_cap[a]);
+    }
+    jog_ticks(&f,100);
+    P4ControlSnapshot s;p4_control_snapshot(&f.c,&s);
+    CHECK(s.mode==P4_CONTROL_JOG&&s.jog_touch&&s.jog_mask==3&&s.output.velocity[0]<0&&s.output.velocity[1]>0);
+    const uint64_t x_id=f.c.motion[0].command_id,y_id=f.c.motion[1].command_id;
+    CHECK(jog_vector(&f,3,0.,5.,0.,true)==0);jog_ticks(&f,3);
+    CHECK(f.c.jog_mask==3&&f.c.motion[0].target_velocity==0.&&f.out.velocity[0]<0);
+    const double x_target=f.c.motion[0].target_mm,x_velocity=f.c.motion[0].output_velocity;
+    CHECK(jog_vector(&f,4,2.,5.,0.,true)==0);
+    CHECK(f.c.motion[0].command_id==x_id&&f.c.motion[0].target_mm==x_target&&f.c.motion[0].output_velocity==x_velocity);
+    for(unsigned n=0;n<40;n++){
+        if(n%20==0)renew(&f);
+        CHECK(tick(&f)==0);
+        CHECK(f.out.velocity[1]>0&&f.c.motion[1].command_id==y_id);
+        CHECK(f.out.control[2]==5&&!f.out.velocity[2]);
+    }
+    CHECK(f.out.velocity[0]>0&&f.physical[2]==z_position);
+    CHECK(jog_vector(&f,5,0.,5.,0.,true)==0);
+    for(unsigned n=0;n<100&&(f.c.jog_mask&1);n++)CHECK(tick(&f)==0);
+    CHECK(f.c.jog_mask==2&&f.c.output.control[0]==5&&f.c.input.actual_control[0]==1&&!f.c.input.actual_velocity[0]);
+    p4_control_snapshot(&f.c,&s);CHECK(s.jog_touch_hold_pending==1);
+    CHECK(jog_vector(&f,6,-2.,5.,0.,true)==0);jog_ticks(&f,20);
+    CHECK(f.c.jog_mask==3&&f.out.velocity[0]<0&&f.out.velocity[1]>0&&f.c.motion[1].command_id==y_id);
+    CHECK(jog_vector(&f,7,0.,0.,0.,true)==0);finish(&f);renew(&f);
+    p4_control_snapshot(&f.c,&s);
+    CHECK(s.mode==P4_CONTROL_HOLD&&!s.jog_touch&&!s.jog_mask&&!s.jog_touch_hold_pending);
+    CHECK(jog(&f,7,0.,0.,0.)<0&&f.c.error.id==P4_MSG_CONTROL_MOTION_ID);
+
+    initialize(&f);home(&f);f.use_switches=false;
+    CHECK(jog_vector(&f,2,-2.,5.,0.,true)==0);jog_ticks(&f,20);
+    CHECK(jog_vector(&f,3,-2.,5.,-1.,true)==0);jog_ticks(&f,20);
+    CHECK(f.c.jog_mask==7&&f.out.velocity[0]<0&&f.out.velocity[1]>0&&f.out.velocity[2]<0);
+    CHECK(f.c.motion[2].config.acceleration==f.c.config.acceleration_cap[2]);
+    CHECK(f.c.motion[2].config.deceleration==f.c.config.deceleration_cap[2]);
+    CHECK(jog_vector(&f,4,-2.,5.,0.,true)==0);jog_ticks(&f,20);
+    CHECK(f.c.jog_mask==3&&f.out.velocity[0]<0&&f.out.velocity[1]>0&&f.out.control[2]==5&&!f.out.velocity[2]);
+    CHECK(jog_vector(&f,5,0.,0.,-1.,true)==0);jog_ticks(&f,100);
+    CHECK(f.c.jog_mask==4&&f.out.control[0]==5&&f.out.control[1]==5&&f.out.velocity[2]<0);
+    CHECK(request(&f,P4_CONTROL_STOP,0,-1,0.)==0);CHECK(tick(&f)==0);
+    CHECK(!f.c.jog_mask&&!f.c.enable_mask&&!f.out.control[2]&&!f.out.velocity[2]);
+
+    initialize(&f);home(&f);f.use_switches=false;
+    P4ControlLimits safeguarded={.revision=1,.min_count={0,0,0},.max_count={30*1280,65*1280,16000},.z_guard=true};
+    CHECK(p4_control_set_limits(&f.c,42,&safeguarded)==0);
+    CHECK(jog_vector(&f,2,-2.,5.,-1.,true)==0);
+    for(unsigned n=0;n<50;n++){
+        if(n%20==0)renew(&f);
+        CHECK(tick(&f)==0&&!f.out.velocity[2]);
+    }
+    CHECK(f.out.velocity[0]<0&&f.out.velocity[1]>0&&f.c.motion[2].config.block_negative);
+
+    initialize(&f);home(&f);f.use_switches=false;
+    CHECK(jog_vector(&f,2,-2.,5.,0.,true)==0);jog_ticks(&f,20);
+    CHECK(jog(&f,3,-2.,5.,0.)<0&&f.c.error.id==P4_MSG_CONTROL_MOTION_ID&&!f.c.jog_mask);
+    initialize(&f);home(&f);f.use_switches=false;
+    CHECK(jog_vector(&f,2,-2.,0.,0.,true)==0);jog_ticks(&f,20);
+    CHECK(jog_vector(&f,3,0.,0.,0.,true)==0);
+    for(unsigned n=0;n<100&&f.c.jog_mask;n++)CHECK(tick(&f)==0);
+    CHECK(f.c.mode==P4_CONTROL_HOLD&&f.c.output.control[0]==5&&f.c.input.actual_control[0]==1);
+    p4_control_snapshot(&f.c,&s);CHECK(s.jog_touch_hold_pending==1);
+    CHECK(jog(&f,4,-2.,0.,0.)<0&&f.c.error.id==P4_MSG_CONTROL_MOTION_BUSY&&!f.c.jog_mask);
+}
 static void faults_and_recovery(void){
     Fixture f;initialize(&f);home(&f);
     f.in.fresh=false;CHECK(tick(&f)<0);CHECK(f.c.fault&&f.c.error.id==P4_MSG_CONTROL_BUS_LOSS);for(unsigned a=0;a<3;a++)CHECK(!f.out.control[a]&&!f.out.velocity[a]);
@@ -367,17 +507,28 @@ static void programs(void){
     P4Stream *p=prepare_stream(&f,&source,2);e=calloc(1,sizeof(*e));CHECK(e);
     CHECK(program_events_begin(e,2,1,0)==0&&program_events_commit(e,2)==0);CHECK(p4_control_attach_program(&f.c,p,e)==0);
     CHECK(request(&f,P4_CONTROL_PROGRAM,2,-1,0.)==0);
-    for(unsigned i=0;i<600;i++){if(i%20==0)renew(&f);CHECK(tick(&f)==0);}
+    for(unsigned i=0;i<600;i++){
+        if(i%20==0)renew(&f);
+        if(i==200){
+            CHECK(p4_control_override_ready(&f.c)&&!f.c.program_pause&&!f.c.stream_state.paused);
+            CHECK(p4_control_override_begin(&f.c,41,2,1,50.)<0&&p4_control_override_begin(&f.c,42,3,1,50.)<0);
+            P4ControlSnapshot before,after;p4_control_snapshot(&f.c,&before);
+            CHECK(p4_control_override_begin(&f.c,42,2,1,50.)==0&&f.c.stream_state.override_revision==1);
+            p4_control_snapshot(&f.c,&after);
+            CHECK(before.program_total_known&&isfinite(before.program_progress_fraction));
+            CHECK(after.program_progress_fraction==before.program_progress_fraction&&after.program_elapsed_seconds==before.program_elapsed_seconds&&
+                  after.program_total_seconds>before.program_total_seconds);
+            CHECK(!f.c.program_pause&&!f.c.stream_state.paused&&!f.c.stream_state.override_preparing);
+        }
+        CHECK(tick(&f)==0);
+    }
     CHECK(f.c.stream_state.active&&!f.c.stream_state.finished);f.r.pause=true;renew(&f);
-    unsigned pause_cycles=0;while(!p4_control_override_ready(&f.c)&&pause_cycles++<5000){if(pause_cycles%20==0)renew(&f);CHECK(tick(&f)==0);}
-    CHECK(pause_cycles<5000&&f.c.stream_state.paused&&f.c.home.reference_mask==7);
-    double cursor=f.c.stream_state.progress;CHECK(p4_control_override_begin(&f.c,42,2,1,50.)==0);
+    unsigned pause_cycles=0;while(!f.c.stream_state.paused&&pause_cycles++<5000){if(pause_cycles%20==0)renew(&f);CHECK(tick(&f)==0);}
+    CHECK(pause_cycles<5000&&p4_control_override_ready(&f.c)&&f.c.home.reference_mask==7);
+    double cursor=f.c.stream_state.progress;CHECK(p4_control_override_begin(&f.c,42,2,2,75.)==0);
     CHECK(!p4_control_detach_program(&f.c));
-    f.r.pause=false;f.r.sequence=f.c.sequence+1;f.r.deadline_us=f.c.sample_us+200000;CHECK(p4_control_request(&f.c,&f.r)<0);f.r.pause=true;
-    unsigned changed=0;while(f.c.override_pending&&changed++<10000){if(changed%20==0)renew(&f);CHECK(tick(&f)==0);}
-    CHECK(changed<10000);
     for(unsigned i=0;i<100;i++){if(i%20==0)renew(&f);CHECK(tick(&f)==0);CHECK(f.c.stream_state.paused&&f.c.stream_state.progress==cursor);}
-    P4ControlSnapshot applied;p4_control_snapshot(&f.c,&applied);CHECK(applied.override_percent==50.&&applied.override_applied_revision==1&&!applied.override_preparing);
+    P4ControlSnapshot applied;p4_control_snapshot(&f.c,&applied);CHECK(applied.override_percent==75.&&applied.override_applied_revision==2&&!applied.override_preparing);
     CHECK(source.segments[0].feed==10.);f.r.pause=false;renew(&f);unsigned n=0;
     for(;n<30000&&!e->finished;n++){if(n%20==0)renew(&f);int r=tick(&f);if(r)fprintf(stderr,"program fault %u stream%u e%s\n",f.c.error.id,f.c.stream_state.error.id,e->error);CHECK(r==0);}
     CHECK(n<30000&&f.c.stream_state.finished&&e->finished&&f.c.home.reference_mask==7);
@@ -512,4 +663,4 @@ static void numeric_home_cause(void){
     p4_control_abort(&f.c,p4_message(P4_MSG_RUNTIME_OPERATOR_STOP));p4_control_snapshot(&f.c,&view);
     CHECK(view.homing_error.id==P4_MSG_CONTROL_FOREIGN_REFERENCE&&view.homing_error.axis==2);
 }
-int main(void){numeric_home_cause();basic_and_homing();handwheel();repeat_home_and_manual_limit();faults_and_recovery();limits_and_identity();counters_and_rejections();zero_output_paths();programs();nc_reconfiguration();printf("P4 control: %u checks passed; no SDK, network or hardware\n",checks);return 0;}
+int main(void){numeric_home_cause();basic_and_homing();handwheel();repeat_home_and_manual_limit();parallel_jog();parallel_jog_protection();parallel_touch_jog();faults_and_recovery();limits_and_identity();counters_and_rejections();zero_output_paths();programs();nc_reconfiguration();printf("P4 control: %u checks passed; no SDK, network or hardware\n",checks);return 0;}

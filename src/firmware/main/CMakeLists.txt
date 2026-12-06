@@ -1,6 +1,6 @@
 idf_component_register(SRCS "p4_main.c" "p4_master.c" "p4_cyclic.c" "p4_benchmark.c" "p4_web.c" "p4_settings.c" "p4_storage.c" "p4_file_service.c"
   "p4_control.c" "p4_config.c" "p4_program.c" "p4_stream.c" "p4_plan_benchmark.c" "p4_shadow.c" "p4_files.c" "../../backend/programs.c"
-  "p4_assets.c" "p4_ui_http.c" "p4_ui.c" "p4_ui_commands.c" "p4_ui_state.c" "p4_ui_queries.c" "p4_ui_program.c" "p4_hosted_cpu0.c"
+  "p4_assets.c" "p4_hmi.c" "p4_ui_http.c" "p4_ui.c" "p4_ui_commands.c" "p4_ui_state.c" "p4_ui_queries.c" "p4_ui_program.c" "p4_hosted_cpu0.c"
   INCLUDE_DIRS "." "compat"
   REQUIRES soem esp_http_server esp_netif esp_event nvs_flash esp_wifi esp_wifi_remote esp_hosted
            esp_timer esp_driver_gptimer esp_system app_update bootloader_support json mbedtls
@@ -21,6 +21,7 @@ p4_hosted_cpu0_guard("${P4_HOSTED_COMPONENT_DIR}")
 target_compile_definitions(${COMPONENT_LIB} PRIVATE P4_HOSTED_CPU0_ABI_VERIFIED=21211)
 set(P4_ASSETS_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ui-assets")
 idf_build_get_property(P4_ASSETS_PYTHON PYTHON)
+idf_build_get_property(P4_ASSETS_VERSION PROJECT_VER)
 set(P4_PREVIEW_ROOT "${P4_REPOSITORY}/tools/browser-preview")
 set(P4_PREVIEW_MBEDTLS "${P4_REPOSITORY}/.local/esp-idf/components/mbedtls/mbedtls")
 file(GLOB_RECURSE P4_PREVIEW_HEADERS CONFIGURE_DEPENDS
@@ -43,10 +44,10 @@ if(NOT P4_PREVIEW_RESULT EQUAL 0)
 endif()
 file(GLOB_RECURSE P4_FRONTEND_INPUTS CONFIGURE_DEPENDS "${P4_REPOSITORY}/src/frontend/*")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  ${P4_FRONTEND_INPUTS} ${P4_PREVIEW_INPUTS} "${P4_REPOSITORY}/tools/esp32-p4/assets.py")
+  ${P4_FRONTEND_INPUTS} ${P4_PREVIEW_INPUTS} "${CMAKE_CURRENT_SOURCE_DIR}/p4_hmi_layout.def" "${P4_REPOSITORY}/tools/esp32-p4/assets.py")
 execute_process(COMMAND "${P4_ASSETS_PYTHON}" "${P4_REPOSITORY}/tools/esp32-p4/assets.py"
   --frontend "${P4_REPOSITORY}/src/frontend" --output "${P4_ASSETS_OUTPUT}"
-  --generated "${P4_REPOSITORY}/build/browser-preview"
+  --generated "${P4_REPOSITORY}/build/browser-preview" --version "${P4_ASSETS_VERSION}"
   RESULT_VARIABLE P4_ASSETS_RESULT ERROR_VARIABLE P4_ASSETS_ERROR OUTPUT_QUIET)
 if(NOT P4_ASSETS_RESULT EQUAL 0)
   message(FATAL_ERROR "PipNC GUI asset generation failed: ${P4_ASSETS_ERROR}")

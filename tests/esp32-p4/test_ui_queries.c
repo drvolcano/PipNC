@@ -59,6 +59,11 @@ bool p4_runtime_files_begin_checked(const char *token,uint64_t epoch,bool mutati
     if(mutating&&!native_owned){locked=false;snapshot.files_saving=false;unlocks++;pipnc_diagnostic_fail(err,PIPNC_DIAG_UNKNOWN);return false;}
     return true;
 }
+bool p4_runtime_program_file_write_begin(uint64_t epoch,PipNcDiagnostic *err){
+    CHECK(epoch&&epoch==session.epoch);
+    if(epoch!=snapshot.controller_epoch)return pipnc_diagnostic_fail(err,PIPNC_DIAG_RUNTIME_21115);
+    return p4_runtime_files_begin(true,err);
+}
 void p4_runtime_files_end(bool mutating){CHECK(locked);locked=false;unlocks++;if(mutating)snapshot.files_saving=false;}
 bool p4_runtime_save_nc_config_checked(const char *token,uint64_t epoch,const P4MachineSettings *expected,const P4MachineSettings *candidate,PipNcDiagnostic *err){
     CHECK(!locked);saves++;
@@ -173,6 +178,7 @@ static void settings_rejections(void){
     CHECK(cJSON_IsTrue(field(saved,"pending"))&&cJSON_IsNull(field(saved,"active_values")));cJSON_Delete(saved);
     cJSON_Delete(record);cJSON_Delete(data);
 }
+static cJSON *save_tool(void);
 static void ownership(void){
     for(unsigned kind=0;kind<17;kind++){
         fixture();switch(kind){
@@ -185,22 +191,40 @@ static void ownership(void){
             case 14:snapshot.control.planned_velocity[0]=.1;break;case 15:snapshot.control.output_velocity[2]=NAN;break;
             case 16:snapshot.control.output.control[0]=1;break;
         }
-        unsigned before=locks;CHECK(!request("program_save","{\"name\":\"blocked.nc\",\"source\":\"G1 X1\"}"));CHECK(locks==before);
-        cJSON *read=request("tools_read","{}");CHECK(read);cJSON_Delete(read);
+        cJSON *data=save_tool();
+        unsigned before=locks;CHECK(!query("tools_save",data));CHECK(locks==before);cJSON_Delete(data);
     }
-    fixture();lose_owner_on_lock=true;CHECK(!request("program_save","{\"name\":\"blocked.nc\",\"source\":\"G1 X1\"}"));CHECK(!locked&&locks==unlocks);
+    fixture();cJSON *data=save_tool();lose_owner_on_lock=true;
+    CHECK(!query("tools_save",data));CHECK(!locked&&locks==unlocks);cJSON_Delete(data);
 }
 static void files(void){
     fixture();cJSON *out=request("program_list","{}");CHECK(out&&cJSON_GetArraySize(field(out,"programs"))==0);cJSON_Delete(out);
     const char *source="G21 G90\r\n(ä UTF8 exact)\r\nG1 X1 F600\r\n";
     cJSON *data=cJSON_CreateObject();CHECK(cJSON_AddStringToObject(data,"name","Exact source.nc")&&cJSON_AddStringToObject(data,"source",source));
-    out=query("program_save",data);CHECK(out&&cJSON_IsTrue(field(out,"saved")));cJSON_Delete(out);cJSON_Delete(data);
+    session.input_locked=true;session.owner_token[0]=0;native_owned=snapshot.owner_active=false;
+    out=query("program_save",data);CHECK(out&&cJSON_IsTrue(field(out,"saved"))&&!session.owner_token[0]);cJSON_Delete(out);
+    const char *name="{\"name\":\"Exact source.nc\"}";
+    const PipNcDiagnosticId denied[]={PIPNC_DIAG_UI_OBSERVER,PIPNC_DIAG_UI_OBSERVER,PIPNC_DIAG_UI_READY_REQUIRED,
+        PIPNC_DIAG_UI_VERSION_MISMATCH,PIPNC_DIAG_UI_READY_REQUIRED,PIPNC_DIAG_RUNTIME_21115};
+    const P4UiSession valid=session;
+    for(unsigned i=0;i<sizeof(denied)/sizeof(*denied);i++){
+        session=valid;
+        switch(i){case 0:session.authenticated=false;break;case 1:session.observer=true;break;
+            case 2:session.ready=false;break;case 3:session.ui_version_mismatch=true;break;
+            case 4:session.epoch=0;break;case 5:session.epoch++;break;}
+        unsigned before=locks;
+        CHECK(!query("program_save",data)&&error.id==denied[i]);
+        CHECK(!request("program_delete",name)&&error.id==denied[i]&&locks==before);
+    }
+    session=valid;session.observer=true;
     out=request("program_load","{\"name\":\"Exact source.nc\"}");CHECK(out&&!strcmp(field(out,"source")->valuestring,source));cJSON_Delete(out);
     out=request("program_list","{}");CHECK(out&&cJSON_GetArraySize(field(out,"programs"))==1);CHECK(field(cJSON_GetArrayItem(field(out,"programs"),0),"size_bytes")->valuedouble==strlen(source));cJSON_Delete(out);
+    session=valid;cJSON_Delete(data);
     CHECK(!request("program_save","{\"name\":\"../Network.ini\",\"source\":\"x\"}"));CHECK(!request("program_save","{\"name\":\"x.nc\",\"source\":\"x\",\"extra\":1}"));
     CHECK(!request("program_load","{\"name\":\"Exact source.nc\",\"name\":\"other.nc\"}"));
     CHECK(!request("program_list","{\"path\":\"/\"}"));CHECK(!request("program_delete","{\"name\":true}"));
-    out=request("program_delete","{\"name\":\"Exact source.nc\"}");CHECK(out&&cJSON_IsTrue(field(out,"deleted")));cJSON_Delete(out);
+    snapshot.owner_active=true; /* Another session controls motion. */
+    out=request("program_delete",name);CHECK(out&&cJSON_IsTrue(field(out,"deleted"))&&!session.owner_token[0]);cJSON_Delete(out);
     out=request("program_list","{}");CHECK(out&&!cJSON_GetArraySize(field(out,"programs")));cJSON_Delete(out);CHECK(!locked&&locks==unlocks);
 }
 static cJSON *save_tool(void){

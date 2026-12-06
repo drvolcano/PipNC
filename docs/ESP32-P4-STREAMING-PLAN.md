@@ -1,5 +1,10 @@
 # ESP32-P4: analytische IR und rollierende Bewegungsplanung
 
+Für die Abarbeitung ab Version 0.3.71 gilt die Beschreibung des
+[CORE-Sollwertpuffers](ESP32-P4-CORE.md#zuständigkeit-des-core). Dieses
+Dokument beschreibt den früheren Stand mit rollierenden Geometriefenstern
+bis in die Abarbeitung.
+
 Stand17.11.2026:0.3.19/UI9 ist gesund per OTA bereitgestellt. Beide SDK-Builds,
 196 Frontendfälle,12 Asset-Sanitizertests und32Routen/61 bytegenaue Geräte-
 antworten bestanden. Allgemeine keygebundene WASM-Zeichnung und bytegenaues SD-

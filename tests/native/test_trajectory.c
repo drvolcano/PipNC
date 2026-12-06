@@ -68,6 +68,12 @@ static void max_speed_plants(void) {
     }
 }
 static void geometry_and_caps(void) {
+    const double vectors[][3]={{3.,4.,12.},{1e-200,-2e-200,1e-209},{1e200,-2e200,1e191}};
+    for(unsigned i=0;i<sizeof(vectors)/sizeof(vectors[0]);i++) {
+        const double *v=vectors[i];
+        double expected=hypot(hypot(v[0],v[1]),v[2]);
+        CHECK(fabs(trajectory_norm(v)/expected-1.)<=4.*DBL_EPSILON);
+    }
     TrajectoryConfig cfg=config();double a[3]={200.,200.,62.5},b[3]={200.,200.,62.5};b[2]=100.;TrajectorySegment s=line(a,b,100.,0.);plan(&s,1);
     CHECK(state.segments[0].feed==100.&&fabs(state.pieces[0].limit-30.)<1e-9);run(10000);
     s=line(a,b,0.,0.);plan(&s,1);CHECK(state.pieces[0].limit==30.&&state.pieces[0].requested_feed==0.);

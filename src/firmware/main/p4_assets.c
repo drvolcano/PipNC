@@ -15,6 +15,10 @@ typedef struct {
 extern const unsigned char p4_assets_start[] __asm__("_binary_pipnc_assets_bin_start");
 extern const unsigned char p4_assets_end[] __asm__("_binary_pipnc_assets_bin_end");
 
+const uint8_t *p4_assets_version(void){
+    static const uint8_t version[3]={P4_ASSETS_HMI_VERSION};
+    return version;
+}
 size_t p4_assets_count(void) { return sizeof(p4_asset_index)/sizeof(*p4_asset_index); }
 const char *p4_assets_source_sha256(void) { return P4_ASSETS_SOURCE_SHA256; }
 const char *p4_assets_payload_sha256(void) { return P4_ASSETS_BLOB_SHA256; }

@@ -2056,7 +2056,8 @@ static char *generate(Ctx *c, const cJSON *data, int tool, cJSON **centres_out, 
     fmt_coord(zs, safe);
     buf_add(&g.body, "G21 G90 G17 G91.1 G94\nG0 Z%s\nG0 X%s Y%s\n", zs, xs, ys);
     g.current = initial;
-    if (go(&g, first, 0, entry, false, (V2){0, 0}))
+    if (go(&g, first, 0, entry, false, (V2){0, 0}) ||
+        buf_add(&g.body, "G64 P0.002\n"))
         goto bad;
     double previous = 0;
     for (int k = 1; k <= layers; k++) {
@@ -2080,7 +2081,7 @@ static char *generate(Ctx *c, const cJSON *data, int tool, cJSON **centres_out, 
             goto bad;
         previous = z;
     }
-    if (buf_add(&g.body, "G0 Z%s\n", zs))
+    if (buf_add(&g.body, "G61\nG0 Z%s\n", zs))
         goto bad;
     Buf source = {.diagnostic=c->diagnostic,.context=c};
     if (tool)

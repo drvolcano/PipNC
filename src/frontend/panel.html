@@ -3,7 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>PipNc</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-180.png">
 <meta name="theme-color" content="#000000"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black"><meta name="apple-mobile-web-app-title" content="PipNc"><meta name="application-name" content="PipNc">
-<link rel="stylesheet" href="/panel.css"><link rel="stylesheet" href="/settings-page.css"><link rel="stylesheet" href="/pages.css"><link rel="stylesheet" href="/program-pages.css"><link rel="stylesheet" href="/tool-page.css"><link rel="stylesheet" href="/help-page.css"><link rel="stylesheet" href="/touch-page.css"><link rel="stylesheet" href="/memory-page.css"><link rel="stylesheet" href="/ethercat-page.css"><link rel="stylesheet" href="/core-page.css"><script src="/core-page.js" defer></script><script src="/ethercat-page.js" defer></script><script src="/touch-page.js" defer></script><script src="/memory-page.js" defer></script><script src="/controller-page.js" defer></script><script src="/panel.js" defer></script><script src="/settings-page.js" defer></script><script src="/program-generator.js" defer></script><script src="/program-files.js" defer></script><script src="/program-preview.js" defer></script><script src="/program-pages.js" defer></script><script src="/tool-page.js" defer></script><script src="/help-page.js" defer></script>
+<link rel="stylesheet" href="/panel.css"><link rel="stylesheet" href="/settings-page.css"><link rel="stylesheet" href="/pages.css"><link rel="stylesheet" href="/program-pages.css"><link rel="stylesheet" href="/tool-page.css"><link rel="stylesheet" href="/help-page.css"><link rel="stylesheet" href="/touch-page.css"><link rel="stylesheet" href="/memory-page.css"><link rel="stylesheet" href="/ethercat-page.css"><link rel="stylesheet" href="/core-page.css"><script src="/core-page.js" defer></script><script src="/ethercat-page.js" defer></script><script src="/touch-page.js" defer></script><script src="/memory-page.js" defer></script><script src="/controller-page.js" defer></script><script src="/hmi.js" defer></script><script src="/panel.js" defer></script><script src="/settings-page.js" defer></script><script src="/program-generator.js" defer></script><script src="/program-files.js" defer></script><script src="/program-preview.js" defer></script><script src="/program-pages.js" defer></script><script src="/tool-page.js" defer></script><script src="/help-page.js" defer></script>
 </head><body>
 <div id="panel" class="pip-app" data-view="manual">
 <svg class="icon-definitions" aria-hidden="true"><defs>
@@ -18,7 +18,7 @@
 </defs></svg>
 <div class="machine-header">
 <header class="topbar" aria-label="Maschinenstatus"><div class="status-brand"><span>PipNC<span id="build"></span></span></div>
-<span class="connection" id="mode" data-connection="offline">Offline</span><span id="latency" class="sr-only"></span><span id="message" role="status" aria-live="polite"></span><span id="activity"></span></header>
+<span class="connection" id="mode" data-connection="offline">Offline</span><span id="latency" class="sr-only"></span><span id="message" role="status" aria-live="polite"></span></header>
 <div class="readout-strip"><section class="position-band" aria-labelledby="position-title"><div class="card-head"><h2 id="position-title">Positionen</h2><span id="reference-label" class="minor">Referenz fehlt · mm</span></div><div class="coordinates">
 <div class="coord"><span id="axis-X" class="axis-label" data-readout-axis="X">X<small class="axis-zero-source" hidden></small></span><output id="rel-X" class="relative">—</output><span id="travel-X" class="axis-travel" aria-hidden="true" hidden><i class="travel-allowed"></i><i class="travel-min" hidden></i><i class="travel-max" hidden></i><i class="travel-position"></i></span></div>
 <div class="coord"><span id="axis-Y" class="axis-label" data-readout-axis="Y">Y<small class="axis-zero-source" hidden></small></span><output id="rel-Y" class="relative">—</output><span id="travel-Y" class="axis-travel" aria-hidden="true" hidden><i class="travel-allowed"></i><i class="travel-min" hidden></i><i class="travel-max" hidden></i><i class="travel-position"></i></span></div>
@@ -41,12 +41,13 @@
 <div class="tile"><button id="park" data-action="park" disabled aria-label="Parken"><svg class="icon" aria-hidden="true"><use href="#i-park"/></svg></button><small>Parken</small></div>
 <div class="tile"><button id="probe" data-action="probe" disabled aria-label="Antasten"><svg class="icon" aria-hidden="true"><use href="#i-probe"/></svg></button><small>Antasten</small></div>
 
-</div></section></main>
+</div></section><p id="action-feedback" role="status" hidden></p></main>
 <section class="signals" id="diagnostic-view" aria-label="Diagnose: alle Ein- und Ausgangssignale" hidden><div class="signals-head" hidden><span>LPT / SIGNALMONITOR</span><span id="signal-raw">Keine Boxdaten</span></div><div id="signal-groups" hidden>__SIGNAL_MARKUP__</div><p class="signal-note" hidden>Eingänge: Box-Rückmeldung. RefX/Y/Z und Taster zeigen Betätigung; „roh“ und UK zeigen das empfangene Bit. Ausgänge: zuletzt gesendetes Abbild. Step/Dir: aus Zähleränderungen abgeleitet, keine Pegelmessung.</p><button id="probe-check" hidden>Taster prüfen · ohne Bewegung</button></section>
 <section id="core-view" class="content-page" aria-label="Steuerungswerte" hidden></section>
 <section id="memory-view" class="content-page" aria-label="Positionen" hidden></section>
 <section id="programs-view" class="content-page" aria-label="Generator" hidden></section>
 <section id="gcode-view" class="content-page" aria-label="G-Code" hidden></section>
+<section id="files-view" class="content-page" aria-label="SD-Dateien" hidden></section>
 <section id="tools-view" class="content-page" aria-label="Werkzeuge" hidden></section>
 <section id="settings-view" class="content-page" aria-label="Parameter" hidden>
 <div id="settings-navigation-layout" class="page-master-detail" data-detail-open="false">
@@ -85,6 +86,7 @@
 <button data-page="memory" class="nav-button" aria-controls="memory-view">POS</button>
 <button data-page="programs" class="nav-button" aria-controls="programs-view">GEN</button>
 <button data-page="gcode" class="nav-button" aria-controls="gcode-view">G-Code</button>
+<button data-page="files" class="nav-button" aria-controls="files-view">CARD</button>
 <button data-page="tools" class="nav-button" aria-controls="tools-view">Werkzeuge</button>
 <button id="view-switch" data-page="diagnostic" class="nav-button" aria-controls="diagnostic-view" aria-expanded="false">Diagnose</button>
 <button data-page="core" class="nav-button" aria-controls="core-view">CORE</button>

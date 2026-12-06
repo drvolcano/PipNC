@@ -12,6 +12,8 @@
 #define UI_SAFE_INTEGER UINT64_C(9007199254740991)
 #define UI_FRESH_US UINT64_C(250000)
 
+_Static_assert(P4_HMI_REASONS+2*P4_UI_PERMISSION_COUNT==P4_HMI_FLAGS,"HMI permission layout changed");
+
 static const char *const axes[3]={"X","Y","Z"};
 static const char *const slot_names[6]={"A","B","C","D","E","F"};
 typedef struct { bool ok; } Json;
@@ -87,10 +89,66 @@ static const char *operation(const P4RuntimeSnapshot *r,const P4UiSession *s){
     if(r->control.recovery_active||r->master.recovery_active||r->mode==P4_RECOVERING)return "recover";
     if(r->control.mode==P4_CONTROL_HOME&&!r->control.finished)return "home";
     if(r->program_preparing||r->program_ready||r->control.program_active||r->control.program_attached)return "program";
-    if(s&&s->manual.kind==P4_UI_MANUAL_TOUCH&&(s->manual.started||!s->manual.released))return "touch";
+    if(p4_ui_touch_busy(s)||
+       (r->control.mode==P4_CONTROL_JOG&&r->control.jog_touch))return "touch";
     if(r->control.mode==P4_CONTROL_ABSOLUTE&&!r->control.finished)return "move";
-    if(r->control.mode==P4_CONTROL_VELOCITY&&!r->control.finished)return "jog";
+    if((r->control.mode==P4_CONTROL_VELOCITY&&!r->control.finished)||
+       r->control.mode==P4_CONTROL_JOG||p4_ui_jog_busy(s))return "jog";
     return NULL;
+}
+
+typedef struct {
+    const char *axis;
+    bool active,input_active,stationary,coasting,wheel;
+    double velocity,target,remaining,filter_ms;
+} TouchPad;
+static TouchPad touch_pad(const P4RuntimeSnapshot *r,const P4UiManual *contact,
+                          unsigned pad_mask,bool pose,uint64_t now){
+    const P4ControlSnapshot *c=&r->control;
+    unsigned mask=contact?p4_ui_touch_mask(contact):
+        c->mode==P4_CONTROL_JOG&&c->jog_touch?c->jog_mask&pad_mask:0;
+    TouchPad result={.active=contact||mask,.input_active=contact&&!contact->released,
+        .stationary=pose,.velocity=pose?0.:NAN};
+    for(unsigned a=0;a<3;a++)if((pad_mask&(1U<<a))&&
+        (word(r->master.outputs+7+8*a)||c->planned_velocity[a]!=0.||c->output_velocity[a]!=0.))
+        result.stationary=false;
+    if(mask==3){
+        result.axis="XY";
+        if(pose)result.velocity=hypot(c->output_velocity[0],c->output_velocity[1]);
+        if(contact)result.target=hypot(contact->desired_xy[0],contact->desired_xy[1]);
+    }else for(unsigned a=0;a<3;a++)if(mask==(1U<<a)){
+        result.axis=axes[a];
+        if(pose)result.velocity=c->output_velocity[a];
+        if(contact)result.target=contact->desired_velocity;
+    }
+    if(contact&&contact->handwheel){
+        result.wheel=pose&&contact->native_id==c->command_id&&c->mode==P4_CONTROL_VELOCITY;
+        if(result.wheel){
+            result.coasting=c->wheel_coasting;
+            result.target=c->wheel_feedforward_mm_s;
+            result.remaining=c->wheel_coast_remaining_s;
+            result.filter_ms=contact->wheel_filter_ms;
+        }
+    }else if(contact&&contact->coasting&&now<contact->coast_until_us){
+        result.coasting=true;
+        result.remaining=(double)(contact->coast_until_us-now)/1e6;
+    }
+    return result;
+}
+static void touch_values(Json *j,cJSON *out,const TouchPad *pad,const P4ControlSnapshot *c){
+    boolean(j,out,"active",pad->active);
+    boolean(j,out,"input_active",pad->input_active);
+    if(pad->axis)string(j,out,"axis",pad->axis);
+    else null(j,out,"axis");
+    boolean(j,out,"stationary",pad->stationary);
+    boolean(j,out,"coasting",pad->coasting);
+    if(pad->coasting||pad->wheel)number(j,out,"coast_remaining_seconds",pad->remaining);
+    number(j,out,"velocity_mm_s",pad->velocity);
+    number(j,out,"target_velocity_mm_s",pad->target);
+    if(pad->wheel){
+        number(j,out,"target",c->wheel_target_mm);
+        number(j,out,"filter_ms",pad->filter_ms);
+    }
 }
 
 static void program(Json *j,cJSON *out,const P4RuntimeSnapshot *r,
@@ -140,15 +198,15 @@ static void program(Json *j,cJSON *out,const P4RuntimeSnapshot *r,
     number(j,p,"override_percent",percent);number(j,p,"override_requested_percent",matched&&c->override_requested_percent>0.?c->override_requested_percent:percent);
     number(j,p,"override_min",1);number(j,p,"override_max",100);
     integer(j,p,"override_revision",matched?c->override_revision:0);integer(j,p,"override_applied_revision",matched?c->override_applied_revision:0);
-    boolean(j,p,"override_preparing",matched&&c->override_preparing);boolean(j,p,"can_override",own&&supported&&((matched&&c->can_override)||(!c->program_attached&&!r->program_preparing&&!r->program_ready)));
+    boolean(j,p,"override_preparing",matched&&c->override_preparing);boolean(j,p,"can_override",own&&!motion_locked&&supported&&((matched&&c->can_override)||(!c->program_attached&&!r->program_preparing&&!r->program_ready)));
     if(details){if(matched)number(j,p,"elapsed_plan_seconds",c->program_elapsed_seconds);else number(j,p,"elapsed_plan_seconds",0);
     null(j,p,"elapsed_active_seconds");} /* No active-time clock in this snapshot. */
     const double total=matched?c->program_total_seconds:r->program_estimated_seconds;
     bool total_known=!loading&&r->program_id&&isfinite(total)&&total>=0.;
     double progress=NAN;
     if(complete)progress=100.;
-    else if(matched&&!failed&&c->program_active&&c->program_total_known&&isfinite(total)&&total>0.&&isfinite(c->program_elapsed_seconds))
-        progress=fmin(99.,fmax(0.,floor(c->program_elapsed_seconds/total*100.)));
+    else if(matched&&!failed&&c->program_active&&c->program_total_known&&isfinite(c->program_progress_fraction))
+        progress=fmin(99.,fmax(0.,floor(c->program_progress_fraction*100.)));
     number(j,p,"progress_percent",progress);
     if(details){boolean(j,p,"rolling",matched&&c->program_streaming);
     boolean(j,p,"total_plan_known",total_known);
@@ -160,7 +218,7 @@ static void program(Json *j,cJSON *out,const P4RuntimeSnapshot *r,
     if(details)null(j,p,"dwell_remaining_seconds");
     number(j,p,"remaining_manual_tool_changes",0);
     boolean(j,p,"can_pause",own&&matched&&c->program_active&&!c->program_paused&&!waiting);
-    boolean(j,p,"can_resume",own&&!motion_locked&&r->core_state==P4_CORE_RUN&&matched&&c->program_active&&c->program_paused&&!c->override_preparing&&
+    boolean(j,p,"can_resume",own&&!motion_locked&&r->core_state==P4_CORE_RUN&&matched&&c->program_active&&c->program_paused&&!r->program_preparing&&
         (!waiting||(c->event_nonce>0&&c->event_nonce<=UI_SAFE_INTEGER)));
     if(details){if(loading){null(j,p,"total_blocks");null(j,p,"motion_blocks");null(j,p,"event_blocks");}
     else{integer(j,p,"total_blocks",(uint64_t)r->program_motion_count+r->program_event_count);integer(j,p,"motion_blocks",r->program_motion_count);integer(j,p,"event_blocks",r->program_event_count);}
@@ -299,8 +357,9 @@ static void core_details(Json *j,cJSON *out,const P4RuntimeSnapshot *r,const P4M
     number(j,p,"buffered_seconds",c->program_buffered_seconds);boolean(j,p,"total_known",c->program_total_known);
 }
 
-cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSettings *m,
-                   const P4UiSession *session,uint64_t sequence,uint64_t now,const char *ticket,const P4UiConnections *connections){
+cJSON *p4_ui_hmi_state(const P4RuntimeSnapshot *r,const P4MachineSettings *m,
+                   const P4UiSession *session,uint64_t sequence,uint64_t now,const char *ticket,
+                   const P4UiConnections *connections,P4HmiStatus *status){
     if(!r||!m||sequence>UI_SAFE_INTEGER)return NULL;
     cJSON *out=cJSON_CreateObject();if(!out)return NULL;Json j={true};
     bool subscription=session&&session->ready&&!session->ui_version_mismatch&&session->epoch==r->controller_epoch&&
@@ -315,9 +374,13 @@ cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSe
     const bool connected=facts.bus_live,pose=connected&&facts.control_live;
     const bool owned=session_owned(r,session);
     const char *op=operation(r,owned?session:NULL);
+    const P4UiManual *xy_contact=owned?p4_ui_touch_contact(session,P4_UI_TOUCH_XY):NULL;
+    const P4UiManual *z_contact=owned?p4_ui_touch_contact(session,P4_UI_TOUCH_Z):NULL;
     const P4UiAccess access={.ready=session&&session->ready&&!session->ui_version_mismatch&&session->epoch==r->controller_epoch,
         .operator_session=session&&session->authenticated&&!session->observer,.owned=owned,.locked=owned&&session->input_locked,
-        .manual=owned&&session->manual.kind!=P4_UI_MANUAL_NONE};
+        .manual=owned&&p4_ui_manual_busy(session),.jog=owned&&p4_ui_jog_busy(session),
+        .touch=owned&&((xy_contact&&!xy_contact->handwheel)||(z_contact&&!z_contact->handwheel)||
+            (c->mode==P4_CONTROL_JOG&&c->jog_touch))};
     facts.busy|=access.manual;
     const bool busy=facts.busy;
     const bool fault=facts.fault,warning=facts.warning,config_known=facts.config_known,confirmed=facts.confirmed,motion_ready=facts.motion_ready;
@@ -338,33 +401,60 @@ cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSe
     }
     char epoch[32];snprintf(epoch,sizeof(epoch),"p4-%016"PRIx64,r->controller_epoch);
     string(&j,out,"type","state");integer(&j,out,"seq",sequence);string(&j,out,"build","native-C ESP32-P4");string(&j,out,"mode","live");
-    boolean(&j,out,"hardware_connected",connected);point(&j,out,"absolute",absolute,pose);point(&j,out,"relative",relative,pose);point(&j,out,"work_offset",offset,motion);
-    cJSON *refs=object(&j,out,"referenced");for(unsigned a=0;a<3;a++)boolean(&j,refs,axes[a],pose&&(c->reference_mask&(1U<<a))!=0);
-    boolean(&j,out,"busy",busy);if(op)string(&j,out,"operation",op);else null(&j,out,"operation");
+    const bool spindle=(b->outputs[0]&(1U<<P4_MASTER_AUX_SHIFT))!=0;
+    const bool coolant=(b->outputs[0]&(2U<<P4_MASTER_AUX_SHIFT))!=0;
+    const bool available=control_available(r,session);
+    const uint8_t direction_block_mask=pose&&confirmed?p4_ui_direction_block_mask(m,r):0;
+    if(status){
+        status->bytes[P4_HMI_PROGRESS]=UINT8_MAX;
+        for(unsigned a=0;a<3;a++){
+            p4_hmi_put(status->bytes+P4_HMI_POSITION+8*a,pose?(uint64_t)c->position_count[a]:0,8);
+            p4_hmi_put(status->bytes+P4_HMI_WORK_OFFSET+8*a,motion?(uint64_t)m->workspace.offset_count[a]:0,8);
+            p4_hmi_put(status->bytes+P4_HMI_COUNTS_PER_MM+4*a,m->axis[a].counts_per_mm,4);
+        }
+        status->bytes[P4_HMI_FLAGS]=(uint8_t)(connected|(pose<<1)|(motion<<2)|(busy<<3)|(spindle<<4)|(coolant<<5)|(owned<<6)|(available<<7));
+        status->bytes[P4_HMI_REFERENCED]=pose?c->reference_mask:0;
+        status->bytes[P4_HMI_DIRECTION_BLOCKS]=direction_block_mask;
+        status->bytes[P4_HMI_JOG_MASK]=pose?c->jog_mask:0;
+    }else{
+        number(&j,out,"direction_block_mask",direction_block_mask);
+        number(&j,out,"jog_mask",pose?c->jog_mask:0);
+        boolean(&j,out,"hardware_connected",connected);point(&j,out,"absolute",absolute,pose);point(&j,out,"relative",relative,pose);point(&j,out,"work_offset",offset,motion);
+        cJSON *refs=object(&j,out,"referenced");for(unsigned a=0;a<3;a++)boolean(&j,refs,axes[a],pose&&(c->reference_mask&(1U<<a))!=0);
+        boolean(&j,out,"busy",busy);boolean(&j,out,"spindle",spindle);boolean(&j,out,"coolant",coolant);
+        boolean(&j,out,"can_control",owned);boolean(&j,out,"control_available",available);
+    }
+    if(op)string(&j,out,"operation",op);else null(&j,out,"operation");
     const char *active_axis=c->axis>=0&&c->axis<3?axes[c->axis]:NULL;
     if(op&&same(op,"home")){
         cJSON *h=object(&j,out,"homing_phase");
         if(active_axis)string(&j,h,"axis",active_axis);else null(&j,h,"axis");
         number(&j,h,"phase",c->homing_phase);
     }else null(&j,out,"homing_phase");
-    boolean(&j,out,"spindle",(b->outputs[0]&(1U<<P4_MASTER_AUX_SHIFT))!=0);boolean(&j,out,"coolant",(b->outputs[0]&(2U<<P4_MASTER_AUX_SHIFT))!=0);
     double norm=0.;for(unsigned a=0;a<3;a++)norm=hypot(norm,c->output_velocity[a]);number(&j,out,"speed",pose?norm:NAN);message(&j,out,"message",detail);
     cJSON *controller=object(&j,out,"controller"),*diagnostics=object(&j,controller,"diagnostics");
     string(&j,controller,"id","ethercat");string(&j,controller,"label","EtherCAT");string(&j,controller,"runtime","esp32-p4");string(&j,controller,"epoch",epoch);
     number(&j,controller,"runtime_mode",r->mode);
-    cJSON *permissions=object(&j,controller,"permissions");
+    cJSON *permissions=status?NULL:object(&j,controller,"permissions");
+    uint32_t allowed=0;
     for(unsigned i=0;i<P4_UI_PERMISSION_COUNT;i++){
         const P4UiPermission permission=p4_ui_permission(&facts,access,(P4UiOperation)i);
-        cJSON *entry=object(&j,permissions,p4_ui_permission_name((P4UiOperation)i));
-        boolean(&j,entry,"allowed",permission.allowed);message(&j,entry,"reason",permission.reason);
+        if(status){
+            allowed|=(uint32_t)permission.allowed<<i;
+            p4_hmi_put(status->bytes+P4_HMI_REASONS+2*i,permission.reason.id,2);
+        }else{
+            cJSON *entry=object(&j,permissions,p4_ui_permission_name((P4UiOperation)i));
+            boolean(&j,entry,"allowed",permission.allowed);message(&j,entry,"reason",permission.reason);
+        }
     }
+    if(status)p4_hmi_put(status->bytes+P4_HMI_PERMISSIONS,allowed,4);
     cJSON *primary_json=object(&j,diagnostics,"primary");
     message(&j,primary_json,"message",primary.message);string(&j,primary_json,"severity",primary.severity);string(&j,primary_json,"source",primary.source);
     P4Phase status_step=P4_PHASE_UNKNOWN;
     if(same(primary.state,"fault"))status_step=P4_PHASE_FAULT;
     else if(same(primary.state,"ready"))status_step=P4_PHASE_IDLE;
     else if(same(primary.state,"busy"))status_step=c->status_step?c->status_step:r->program_preparing||r->program_ready?P4_PHASE_PREPARING:P4_PHASE_UNKNOWN;
-    number(&j,primary_json,"step",status_step);
+    if(status)status->bytes[P4_HMI_STEP]=(uint8_t)status_step;else number(&j,primary_json,"step",status_step);
     if(status_step&&status_step!=P4_PHASE_FAULT&&same(primary.state,"busy")&&active_axis)string(&j,primary_json,"axis",active_axis);
     string(&j,controller,"view",p4_ui_view_name(view));integer(&j,controller,"view_id",view_id);
     if(r->firmware_version[0])string(&j,out,"firmware_version",r->firmware_version);
@@ -394,7 +484,6 @@ cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSe
     boolean(&j,diagnostics,"connected",connected);string(&j,diagnostics,"state",primary.state);
     message(&j,diagnostics,"detail",detail);diagnostic(&j,diagnostics,"validation_error",r->workspace_error);boolean(&j,diagnostics,"manual_active",op&&strcmp(op,"program")!=0);
     cJSON *missing=array(&j,diagnostics,"reference_missing");for(unsigned a=0;a<3;a++)if(!pose||!(c->reference_mask&(1U<<a)))string(&j,missing,NULL,axes[a]);
-    boolean(&j,out,"can_control",owned);boolean(&j,out,"control_available",control_available(r,session));
     cJSON *cap=object(&j,out,"capabilities"),*supported_axes=array(&j,cap,"axes");for(unsigned a=0;a<3;a++)if(motion&&r->control_configured)string(&j,supported_axes,NULL,axes[a]);
     boolean(&j,cap,"home",motion&&r->control_configured);boolean(&j,cap,"park",false);boolean(&j,cap,"probe",false);boolean(&j,cap,"probe_check",false);
     boolean(&j,cap,"outputs",motion&&r->control_configured);boolean(&j,cap,"recover",fault);boolean(&j,cap,"recover_available",r->boot_verified&&!busy);
@@ -409,8 +498,7 @@ cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSe
         for(unsigned side=0;side<2;side++)if(motion&&ids[side]&&ids[side]<=6){cJSON *bound=object(&j,entry,side?"max":"min");char name[2]={(char)('A'+ids[side]-1),0};string(&j,bound,"slot",name);number(&j,bound,"position",m->position[ids[side]-1].requested_mm[a]);}
     }
     if(view==P4_UI_VIEW_POS)boolean(&j,out,"slot_guard_z",machine&&m->workspace.z_guard);
-    bool blocked=false;if(pose&&m->workspace.limits_enabled&&m->workspace.z_guard)for(unsigned a=0;a<2;a++)blocked|=c->position_count[a]<m->workspace.min_count[a]||c->position_count[a]>m->workspace.max_count[a];
-    boolean(&j,out,"slot_z_blocked",blocked);bounds(&j,out,"native_limits",min,max,motion);if(view==P4_UI_VIEW_POS)bounds(&j,out,"machine_limits",min,max,motion);bounds(&j,out,"limits",stored_min,stored_max,motion);
+    boolean(&j,out,"slot_z_blocked",pose&&p4_ui_z_guard_blocked(m,r));bounds(&j,out,"native_limits",min,max,motion);if(view==P4_UI_VIEW_POS)bounds(&j,out,"machine_limits",min,max,motion);bounds(&j,out,"limits",stored_min,stored_max,motion);
     point(&j,out,"home_position",home,motion);string(&j,out,"coordinate_frame","operator-xyz-v1");cJSON *map=object(&j,out,"axis_map");for(unsigned a=0;a<3;a++)string(&j,map,axes[a],axes[a]);
     point(&j,out,"axis_max_speed",speed,motion);number(&j,out,"max_speed",motion?fmax(speed[0],fmax(speed[1],speed[2])):NAN);
     cJSON *scaling=object(&j,out,"scaling");double pulse[3],rev[3],counts[3];for(unsigned a=0;a<3;a++){pulse[a]=m->full_steps_per_rev*64.;rev[a]=m->axis[a].mm_per_rev;counts[a]=m->axis[a].counts_per_mm;}
@@ -420,22 +508,22 @@ cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSe
     integer(&j,pos,"revision",r->stored_limits_revision);integer(&j,pos,"ack_revision",c->limits_revision);boolean(&j,pos,"confirmed",confirmed);boolean(&j,pos,"pending",motion&&!confirmed);
     message(&j,pos,"message",r->workspace_message);diagnostic(&j,pos,"error",r->workspace_error);integer(&j,pos,"attempt_revision",r->stored_limits_revision);bound_array(&j,pos,"applied",applied_min,applied_max,config_known&&c->limits_revision!=0);boolean(&j,pos,"applied_z_guard",config_known&&c->work_limits.z_guard);
     }
-    cJSON *touch=object(&j,out,"touch");bool touching=op&&same(op,"touch");boolean(&j,touch,"active",touching);boolean(&j,touch,"input_active",touching&&session&&!session->manual.released);
-    if(touching&&session&&session->manual.axis>=0&&session->manual.axis<3)string(&j,touch,"axis",axes[session->manual.axis]);else null(&j,touch,"axis");
-    const bool wheel=touching&&session&&session->manual.handwheel&&pose&&
-        session->manual.native_id==c->command_id&&c->mode==P4_CONTROL_VELOCITY;
-    number(&j,touch,"target",wheel?c->wheel_target_mm:NAN);
-    string(&j,touch,"drive_mode","handwheel");number(&j,touch,"filter_ms",wheel?session->manual.wheel_filter_ms:0.);
-    boolean(&j,touch,"inertia_enabled",true);boolean(&j,touch,"coasting",wheel&&c->wheel_coasting);
-    const double wheel_time=(double)P4_WHEEL_COAST_US/1e6;
-    number(&j,touch,"coast_seconds",wheel_time);
-    number(&j,touch,"coast_progress",wheel&&c->wheel_coasting?1.-c->wheel_coast_remaining_s/wheel_time:0.);
-    number(&j,touch,"coast_remaining_seconds",wheel?c->wheel_coast_remaining_s:0.);
-    number(&j,touch,"coast_initial_velocity_mm_s",wheel?c->wheel_coast_initial_mm_s:0.);
-    boolean(&j,touch,"stationary",pose&&stationary(r));number(&j,touch,"velocity_mm_s",!pose?NAN:touching&&session->manual.axis>=0&&session->manual.axis<3?c->output_velocity[session->manual.axis]:0.);
-    const double touch_velocity=wheel?c->wheel_feedforward_mm_s:touching&&session?session->manual.desired_velocity:0.;
-    number(&j,touch,"target_velocity_mm_s",touch_velocity);number(&j,touch,"filtered_velocity_mm_s",touch_velocity);
-    integer(&j,touch,"last_sequence",session?session->manual.sequence:0);
+    cJSON *touch=object(&j,out,"touch"),*pads=object(&j,touch,"pads");
+    TouchPad xy=touch_pad(r,xy_contact,3,pose,now),z=touch_pad(r,z_contact,4,pose,now);
+    if(xy.active)touch_values(&j,object(&j,pads,"xy"),&xy,c);
+    if(z.active)touch_values(&j,object(&j,pads,"z"),&z,c);
+    TouchPad combined=xy.active?xy:z;
+    combined.stationary=pose&&stationary(r);
+    if(xy.active&&z.active){
+        combined.axis=xy.axis==axes[0]?"XZ":xy.axis==axes[1]?"YZ":"XYZ";
+        combined.input_active=xy.input_active||z.input_active;
+        combined.coasting=xy.coasting||z.coasting;
+        combined.remaining=fmax(xy.remaining,z.remaining);
+        combined.velocity=hypot(xy.velocity,z.velocity);
+        combined.target=hypot(xy.target,z.target);
+    }
+    touch_values(&j,touch,&combined,c);
+    string(&j,touch,"drive_mode","velocity");boolean(&j,touch,"inertia_enabled",true);
     program(&j,out,r,m,motion&&r->control_configured,pose,owned,session&&session->input_locked,view==P4_UI_VIEW_CODE||view==P4_UI_VIEW_CORE);
     cJSON *bus=object(&j,out,"ethercat");boolean(&j,bus,"fresh",fresh);boolean(&j,bus,"process_data_valid",connected);number(&j,bus,"do",b->outputs[0]);
     if(view==P4_UI_VIEW_CAT)cat_details(&j,bus,r,m,machine,connected,warning);
@@ -453,6 +541,10 @@ cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSe
     for(unsigned a=0;a<3;a++){cJSON *signal=object(&j,signals,NULL);char id[32];snprintf(id,sizeof(id),"ethercat-ref-%s",axes[a]);string(&j,signal,"id",id);if(connected)boolean(&j,signal,"value",(b->reference_inputs&(1U<<a))!=0);else null(&j,signal,"value");}
     cJSON *system=object(&j,out,"system");object(&j,system,"storage");
     if(!j.ok){cJSON_Delete(out);return NULL;}return out;
+}
+cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSettings *m,
+                   const P4UiSession *session,uint64_t sequence,uint64_t now,const char *ticket,const P4UiConnections *connections){
+    return p4_ui_hmi_state(r,m,session,sequence,now,ticket,connections,NULL);
 }
 cJSON *p4_ui_state(const P4RuntimeSnapshot *r,const P4MachineSettings *m,
                    const P4UiSession *session,uint64_t sequence,uint64_t now,const char *ticket){

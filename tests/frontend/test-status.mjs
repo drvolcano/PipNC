@@ -37,7 +37,8 @@ test('historical machine message does not take the second slot from useful feedb
 test('identical errors are displayed once',()=>{const text='Anfrage fehlgeschlagen';assert.equal(resolve({},[{text,level:'error'},{text,level:'error'}]).filter(x=>x.text===text).length,1);});
 test('no notices leak an HTML interpretation',()=>{assert.equal(resolve({},[{text:'<img src=x>',level:'critical'}])[0].text,'<img src=x>');});
 let statusNow=0;
-const nodes=new Map();const node=()=>{const classes=new Set();return {textContent:'',title:'',dataset:{},classes,setAttribute(name,value){this[name]=value;},classList:{toggle(name,on){on?classes.add(name):classes.delete(name);}}};};
+const nodes=new Map();const node=()=>{const classes=new Set();return {textContent:'',title:'',dataset:{},classes,setAttribute(name,value){this[name]=value;},
+  append(child){child.parentElement=this;},prepend(child){this.append(child);},closest(){return context.$('drive-fields');},classList:{toggle(name,on){on?classes.add(name):classes.delete(name);}}};};
 Object.assign(context,{state,motionNotice:null,limitSuppression:null,lastReportedLimit:null,performance:{now:()=>statusNow},statusError:null,activePage:'manual',touchStatus:null,programStatus:null,isFresh:()=>true,renderDiagnostics(){},$:id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}});
 runInContext(source.slice(source.indexOf('function showError('),source.indexOf('function mountDiagnostics(')),context);
 runInContext(source.slice(source.indexOf('function paintConnectionLabels('),source.indexOf('function paintState(')),context);
@@ -75,6 +76,13 @@ test('one native step selects the status text and a fault replaces stale activit
   Object.assign(primary,{step:8,severity:'critical',message:{id:1014}});
   context.renderStatus();assert.equal(message.textContent,'EtherCAT-Kabelverbindung fehlt.');assert.equal(message.dataset.level,'critical');
   context.state=state;
+});
+test('the native manual step names every active axis during parallel jog',()=>{
+  const primary={step:29,severity:'info',source:'runtime'};
+  const controller={runtime:'esp32-p4',ui_version:12,diagnostics:{state:'busy',primary}};
+  assert.equal(resolve({controller,jog_mask:7})[0].text,'Tippe X, Y, Z');
+  primary.step=30;
+  assert.equal(resolve({controller,jog_mask:3})[0].text,'Bremse X, Y');
 });
 test('an OTA reports firmware activity instead of a machine job',()=>{
   const controller={runtime:'esp32-p4',ui_version:12,runtime_mode:5,diagnostics:{state:'busy',primary:{message:{id:9004},severity:'info',source:'runtime'}}};
@@ -131,7 +139,7 @@ test('only a stale GUI shows the reload button, and clicking it reloads the docu
   button.onclick();assert.equal(reloads,1);
   delete context.uiReloadRequired;delete context.location;context.isFresh=previousFresh;context.renderStatus();
 });
-test('request errors do not vanish on subsequent state renders',()=>{context.showError('Verbindungstest fehlgeschlagen.');for(let i=0;i<100;i++)context.renderStatus();assert.match(nodes.get('message').textContent,/Verbindungstest fehlgeschlagen/);});
+test('request errors survive state renders and expire',()=>{context.showError('Verbindungstest fehlgeschlagen.');for(let i=0;i<100;i++)context.renderStatus();assert.match(nodes.get('message').textContent,/Verbindungstest fehlgeschlagen/);statusNow+=5001;context.renderStatus();assert.doesNotMatch(nodes.get('message').textContent,/Verbindungstest fehlgeschlagen/);});
 test('reference prerequisites are scoped to motion pages and do not appear in CAT or other editors',()=>{context.statusError=null;for(const page of ['manual','touch','gcode','memory','programs','settings','diagnostic','core','tools','help']){context.activePage=page;context.renderStatus();assert.equal(nodes.get('message').textContent.includes('Referenz fehlt'),['manual','touch','gcode','memory'].includes(page));}});
 test('limit toast is red, identifies exact bound, and expires after four seconds',()=>{context.state={...state,referenced:{X:true,Y:true,Z:true}};statusNow=0;context.recordMotionLimit({axis:'X',direction:1,boundary:400,kind:'native'},true);assert.match(nodes.get('message').textContent,/X.*400 mm erreicht/);assert.ok(nodes.get('message').classes.has('motion-limit'));statusNow=4001;context.renderStatus();assert.ok(!nodes.get('message').classes.has('motion-limit'));});
 test('reverse immediately clears a limit toast and ignores an in-flight old report',()=>{statusNow=5000;context.recordMotionLimit({axis:'Z',direction:-1,boundary:23.5,kind:'test'},true);context.motionIntent({axis:'Z',direction:1});assert.equal(context.motionNotice,null);context.recordMotionLimit({axis:'Z',direction:-1,boundary:23.5,kind:'test'});assert.equal(context.motionNotice,null);assert.ok(!nodes.get('message').classes.has('motion-limit'));});
@@ -143,7 +151,7 @@ test('repeating the same limit frame does not reset the display timeout',()=>{
   context.motionNotice=null;context.lastReportedLimit=null;
 });
 test('a rejected jog or finite move at a software limit times out without hiding genuine faults',()=>{
-  Object.assign(context,{socket:{},queries:new Map(),pending:new Map(),activeJog:null});
+  Object.assign(context,{socket:{},queries:new Map(),pending:new Map(),activeJogs:new Map()});
   runInContext(source.slice(source.indexOf('function acceptedWriteReceipt('),source.indexOf('function failRequestTransport(')),context);
   context.state={...state,referenced:{X:true,Y:true,Z:true}};
   for(const id of [20043,20047]){
@@ -154,6 +162,25 @@ test('a rejected jog or finite move at a software limit times out without hiding
   context.receiveReply({type:'error',message:{id:2059}},context.socket);
   statusNow+=4001;context.renderStatus();assert.match(nodes.get('message').textContent,/Fahrgrenze wird nicht eingehalten/);
   context.statusError=null;
+});
+test('a rejected touch input clears on a later manual ACK or times out',()=>{
+  Object.assign(context,{activePage:'touch',statusError:null,httpCommands:new Map(),
+    state:{...state,referenced:{X:true,Y:true,Z:true}}});
+  const reply=(id,type,manualInput=true)=>{
+    context.pending.set(id,{at:statusNow,manualInput});
+    context.receiveReply({id,type,...(type==='error'?{message:{id:20040}}:{})},context.socket);
+  };
+  reply(3,'error');
+  const message=nodes.get('message');
+  assert.match(message.textContent,/Tippbefehl abgelehnt/);
+  assert.equal(message.dataset.level,'warning');
+  reply(2,'ack');assert.match(message.textContent,/Tippbefehl abgelehnt/);
+  reply(4,'ack',false);assert.match(message.textContent,/Tippbefehl abgelehnt/);
+  reply(5,'ack');assert.equal(message.textContent,'Kein Ablauf aktiv');
+  reply(6,'error');
+  statusNow+=4000;context.renderStatus();
+  assert.equal(message.textContent,'Kein Ablauf aktiv');
+  context.statusError=null;context.activePage='manual';
 });
 test('critical system storage error is visible even with Simulator selected',()=>{const list=resolve({mode:'simulation',system:{storage:{level:'critical',message:'Systemspeicher voll'}}});assert.equal(list[0].code,'storage');assert.equal(list[0].level,'critical');});
 test('an unused errored drive does not label the whole EtherCAT adapter locked',()=>{const list=resolve({capabilities:{manual_unreferenced:true},controller:{id:'ethercat',label:'EtherCAT',diagnostics:{connected:true,state:'ready'}},ethercat:{fresh:true,slaves:[{status:1},{status:32781}]}});assert.ok(!list.some(x=>['fault','usb'].includes(x.code)));assert.match(list[0].text,/ohne Referenz/);});
@@ -217,6 +244,45 @@ test('external program stays globally visible on every page without hiding owner
   context.state={...state,can_control:false,program:{run_id:'foreign',status:'running',source_line:123,remaining_seconds:61}};
   for(const page of ['manual','touch','gcode','programs','settings','diagnostic']){context.activePage=page;context.renderStatus();assert.match(nodes.get('message').textContent,/G-Code läuft · Zeile 123 · Rest ca. 2 min/);assert.match(nodes.get('message').textContent,/Bedienfreigabe/);}
   context.state.controller={diagnostics:{state:'fault',detail:'Gespeicherter Fehler'}};context.renderStatus();assert.match(nodes.get('message').textContent,/Gespeicherter Fehler/);assert.match(nodes.get('message').textContent,/G-Code läuft/);
+});
+test('a rejected start does not change the machine status on any page',()=>{
+  const primary={message:null,severity:'ready',source:'none'};
+  const controller={runtime:'esp32-p4',ui_version:12,diagnostics:{primary}};
+  const program={run_id:'p4-12',native_phase:32,status:'aborted',message:{id:4008,params:{axis:2,sequence:2}}};
+  const message=nodes.get('message');
+  context.state={...state,controller,program};
+  for(const page of ['manual','gcode','programs','touch','core']){
+    context.activePage=page;context.renderStatus();
+    assert.equal(message.textContent,'Kein Ablauf aktiv');assert.equal(message.dataset.level,'info');
+  }
+  primary.message={id:1014};primary.severity='critical';context.renderStatus();
+  assert.equal(message.textContent,'EtherCAT-Kabelverbindung fehlt.');
+  assert.equal(message.dataset.level,'critical');
+  context.state=state;context.activePage='manual';
+});
+test('the MAN rejection expires locally and never colors the running program banner',()=>{
+  const previousWindow=context.window;
+  const controller={runtime:'esp32-p4',ui_version:12,diagnostics:{state:'ready',primary:{message:null,severity:'ready',source:'none'}}};
+  context.state={...state,controller};context.activePage='manual';
+  context.window={PipNcCommitReceipt:receipts,PipNcTools:{hasChanges:()=>true}};
+  Object.assign(context,{socket:{},pending:new Map([[62,{at:statusNow,page:'manual',manualInput:true,jogToken:'old-contact'}]]),activeJogs:new Map(),httpCommands:new Map(),controls(){}});
+  context.receiveReply({type:'error',id:62,message:{id:20042}},context.socket);
+  const feedback=nodes.get('action-feedback'),message=nodes.get('message');
+  assert.match(feedback.textContent,/Richtung oder Achsgeschwindigkeit/);
+  assert.equal(feedback.parentElement,nodes.get('drive-fields'));
+  assert.equal(message.textContent,'Kein Ablauf aktiv');
+  receipts.record({committed:true,cleanup_required:false},'program:kreis.nc');
+  controller.diagnostics={state:'busy',primary:{message:{id:9004},severity:'info',source:'runtime'}};
+  Object.assign(context.state,{operation:'program',busy:true,program:{run_id:'p4-14',status:'running',source_line:46}});
+  context.activePage='gcode';context.renderStatus();
+  assert.equal(feedback.hidden,true);
+  assert.equal(message.textContent,'G-Code läuft · Zeile 46');
+  assert.equal(message.dataset.level,'active');assert.ok(!message.classes.has('error'));
+  statusNow+=4001;context.activePage='manual';context.renderStatus();
+  assert.equal(feedback.hidden,true);
+  controller.diagnostics.primary={message:{id:1014},severity:'critical',source:'ethercat',step:8};context.renderStatus();
+  assert.equal(message.textContent,'EtherCAT-Kabelverbindung fehlt.');assert.equal(message.dataset.level,'critical');
+  context.window=previousWindow;context.statusError=null;context.state=state;
 });
 test('global status follows pause, completion and abort',()=>{
   const p={run_id:'foreign',status:'pausing'};
@@ -303,14 +369,16 @@ test('UI12 canonical primary is the only native diagnosis despite contradictory 
   }
   delete native.controller.diagnostics.primary;assert.equal(context.chooseStatus({state:native,fresh:true})[0].text,'Maschinenstatus nicht verfügbar.');
 });
-test('accepted commit receipts preserve factual save success and resource-specific cleanup warnings without machine authority',()=>{
+test('clean writes stay quiet and resource-specific cleanup warnings stay local on native controllers',()=>{
   const record=receipts,render=context.renderStatus;let paints=0;context.renderStatus=()=>paints++;
   assert.equal(record.record({committed:false,cleanup_required:true},'tools'),false);assert.equal(record.notice(),null);
   record.record({committed:true,cleanup_required:true,message:{id:9010,params:{}}},'tools');assert.equal(record.notice().code,'storage-cleanup');assert.match(record.notice().text,/Gespeichert.*Bereinigung erforderlich/);
   record.record({committed:true,cleanup_required:false,message:null},'program:a.nc');assert.equal(record.notice().code,'storage-cleanup','another clean resource cannot erase an outstanding cleanup fact');
-  record.record({committed:true,cleanup_required:false,message:null},'tools');assert.equal(record.notice().text,'Gespeichert');assert.equal(record.notice().code,'storage-saved');assert.equal(paints,3);
+  assert.equal(record.notice(['program']),null);assert.equal(record.notice(['tools']).code,'storage-cleanup');
   const native={controller:{runtime:'esp32-p4',ui_version:12,diagnostics:{primary:{message:{id:1014,params:{}},severity:'critical',source:'ethercat'}}}};
-  const list=context.chooseStatus({state:native,fresh:true,receipt:record.notice()});assert.equal(list[0].code,'machine-primary');assert.equal(list[1].text,'Gespeichert');
+  const list=context.chooseStatus({state:native,fresh:true,receipt:record.notice()});assert.equal(list.length,1);assert.equal(list[0].code,'machine-primary');
+  record.record({committed:true,cleanup_required:false,message:null},'tools');assert.equal(record.notice(),null);assert.equal(paints,3);
+  record.record({committed:true,cleanup_required:false,message:null},'program:a.nc');assert.equal(record.notice(),null);
   context.renderStatus=render;
 });
 console.log(`${count} global/local status precedence tests passed.`);

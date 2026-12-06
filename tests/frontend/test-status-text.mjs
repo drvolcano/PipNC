@@ -9,7 +9,7 @@ test('the actual GUI catalog covers exactly every explicit native message ID wit
   const header=readFileSync(new URL('../../src/firmware/main/p4_messages.h',import.meta.url),'utf8');
   const enumeration=header.slice(header.indexOf('typedef enum {'),header.indexOf('} P4MessageId;'));
   const entries=Array.from(enumeration.matchAll(/P4_MSG_([A-Z0-9_]+)\s*=\s*(\d+)/g),match=>({name:match[1],id:Number(match[2])}));
-  assert.equal(entries.length,217);assert.equal(new Set(entries.map(e=>e.id)).size,entries.length);
+  assert.equal(entries.length,218);assert.equal(new Set(entries.map(e=>e.id)).size,entries.length);
   assert.deepEqual(Array.from(catalog.ids).filter(id=>id<10000),entries.filter(e=>e.id!==0).map(e=>e.id).sort((a,b)=>a-b));
   for(const {id,name} of entries){
     const text=catalog.message({id,params:{}});assert.equal(typeof text,'string',name);
@@ -38,11 +38,17 @@ test('NONE, unknown IDs, child reasons and malformed inputs never turn into nati
 });
 test('phase and controller-mode labels are a separate numeric presentation contract',()=>{
   const header=readFileSync(new URL('../../src/firmware/main/p4_messages.h',import.meta.url),'utf8');
-  const entries=Array.from(header.matchAll(/P4_PHASE_([A-Z0-9_]+)\s*=\s*(\d+)/g),match=>({name:match[1],id:Number(match[2])}));assert.equal(entries.length,32);
+  const entries=Array.from(header.matchAll(/P4_PHASE_([A-Z0-9_]+)\s*=\s*(\d+)/g),match=>({name:match[1],id:Number(match[2])}));assert.equal(entries.length,33);
   for(const {id,name} of entries)assert.notEqual(catalog.phase(id),'Phase '+id,name);
   assert.equal(catalog.phase(12),'Laden');assert.equal(catalog.phase(28),'Vorbereiten');assert.equal(catalog.phase(999),'Phase 999');
   for(let mode=0;mode<9;mode++)assert.ok(catalog.mode(mode).length>0);
   assert.equal(catalog.mode(4),'Halten');assert.equal(catalog.mode(999),'Reglermodus 999');assert.equal(catalog.phase(null),'—');
+});
+test('a program limit diagnostic explains the machine target, bound and source line',()=>{
+  assert.equal(catalog.message({id:4008,params:{axis:2,sequence:2,actual:130000000,expected:125000000}}),
+    'Z · Programm überschreitet die Fahrgrenze · Zeile 2 · Maschinenziel 130 mm · Obergrenze 125 mm');
+  assert.match(catalog.message({id:4008,params:{axis:0,sequence:4,actual:-1500000,expected:0}}),
+    /X · .*Zeile 4 · Maschinenziel -1,5 mm · Untergrenze 0 mm/);
 });
 test('failed boot checks and unexpected WKC values never become progress or a falsely specific missing-packet cause',()=>{
   assert.equal(catalog.message({id:6007,params:{}}),'Startprüfung fehlgeschlagen');

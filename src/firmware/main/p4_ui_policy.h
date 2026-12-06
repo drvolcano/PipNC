@@ -12,24 +12,58 @@ typedef struct {
     bool referenced,stationary,aux_off,held,disabled,off,closed,transaction,service_busy;
     bool job,manual,busy,base_healthy,motion_ready;
 } P4UiFacts;
-typedef struct {bool ready,operator_session,owned,locked,manual;} P4UiAccess;
+typedef struct {bool ready,operator_session,owned,locked,manual,jog,touch;} P4UiAccess;
 typedef struct {bool allowed;P4Message reason;} P4UiPermission;
 typedef struct {P4Message message;const char *severity,*source,*state;const P4CoreEvent *event;} P4UiDiagnostic;
 typedef enum {
-    P4_UI_HOME,P4_UI_PARK,P4_UI_PROBE,P4_UI_PROBE_CHECK,P4_UI_JOG,P4_UI_MOVE,P4_UI_TOUCH,
-    P4_UI_SPINDLE_ON,P4_UI_SPINDLE_OFF,P4_UI_COOLANT_ON,P4_UI_COOLANT_OFF,
-    P4_UI_PROGRAM_START,P4_UI_PROGRAM_PAUSE,P4_UI_PROGRAM_RESUME,P4_UI_PROGRAM_OVERRIDE,P4_UI_PROGRAM_ABORT,
-    P4_UI_SETTINGS_SAVE,P4_UI_TOOLS_SAVE,P4_UI_WORKSPACE_SAVE,P4_UI_FILE_SAVE,
-    P4_UI_CONTROLLER_START,P4_UI_CONTROLLER_SHADOW,P4_UI_MASTER_STOP,P4_UI_RECOVER,P4_UI_EVENT_ACK,
-    P4_UI_TAKE_CONTROL,P4_UI_RELEASE_CONTROL,P4_UI_STOP,P4_UI_EDIT_MACHINE,P4_UI_PROGRAM_COMPILE,P4_UI_NETWORK_SAVE,
+#define P4_HMI_OFFSET(name, offset)
+#define P4_HMI_PERMISSION(name, key) P4_UI_##name,
+#include "p4_hmi_layout.def"
+#undef P4_HMI_OFFSET
+#undef P4_HMI_PERMISSION
     P4_UI_PERMISSION_COUNT
 } P4UiOperation;
 static inline const char *p4_ui_permission_name(P4UiOperation operation){
-    static const char *const names[]={"home","park","probe","probe_check","jog","move","touch",
-        "spindle_on","spindle_off","coolant_on","coolant_off","program_start","program_pause","program_resume","program_override","program_abort",
-        "settings_save","tools_save","workspace_save","file_save","controller_start","controller_shadow","master_stop","recover","event_ack",
-        "take_control","release_control","stop","edit_machine","program_compile","network_save"};
+    static const char *const names[]={
+#define P4_HMI_OFFSET(name, offset)
+#define P4_HMI_PERMISSION(name, key) #key,
+#include "p4_hmi_layout.def"
+#undef P4_HMI_OFFSET
+#undef P4_HMI_PERMISSION
+    };
     return (unsigned)operation<P4_UI_PERMISSION_COUNT?names[operation]:NULL;
+}
+static inline bool p4_ui_z_guard_blocked(const P4MachineSettings *m,const P4RuntimeSnapshot *r){
+    if(!m->workspace.limits_enabled||!m->workspace.z_guard)return false;
+    for(unsigned a=0;a<2;a++)
+        if(r->control.position_count[a]<m->workspace.min_count[a]||
+           r->control.position_count[a]>m->workspace.max_count[a])return true;
+    return false;
+}
+static inline bool p4_ui_direction_allowed(const P4MachineSettings *m,const P4RuntimeSnapshot *r,unsigned axis,int direction){
+    const int64_t actual=r->control.position_count[axis];
+    const bool positive=direction>0;
+    /* Compare encoder counts to the corresponding face. The opposite
+     * direction admits inward return from either side of the box. */
+    if(positive?actual>=m->axis[axis].max_count:actual<=m->axis[axis].min_count)return false;
+    if(m->workspace.limits_enabled){
+        const int64_t minimum=m->workspace.min_count[axis],maximum=m->workspace.max_count[axis];
+        /* The POS velocity envelope reserves one encoder count at each face
+         * (motion_work_reference). Treat that measured stop as the boundary
+         * while preserving recovery into a one-count interval or Fangpunkt. */
+        const int64_t lead=maximum-minimum>1?1:0;
+        if(positive?actual>=maximum-lead:actual<=minimum+lead)return false;
+    }
+    return axis!=2||positive||!p4_ui_z_guard_blocked(m,r);
+}
+static inline uint8_t p4_ui_direction_block_mask(const P4MachineSettings *m,const P4RuntimeSnapshot *r){
+    uint8_t mask=0;
+    for(unsigned a=0;a<3;a++){
+        if(!(r->control.reference_mask&(1U<<a)))continue;
+        if(!p4_ui_direction_allowed(m,r,a,-1))mask|=1U<<(2*a);
+        if(!p4_ui_direction_allowed(m,r,a,1))mask|=1U<<(2*a+1);
+    }
+    return mask;
 }
 static inline uint16_t p4_ui_word(const uint8_t *p){return (uint16_t)p[0]|(uint16_t)((uint16_t)p[1]<<8);}
 static inline bool p4_ui_recent(uint64_t sample,uint64_t now,uint64_t age){return sample&&sample<=now&&now-sample<=age;}
@@ -44,15 +78,16 @@ static inline bool p4_ui_stationary(const P4RuntimeSnapshot *r){
         r->control.planned_velocity[a]!=0.||r->control.output_velocity[a]!=0.)return false;
     return true;
 }
-static inline bool p4_ui_hold(const P4RuntimeSnapshot *r,bool aux_off){
+static inline bool p4_ui_axis_held(const P4RuntimeSnapshot *r,unsigned axis){
     const P4ControlSnapshot *c=&r->control;
+    const uint8_t *p=r->master.outputs+1+8*axis;
+    return !p4_ui_word(p)&&!p4_ui_word(p+2)&&p4_ui_word(p+4)==5&&!p4_ui_word(p+6)&&
+        c->output.control[axis]==5&&!c->output.velocity[axis]&&c->planned_velocity[axis]==0.&&c->output_velocity[axis]==0.;
+}
+static inline bool p4_ui_hold(const P4RuntimeSnapshot *r,bool aux_off){
     if(r->master.outputs[0]&~(P4_MASTER_ALIVE_MASK|P4_MASTER_AUX_MASK))return false;
-    if(aux_off&&((r->master.outputs[0]&~P4_MASTER_ALIVE_MASK)||c->output.aux_mask))return false;
-    for(unsigned a=0;a<3;a++){
-        const uint8_t *p=r->master.outputs+1+8*a;
-        if(p4_ui_word(p)||p4_ui_word(p+2)||p4_ui_word(p+4)!=5||p4_ui_word(p+6)||
-           c->output.control[a]!=5||c->output.velocity[a]||c->planned_velocity[a]!=0.||c->output_velocity[a]!=0.)return false;
-    }
+    if(aux_off&&((r->master.outputs[0]&~P4_MASTER_ALIVE_MASK)||r->control.output.aux_mask))return false;
+    for(unsigned a=0;a<3;a++)if(!p4_ui_axis_held(r,a))return false;
     return true;
 }
 static inline P4UiFacts p4_ui_facts(const P4RuntimeSnapshot *r,uint64_t now,uint64_t age,bool motion){
@@ -81,7 +116,7 @@ static inline P4UiFacts p4_ui_facts(const P4RuntimeSnapshot *r,uint64_t now,uint
     f.transaction=r->files_saving||r->nc_config_saving||r->mode==P4_UPDATING||r->mode==P4_CONFIGURING;
     f.service_busy=r->shadow_active||r->benchmark_active||r->mode==P4_STARTING||r->mode==P4_SHADOW||r->mode==P4_STOPPING||r->mode==P4_BOOTCHECK||r->mode==P4_RECOVERING;
     f.job=r->program_preparing||r->program_ready||c->program_active||c->program_attached;
-    f.manual=(c->mode==P4_CONTROL_HOME||c->mode==P4_CONTROL_ABSOLUTE||c->mode==P4_CONTROL_VELOCITY)&&!c->finished;
+    f.manual=(c->mode==P4_CONTROL_HOME||c->mode==P4_CONTROL_ABSOLUTE||c->mode==P4_CONTROL_VELOCITY||c->mode==P4_CONTROL_JOG)&&!c->finished;
     f.busy=f.transaction||f.service_busy||f.job||f.manual||c->recovery_active||m->recovery_active;
     f.base_healthy=r->boot_verified&&r->mode==P4_RUNNING&&f.bus_live&&m->di_valid&&f.control_live&&f.confirmed&&!f.fault&&!r->nc_config_saving&&!c->recovery_active;
     f.motion_ready=f.base_healthy&&r->core_state==P4_CORE_RUN&&!f.transaction;
@@ -97,11 +132,13 @@ static inline P4UiPermission p4_ui_permission(const P4UiFacts *f,P4UiAccess a,P4
     else if(op==P4_UI_TAKE_CONTROL)reason=!a.operator_session?P4_MSG_UI_NOT_OWNER:a.owned||r->maintenance_available?P4_MSG_NONE:P4_MSG_UI_NOT_READY;
     else if(op==P4_UI_NETWORK_SAVE)reason=!a.operator_session?P4_MSG_UI_NOT_OWNER:
         !r->boot_verified||!r->network_config_valid?P4_MSG_UI_NOT_READY:r->mode==P4_UPDATING?P4_MSG_UI_BUSY:P4_MSG_NONE;
-    else if(!a.owned)reason=P4_MSG_UI_NOT_OWNER;
+    /* CARD writes use the operator session and the independent SD reservation. */
+    else if(op==P4_UI_FILE_SAVE?!a.operator_session:!a.owned)reason=P4_MSG_UI_NOT_OWNER;
     else if(op==P4_UI_RELEASE_CONTROL||op==P4_UI_EDIT_MACHINE)reason=P4_MSG_NONE;
     else if(op==P4_UI_PROGRAM_ABORT)reason=f->job?P4_MSG_NONE:P4_MSG_UI_NOT_READY;
     else if(op==P4_UI_PROGRAM_PAUSE)reason=c->program_active&&!c->program_finished&&f->bus_live&&f->control_live&&!f->fault?P4_MSG_NONE:P4_MSG_UI_NOT_READY;
-    else if(op==P4_UI_PROGRAM_OVERRIDE)reason=c->program_attached&&c->can_override&&!c->override_preparing&&f->base_healthy?P4_MSG_NONE:P4_MSG_UI_HOLD_REQUIRED;
+    else if(op==P4_UI_PROGRAM_OVERRIDE)reason=a.locked?P4_MSG_UI_MOTION_LOCKED:
+        c->program_active&&c->program_attached&&c->can_override&&f->motion_ready?P4_MSG_NONE:P4_MSG_UI_NOT_READY;
     else if(op==P4_UI_EVENT_ACK){
         bool pending=false;for(unsigned i=0;i<P4_CORE_EVENT_SLOTS;i++)pending|=r->core_events[i].pending&&r->core_events[i].requires_ack&&!r->core_events[i].recovering;
         reason=pending&&f->base_healthy&&!(r->core_status_bits&(P4_CORE_STATUS_NOT_READY|P4_CORE_STATUS_FAULT))?P4_MSG_NONE:P4_MSG_UI_NOT_READY;
@@ -120,7 +157,9 @@ static inline P4UiPermission p4_ui_permission(const P4UiFacts *f,P4UiAccess a,P4
             !f->stationary||!(f->disabled||p4_ui_hold(r,false))?P4_MSG_UI_HOLD_REQUIRED:P4_MSG_NONE;
     }else{
         reason=a.locked?P4_MSG_UI_MOTION_LOCKED:f->transaction||f->service_busy?P4_MSG_UI_BUSY:!f->motion_ready?(r->core_state!=P4_CORE_RUN?P4_MSG_UI_CORE_STOP:P4_MSG_UI_NOT_READY):
-            (op==P4_UI_PROGRAM_RESUME?(!c->program_attached||!c->program_paused||!p4_ui_hold(r,false)?P4_MSG_UI_HOLD_REQUIRED:P4_MSG_NONE):
+            (op==P4_UI_JOG&&a.jog&&!f->job&&f->aux_off&&((c->mode==P4_CONTROL_JOG&&!c->jog_touch)||f->held)?P4_MSG_NONE:
+            op==P4_UI_TOUCH&&a.touch&&!f->job&&f->aux_off&&((c->mode==P4_CONTROL_JOG&&c->jog_touch)||f->held)?P4_MSG_NONE:
+            op==P4_UI_PROGRAM_RESUME?(!c->program_attached||!c->program_paused||r->program_preparing||!p4_ui_hold(r,false)?P4_MSG_UI_HOLD_REQUIRED:P4_MSG_NONE):
             (op==P4_UI_SPINDLE_ON||op==P4_UI_COOLANT_ON)?(f->busy||a.manual?P4_MSG_UI_BUSY:!f->stationary||!(f->disabled||p4_ui_hold(r,false))?P4_MSG_UI_HOLD_REQUIRED:P4_MSG_NONE):
             f->busy||a.manual?P4_MSG_UI_BUSY:!f->aux_off?P4_MSG_UI_OUTPUTS_ON:
             op==P4_UI_HOME?(!f->off&&!f->held?P4_MSG_UI_HOLD_REQUIRED:P4_MSG_NONE):

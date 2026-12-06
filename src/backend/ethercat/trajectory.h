@@ -7,6 +7,7 @@
 #define PIPNC_ETHERCAT_TRAJECTORY_H
 #include <stdbool.h>
 #include <stdint.h>
+#include <float.h>
 #include <math.h>
 #include <string.h>
 #include "limits.h"
@@ -68,8 +69,15 @@ typedef struct {
     TrajectoryCurve pieces[TRAJECTORY_MAX_PIECES];
 } TrajectoryState;
 
-static inline double trajectory_norm(const double p[3]) {return hypot(hypot(p[0],p[1]),p[2]);}
 static inline double trajectory_dot(const double a[3],const double b[3]) {return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+static inline double trajectory_norm(const double p[3]) {
+    /* Most vectors fit in the normal squared range. Preserve the scaled
+     * norm for underflow, overflow and non-finite inputs. */
+    if(p[0]==0.&&p[1]==0.&&p[2]==0.)return 0.;
+    double squared=trajectory_dot(p,p);
+    if(squared>=DBL_MIN&&squared<=DBL_MAX)return sqrt(squared);
+    return hypot(hypot(p[0],p[1]),p[2]);
+}
 static inline void trajectory_axes(int plane,unsigned a[3]) {
     a[0]=plane==18?2U:plane==19?1U:0U;a[1]=plane==18?0U:plane==19?2U:1U;a[2]=plane==18?1U:plane==19?0U:2U;
 }
@@ -127,31 +135,42 @@ static inline bool trajectory_angle_in(double angle,double start,double sweep) {
     double value=fmod((sweep>0.?angle-start:start-angle)+4.*TRAJECTORY_PI,2.*TRAJECTORY_PI);
     return value<=fabs(sweep)+1e-12;
 }
-static inline void trajectory_curve_eval(const TrajectoryCurve *c,double q,double pos[3],double first[3],double second[3]) {
+static inline void trajectory_blend_derivative(const TrajectoryCurve *c,double q,double first[3]) {
+    const double u=1.-q,aa=u*u,ab=2.*u*q,bb=q*q;
+    for(unsigned i=0;i<3;i++)
+        first[i]=3.*(aa*(c->control[1][i]-c->control[0][i])+ab*(c->control[2][i]-c->control[1][i])+bb*(c->control[3][i]-c->control[2][i]));
+}
+static inline void trajectory_line_arc_eval(const TrajectoryCurve *c,double q,double pos[3],double first[3],double second[3]) {
     if(c->kind==1) {
         for(unsigned i=0;i<3;i++){first[i]=c->end[i]-c->start[i];pos[i]=c->start[i]+q*first[i];second[i]=0.;}
-    } else if(c->kind==2) {
-        unsigned a[3];trajectory_axes(c->plane,a);double angle=c->angle+c->sweep*q;
-        pos[a[0]]=c->center[a[0]]+c->radius*cos(angle);pos[a[1]]=c->center[a[1]]+c->radius*sin(angle);pos[a[2]]=c->start[a[2]]+q*c->axial;
-        first[a[0]]=-c->radius*c->sweep*sin(angle);first[a[1]]=c->radius*c->sweep*cos(angle);first[a[2]]=c->axial;
-        second[a[0]]=-c->radius*c->sweep*c->sweep*cos(angle);second[a[1]]=-c->radius*c->sweep*c->sweep*sin(angle);second[a[2]]=0.;
     } else {
-        double u=1.-q;
-        for(unsigned i=0;i<3;i++) {
-            const double *a=c->control[0],*b=c->control[1],*d=c->control[2],*e=c->control[3];
-            pos[i]=u*u*u*a[i]+3.*u*u*q*b[i]+3.*u*q*q*d[i]+q*q*q*e[i];
-            first[i]=3.*(u*u*(b[i]-a[i])+2.*u*q*(d[i]-b[i])+q*q*(e[i]-d[i]));
-            second[i]=6.*(u*(d[i]-2.*b[i]+a[i])+q*(e[i]-2.*d[i]+b[i]));
-        }
+        unsigned a[3];trajectory_axes(c->plane,a);double angle=c->angle+c->sweep*q;
+        const double cosine=cos(angle),sine=sin(angle);
+        pos[a[0]]=c->center[a[0]]+c->radius*cosine;pos[a[1]]=c->center[a[1]]+c->radius*sine;pos[a[2]]=c->start[a[2]]+q*c->axial;
+        first[a[0]]=-c->radius*c->sweep*sine;first[a[1]]=c->radius*c->sweep*cosine;first[a[2]]=c->axial;
+        second[a[0]]=-c->radius*c->sweep*c->sweep*cosine;second[a[1]]=-c->radius*c->sweep*c->sweep*sine;second[a[2]]=0.;
     }
     if(q==0.)memcpy(pos,c->start,3*sizeof(double));
     if(q==1.)memcpy(pos,c->end,3*sizeof(double));
 }
-static inline double trajectory_curve_integral(const TrajectoryCurve *c,double lo,double hi) {
+static inline void trajectory_curve_eval(const TrajectoryCurve *c,double q,double pos[3],double first[3],double second[3]) {
+    if(c->kind==3) {
+        double u=1.-q;
+        trajectory_blend_derivative(c,q,first);
+        for(unsigned i=0;i<3;i++) {
+            const double *a=c->control[0],*b=c->control[1],*d=c->control[2],*e=c->control[3];
+            pos[i]=u*u*u*a[i]+3.*u*u*q*b[i]+3.*u*q*q*d[i]+q*q*q*e[i];
+            second[i]=6.*(u*(d[i]-2.*b[i]+a[i])+q*(e[i]-2.*d[i]+b[i]));
+        }
+        if(q==0.)memcpy(pos,c->start,3*sizeof(double));
+        if(q==1.)memcpy(pos,c->end,3*sizeof(double));
+    }else trajectory_line_arc_eval(c,q,pos,first,second);
+}
+static inline double trajectory_blend_integral(const TrajectoryCurve *c,double lo,double hi) {
     static const double x[]={-.8611363115940525752,-.3399810435848562648,.3399810435848562648,.8611363115940525752};
     static const double w[]={.3478548451374538574,.6521451548625461426,.6521451548625461426,.3478548451374538574};
     double sum=0.,mid=(lo+hi)*.5,half=(hi-lo)*.5;
-    for(unsigned j=0;j<4;j++){double p[3],d[3],dd[3];trajectory_curve_eval(c,mid+half*x[j],p,d,dd);sum+=w[j]*trajectory_norm(d);}
+    for(unsigned j=0;j<4;j++){double d[3];trajectory_blend_derivative(c,mid+half*x[j],d);sum+=w[j]*trajectory_norm(d);}
     return half*sum;
 }
 static inline int trajectory_curve_parameter(const TrajectoryCurve *c,double s,double *q) {
@@ -163,17 +182,27 @@ static inline int trajectory_curve_parameter(const TrajectoryCurve *c,double s,d
     double left=(double)lo/TRAJECTORY_LUT,right=(double)hi/TRAJECTORY_LUT;
     const double anchor=left;double value=left+(right-left)*(s-c->lut[lo])/(c->lut[hi]-c->lut[lo]);
     for(unsigned j=0;j<8;j++) {
-        double p[3],d[3],dd[3];trajectory_curve_eval(c,value,p,d,dd);
-        double error=c->lut[lo]+trajectory_curve_integral(c,anchor,value)-s;
+        double error=c->lut[lo]+trajectory_blend_integral(c,anchor,value)-s;
         if(fabs(error)<=1e-11*fmax(1.,c->length)){*q=value;return 0;}
         if(error>0.)right=value;else left=value;
+        double d[3];trajectory_blend_derivative(c,value,d);
         double next=value-error/trajectory_norm(d);value=next>left&&next<right?next:(left+right)*.5;
     }
-    *q=value;return fabs(c->lut[lo]+trajectory_curve_integral(c,anchor,value)-s)<=1e-8*fmax(1.,c->length)?0:-1;
+    *q=value;return fabs(c->lut[lo]+trajectory_blend_integral(c,anchor,value)-s)<=1e-8*fmax(1.,c->length)?0:-1;
+}
+static inline int trajectory_line_arc_at(const TrajectoryCurve *c,double s,double p[3],double tangent[3]) {
+    if((c->kind!=1&&c->kind!=2)||!isfinite(c->length)||c->length<=0.||!isfinite(s)||s<0.||s>c->length+1e-8)return -1;
+    double q=s>=c->length?1.:s<=0.?0.:s/c->length,d[3],dd[3];
+    trajectory_line_arc_eval(c,q,p,d,dd);
+    /* A line or helix has constant speed in normalized curve parameter. */
+    for(unsigned i=0;i<3;i++)tangent[i]=d[i]/c->length;
+    return 0;
 }
 static inline int trajectory_curve_at(const TrajectoryCurve *c,double s,double p[3],double tangent[3]) {
+    if(c->kind!=3)return trajectory_line_arc_at(c,s,p,tangent);
     double q,d[3],dd[3];if(trajectory_curve_parameter(c,s,&q))return -1;
-    trajectory_curve_eval(c,q,p,d,dd);double norm=trajectory_norm(d);if(!isfinite(norm)||norm<=0.)return -1;
+    trajectory_curve_eval(c,q,p,d,dd);
+    double norm=trajectory_norm(d);if(!isfinite(norm)||norm<=0.)return -1;
     for(unsigned i=0;i<3;i++)tangent[i]=d[i]/norm;
     return 0;
 }
@@ -244,7 +273,7 @@ static inline const char *trajectory_blend(TrajectoryCurve *out,const Trajectory
         out->tangent_max[i]=fmin(1.,3.*fmax(fmax(fabs(edge[0][i]),fabs(edge[1][i])),fabs(edge[2][i]))/minimum);
         if(out->tangent_max[i]>0.)out->limit=fmin(out->limit,cfg->max_speed[i]/out->tangent_max[i]);
     }
-    out->lut[0]=0.;for(unsigned j=1;j<=TRAJECTORY_LUT;j++)out->lut[j]=out->lut[j-1]+trajectory_curve_integral(out,(double)(j-1)/TRAJECTORY_LUT,(double)j/TRAJECTORY_LUT);
+    out->lut[0]=0.;for(unsigned j=1;j<=TRAJECTORY_LUT;j++)out->lut[j]=out->lut[j-1]+trajectory_blend_integral(out,(double)(j-1)/TRAJECTORY_LUT,(double)j/TRAJECTORY_LUT);
     out->length=out->lut[TRAJECTORY_LUT];
     return !isfinite(out->length)||out->length<=0.||!isfinite(out->limit)||out->limit<=0.?"geometry":NULL;
 }
@@ -518,20 +547,24 @@ static inline double trajectory_boundary_speed(double distance,double accelerati
  * to that previous output; if even it is outside the ball the constraints
  * are incompatible and must fault, never silently violate an output cap.
  */
-static inline bool trajectory_output(TrajectoryState *p,const double desired[3],double dt) {
-    double low[3],high[3],a=p->budget/sqrt(3.);
+static inline bool trajectory_project_output(const TrajectoryConfig *config,double budget,const double actual[3],
+                                             const double desired[3],double dt,double output[3]) {
+    double low[3],high[3],a=budget/sqrt(3.);
     for(unsigned i=0;i<3;i++) {
         /* Explicit conservative software horizon, not a hardware timing
          * guarantee. The hard measured-position guard remains external.
          */
-        low[i]=-fmin(p->config.max_speed[i],trajectory_boundary_speed(p->actual[i]-p->config.min[i],a,.010+dt));
-        high[i]=fmin(p->config.max_speed[i],trajectory_boundary_speed(p->config.max[i]-p->actual[i],a,.010+dt));
+        low[i]=-fmin(config->max_speed[i],trajectory_boundary_speed(actual[i]-config->min[i],a,.010+dt));
+        high[i]=fmin(config->max_speed[i],trajectory_boundary_speed(config->max[i]-actual[i],a,.010+dt));
     }
-    if(p->config.z_guard&&(p->actual[0]<p->config.min[0]-p->config.position_epsilon[0]||
-       p->actual[0]>p->config.max[0]+p->config.position_epsilon[0]||
-       p->actual[1]<p->config.min[1]-p->config.position_epsilon[1]||
-       p->actual[1]>p->config.max[1]+p->config.position_epsilon[1]))low[2]=0.;
-    return work_limits_project(3,p->output,desired,low,high,p->budget*dt,p->output);
+    if(config->z_guard&&(actual[0]<config->min[0]-config->position_epsilon[0]||
+       actual[0]>config->max[0]+config->position_epsilon[0]||
+       actual[1]<config->min[1]-config->position_epsilon[1]||
+       actual[1]>config->max[1]+config->position_epsilon[1]))low[2]=0.;
+    return work_limits_project(3,output,desired,low,high,budget*dt,output);
+}
+static inline bool trajectory_output(TrajectoryState *p,const double desired[3],double dt) {
+    return trajectory_project_output(&p->config,p->budget,p->actual,desired,dt,p->output);
 }
 static inline int trajectory_step(TrajectoryState *p,const double actual[3],double dt,bool ready) {
     if(!p->active)return p->fault?-1:0;

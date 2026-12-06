@@ -8,7 +8,8 @@ import {createContext,runInContext,Script} from 'node:vm';
 const source=readFileSync(new URL('../../src/frontend/panel.js',import.meta.url),'utf8');
 new Script(source);
 const queueSource=source.slice(source.indexOf('function createStateDisplay('),source.indexOf('function syncPositionDisplay('));
-const connectionSource=source.slice(source.indexOf('const guiReloadKey='),source.indexOf('$("stop").onclick'));
+const connectionSource=source.slice(source.indexOf('function forgetJog('),source.indexOf('function startJog('))+
+  source.slice(source.indexOf('const guiReloadKey='),source.indexOf('$("stop").onclick'));
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 const next=(seq,epoch='A',changes={})=>({type:'state',seq,controller:{epoch},...changes});
 
@@ -116,7 +117,7 @@ test('real WebSocket handlers deliver ACK/results immediately and ignore obsolet
     setTimeout:()=>1,clearTimeout(){},$:id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);},
     WebSocket:class {constructor(url){this.url=url;this.readyState=1;sockets.push(this);}close(){events.push('close');}},
     stateDisplay:{receive(state,accept){events.push(['state',state.seq]);accept(state);return true;},reset(){events.push('reset');}},
-    render:state=>events.push(['accept',state.seq]),showError:message=>events.push(message),activeJog:null,closeStaleConnection(){},
+    render:state=>events.push(['accept',state.seq]),showError:message=>events.push(message),activeJogs:new Map(),closeStaleConnection(){},
     window:{PipNcPrograms:{connected:()=>events.push('connected')},PipNcTouch:{acknowledged:()=>events.push('ack')},PipNcControlGate:{reply:()=>events.push('gate')}}});
   runInContext(source.slice(source.indexOf('function httpRequestTransport('),source.indexOf('function numeric(')),c);
   runInContext(connectionSource,c);
@@ -136,7 +137,7 @@ function receiptHarness(uiVersion=11,storage=new Map()){
   let time=0,id=0;const nodes=new Map(),sockets=[],events=[],frames=new Map(),timers=new Map(),queries=new Map();
   const c=createContext({location:{protocol:'http:',host:'fixture',reload:()=>events.push(['reload'])},observerOnly:true,document:{hidden:false},uiReloadRequired:false,readyMode:null,state:null,
     sessionStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
-    cancelQueuedBulkReads(){},socket:null,lastStateAt:0,controllerEpoch:null,performance:{now:()=>time},pending:new Map(),queries,httpCommands:new Map(),activeJog:null,
+    cancelQueuedBulkReads(){},socket:null,lastStateAt:0,controllerEpoch:null,performance:{now:()=>time},pending:new Map(),queries,httpCommands:new Map(),activeJogs:new Map(),
     setTimeout(fn,ms){const key=++id;timers.set(key,{fn,at:time+ms});return key;},clearTimeout:key=>timers.delete(key),
     $:key=>{if(!nodes.has(key))nodes.set(key,{classList:{remove(){}}});return nodes.get(key);},
     WebSocket:class{static OPEN=1;constructor(){this.readyState=1;sockets.push(this);}send(raw){events.push(['send',JSON.parse(raw)]);}close(){this.readyState=3;}},
@@ -262,7 +263,7 @@ test('the real socket acknowledges barrier states before paint and permits the t
 test('resynchronization blocks new command/request actions but preserves open-socket STOP and reads',async()=>{
   let fresh=true,open=true;const sent=[],errors=[];
   const c=createContext({stateDisplay:{syncing:()=>true},isFresh:()=>fresh,isConnected:()=>open,
-    state:{can_control:true},controllerEpoch:'A',commandId:0,pending:new Map(),queries:new Map(),diagnosticViews:{},
+    state:{can_control:true},activePage:'manual',controllerEpoch:'A',commandId:0,pending:new Map(),queries:new Map(),diagnosticViews:{},
     performance:{now:()=>1},setTimeout:()=>1,clearTimeout(){},showError:message=>errors.push(message),
     socket:{send:json=>sent.push(JSON.parse(json))},window:{}});
   runInContext(source.slice(source.indexOf('function command('),source.indexOf('function numeric(')),c);
@@ -278,7 +279,7 @@ test('resynchronization blocks new command/request actions but preserves open-so
 
 test('real state adoption updates faults and permissions immediately without painting historical positions',()=>{
   const events=[],nodes=new Map();
-  const c=createContext({controllerEpoch:'A',motionNotice:null,state:null,lastStateAt:0,activeJog:null,
+  const c=createContext({controllerEpoch:'A',motionNotice:null,state:null,lastStateAt:0,activeJogs:new Map(),
     syncDiagnosticView(){},diagnosticViews:{accept(){}},diagnosticViewMatches:()=>false,isFresh:()=>true,stateDisplay:{syncing:()=>false},
     readyMode:'simulation:A:5',socket:{readyState:1},WebSocket:{OPEN:1},performance:{now:()=>1},pending:new Map(),
     $:id=>{if(!nodes.has(id))nodes.set(id,{style:{},dataset:{},classList:{add(){},toggle(){}},setAttribute(){}});return nodes.get(id);},

@@ -96,8 +96,8 @@ static void examples(void){
 static void rejected_bounds(void){
     context="real example shifted outside box";size_t bytes;char *source=load("examples/haase-fullspeed-axes.nc",P4_PROGRAM_SOURCE_MAX,&bytes);
     P4MachineSettings m;P4ControlConfig c;P4ControlSnapshot s;fixture(&m,&c,&s,(double[3]){200,200,20});P4Program p={0};
-    CHECK(!p4_program_prepare_with_tools(&p,source,"below-Z",500,&m,&c,&s,true,100.,NULL,0));CHECK(!p.ready&&p.message.id==P4_MSG_CONTROL_SOFT_LIMIT);p4_program_dispose(&p);free(source);
+    CHECK(!p4_program_prepare_with_tools(&p,source,"below-Z",500,&m,&c,&s,true,100.,NULL,0));CHECK(!p.ready&&p.message.id==P4_MSG_STREAM_SOURCE_LIMIT&&p.message.axis==2);p4_program_dispose(&p);free(source);
     context="real sphere shifted outside box";source=load("examples/haase-sphere-burnin-100mm-1mm.nc",P4_PROGRAM_SOURCE_MAX,&bytes);fixture(&m,&c,&s,(double[3]){20,200,62.5});
-    CHECK(!p4_program_prepare_with_tools(&p,source,"outside-X",501,&m,&c,&s,true,100.,NULL,0));CHECK(!p.ready&&p.message.id==P4_MSG_CONTROL_SOFT_LIMIT);p4_program_dispose(&p);free(source);
+    CHECK(!p4_program_prepare_with_tools(&p,source,"outside-X",501,&m,&c,&s,true,100.,NULL,0));CHECK(!p.ready&&p.message.id==P4_MSG_STREAM_SOURCE_LIMIT&&p.message.axis==0);p4_program_dispose(&p);free(source);
 }
 int main(void){p4_program_set_yield(cooperative_yield);examples();rejected_bounds();p4_program_set_yield(NULL);printf("p4_examples: %u checks passed; preparation only, no motion/device\n",checks);return 0;}

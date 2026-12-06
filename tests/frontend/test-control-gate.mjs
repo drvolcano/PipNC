@@ -11,8 +11,10 @@ function harness(){
   setAttribute(key,value){this.attributes[key]=String(value);}append(...children){this.children.push(...children);}before(){}replaceWith(){}
   querySelector(selector){return this.children.find(node=>selector==='.'+node.className)??this.children.map(node=>node.querySelector(selector)).find(Boolean)??null;}
   addEventListener(type,callback){this.listeners.set(type,callback);}getBoundingClientRect(){return {left:0,top:0,width:180,height:50};}
+  contains(node){return this===node||this.children.some(child=>child.contains(node));}
+  closest(selector){return selector==='button'?this:null;}
   setPointerCapture(id){this.captured.add(id);}hasPointerCapture(id){return this.captured.has(id);}releasePointerCapture(id){this.captured.delete(id);this.emit('lostpointercapture',{pointerId:id});}
-  emit(type,values={}){this.listeners.get(type)?.({button:0,isPrimary:true,pointerId:1,clientX:20,clientY:20,preventDefault(){},...values});}
+  emit(type,values={}){let blocked=false;this.listeners.get(type)?.({button:0,isPrimary:true,pointerId:1,clientX:20,clientY:20,preventDefault(){blocked=true;},stopImmediatePropagation(){blocked=true;},...values});return blocked;}
  }
  const get=id=>{if(!nodes.has(id)){const n=new Node();n.id=id;}return nodes.get(id);};
  const programs=new Node();programs.className='program-shell';
@@ -77,6 +79,19 @@ test('program controls, acknowledgement and the fault hint share one slot beside
 });
 test('recovery still requires the deliberate control grant',()=>{const h=harness();h.update(false,true,false,true);assert.equal(h.get('recover').hidden,true);assert.equal(h.slider.hidden,false);assert.equal(h.get('stop').hidden,false);assert.equal(h.commands.length,0);});
 test('clearing recovery restores the original program controls',()=>{const h=harness();h.update(true,true,false,true);h.update(true,true,false,false);assert.equal(h.get('recover').hidden,true);assert.equal(h.programs.inert,false);assert.equal(h.programs.style.visibility,'');});
+test('native Quittieren follows its own event and permission for the entire press',()=>{
+ const h=harness(),controller={runtime:'esp32-p4',ui_version:12,epoch:'A',core_state:'STOP',core_ack_id:1,
+   permissions:{event_ack:{allowed:true},file_save:{allowed:true}}};
+ const view={can_control:true,controller},shell=h.get('control-shell'),recover=h.get('recover');
+ const update=()=>h.gate.update(view,{fresh:true,observerOnly:false});
+ const press=()=>shell.emit('pointerdown',{target:recover});
+ const release=()=>{shell.emit('pointerup',{target:recover});return shell.emit('click',{target:recover,detail:1});};
+ update();press();controller.permissions.file_save.allowed=false;update();assert.equal(release(),false);
+ press();controller.core_ack_id=2;update();assert.equal(release(),true);
+ press();controller.permissions.event_ack.allowed=false;update();controller.permissions.event_ack.allowed=true;update();assert.equal(release(),true);
+ press();controller.epoch='B';update();assert.equal(release(),true);
+ press();assert.equal(release(),false);
+});
 test('locking hides the common acknowledgement and keeps STOP available',()=>{
  const h=harness(),view={can_control:true,controller:{runtime:'esp32-p4',ui_version:12,epoch:'A',
    core_ack_id:42,core_ack_required_bits:2,permissions:{release_control:{allowed:true},take_control:{allowed:true}}}};

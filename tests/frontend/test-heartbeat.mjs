@@ -10,18 +10,28 @@ new Script(source);
 const body=source.slice(source.indexOf('function heartbeatInterval('),source.indexOf('function initializePages('));
 function harness(controller={}){
   let time=0,closes=0,ends=0,resumes=0;const timers=new Map(),sent=[],commands=[],errors=[];
-  const context=createContext({state:{controller},controllerEpoch:'epoch-A',activeJog:{token:'jog-A',button:{classList:{remove(){}}}},lastStateAt:0,uiReloadRequired:false,
-    performance:{now:()=>time},document:{hidden:false},WebSocket:{OPEN:1},pending:new Map(),
+  const context=createContext({state:{controller},controllerEpoch:'epoch-A',activeJogs:new Map([['X',{token:'jog-A',button:{classList:{remove(){}}}}]]),lastStateAt:0,uiReloadRequired:false,
+    performance:{now:()=>time},document:{hidden:false},WebSocket:{OPEN:1},pending:new Map(),statusError:null,motionNotice:null,
     socket:{readyState:1,send:json=>sent.push(JSON.parse(json)),close:()=>{closes++;}},
-    window:{PipNcTouch:{token:()=>context.touchToken??null,end:()=>{ends++;}}},
+    window:{PipNcTouch:{token:()=>context.touchToken??context.zToken??null,
+      tokens:()=>[context.touchToken??null,context.zToken??null],end:()=>{ends++;}}},
     stateDisplay:{resume:()=>{resumes++;}},
-    stopAll:scope=>{commands.push(['stop',{scope}]);context.activeJog=null;context.touchToken=null;ends++;},
+    stopAll:scope=>{commands.push(['stop',{scope}]);context.activeJogs.clear();context.touchToken=null;ends++;},
     setInterval:(fn,ms)=>{timers.set(ms,fn);return ms;},
-    endJog:()=>{context.activeJog=null;},showError:message=>errors.push(message),renderStatus(){},controls(){},command:(...args)=>commands.push(args)});
+    endJog:()=>{context.activeJogs.clear();},clearJogs:()=>{context.activeJogs.clear();},showError:message=>errors.push(message),renderStatus(){},renderDiagnostics(){},controls(){},command:(...args)=>commands.push(args)});
   runInContext(body,context);
   return {context,timers,sent,commands,errors,closes:()=>closes,ends:()=>ends,resumes:()=>resumes,
     tick(value){time=value;timers.get(50)();},housekeep(value){time=value;timers.get(200)();}};
 }
+test('transient feedback expires even when no controller state arrives',()=>{
+  const h=harness();let paints=0;
+  h.context.renderStatus=()=>paints++;
+  h.context.socket.readyState=3;h.context.statusError={expires:4000};h.context.motionNotice={expires:4000};
+  h.housekeep(3800);assert.equal(paints,0);
+  h.housekeep(4000);assert.equal(paints,1);
+  assert.equal(h.context.statusError,null);assert.equal(h.context.motionNotice,null);
+  h.housekeep(4200);assert.equal(paints,1);
+});
 
 test('only explicit valid ESP runtime metadata changes the Pi200ms default',()=>{
   const h=harness();assert.equal(h.context.heartbeatInterval(null),200);
@@ -39,21 +49,25 @@ test('Pi heartbeat remains200ms and existing expiry housekeeping remains200ms',(
   for(const time of [50,100,150])h.tick(time);assert.equal(h.sent.length,0);
   h.tick(200);for(const time of [250,300,350])h.tick(time);assert.equal(h.sent.length,1);
   h.tick(400);assert.equal(h.sent.length,2);assert.equal(h.closes(),0);
+  assert.deepEqual(h.sent[0],{type:'heartbeat',jog_token:'jog-A',touch_token:null,controller_epoch:'epoch-A'});
 });
 
 test('ESP50ms sends only the current epoch and gesture tokens, never a motion command',()=>{
-  const h=harness({runtime:'esp32-p4',heartbeat_ms:50});h.context.touchToken='touch-A';
-  for(const time of [50,100,150,200])h.tick(time);
-  assert.equal(h.sent.length,4);assert.deepEqual(h.sent[0],{type:'heartbeat',jog_token:'jog-A',touch_token:'touch-A',controller_epoch:'epoch-A'});
-  h.context.controllerEpoch='epoch-B';h.context.activeJog=null;h.context.touchToken=null;h.tick(250);
-  assert.deepEqual(h.sent.at(-1),{type:'heartbeat',jog_token:null,touch_token:null,controller_epoch:'epoch-B'});
+  const h=harness({runtime:'esp32-p4',heartbeat_ms:50});h.context.touchToken='touch-A';h.context.zToken='touch-Z';
+  h.context.activeJogs.set('Z',{token:'jog-Z'});
+  h.tick(50);h.context.activeJogs.delete('X');
+  for(const time of [100,150,200])h.tick(time);
+  assert.equal(h.sent.length,4);assert.deepEqual(h.sent[0],{type:'heartbeat',jog_tokens:['jog-A',null,'jog-Z'],touch_tokens:['touch-A','touch-Z'],controller_epoch:'epoch-A'});
+  assert.deepEqual(h.sent[1].jog_tokens,[null,null,'jog-Z']);
+  h.context.controllerEpoch='epoch-B';h.context.activeJogs.clear();h.context.touchToken=h.context.zToken=null;h.tick(250);
+  assert.deepEqual(h.sent.at(-1),{type:'heartbeat',jog_tokens:[null,null,null],touch_tokens:[null,null],controller_epoch:'epoch-B'});
   assert.deepEqual(h.commands,[]);
 });
 test('an owned motion lock keeps HOME and program leases alive without starting or stopping an actor',()=>{
   for(const operation of ['home','program']){
-    const h=harness({runtime:'esp32-p4',heartbeat_ms:50,motion_locked:true});h.context.state.can_control=true;h.context.state.operation=operation;h.context.activeJog=null;
+    const h=harness({runtime:'esp32-p4',heartbeat_ms:50,motion_locked:true});h.context.state.can_control=true;h.context.state.operation=operation;h.context.activeJogs.clear();
     for(const time of [50,100,150,200])h.tick(time);
-    assert.equal(h.sent.length,4);assert.ok(h.sent.every(message=>message.type==='heartbeat'&&message.jog_token===null));assert.equal(h.closes(),0);assert.deepEqual(h.commands,[]);
+    assert.equal(h.sent.length,4);assert.ok(h.sent.every(message=>message.type==='heartbeat'&&message.jog_tokens.every(token=>token===null)));assert.equal(h.closes(),0);assert.deepEqual(h.commands,[]);
   }
 });
 
@@ -65,14 +79,14 @@ test('timer stalls and metadata changes do not replay a heartbeat backlog',()=>{
 
 test('hidden pages and closed sockets do not send or resume old gesture intent',()=>{
   const h=harness({runtime:'esp32-p4',heartbeat_ms:50});h.context.document.hidden=true;h.tick(50);h.tick(100);assert.equal(h.sent.length,0);
-  h.context.document.hidden=false;h.context.activeJog=null;h.tick(150);assert.equal(h.sent.length,1);assert.equal(h.sent[0].jog_token,null);
+  h.context.document.hidden=false;h.context.activeJogs.clear();h.tick(150);assert.equal(h.sent.length,1);assert.deepEqual(h.sent[0].jog_tokens,[null,null,null]);
   h.context.socket.readyState=3;h.tick(200);h.tick(300);assert.equal(h.sent.length,1);
   h.context.socket.readyState=1;h.tick(350);assert.equal(h.sent.length,2);assert.deepEqual(h.commands,[]);
 });
 
 test('stale connection still closes through the original housekeeping guard',()=>{
   const h=harness({runtime:'esp32-p4',heartbeat_ms:50});h.context.lastStateAt=1;h.housekeep(1201);
-  assert.equal(h.closes(),1);assert.equal(h.ends(),1);assert.equal(h.context.activeJog,null);
+  assert.equal(h.closes(),1);assert.equal(h.ends(),1);assert.equal(h.context.activeJogs.size,0);
   assert.deepEqual(h.errors,[],'the canonical disconnected status is not duplicated by a second persistent stale-error record');
 });
 
@@ -84,17 +98,20 @@ test('ESP state gap ends manual input without renewing it or immediately reconne
   assert.equal(h.closes(),0);assert.equal(h.sent.length,1);assert.equal(h.ends(),1);assert.equal(h.resumes(),1);
   assert.deepEqual(h.commands,[['stop',{scope:'manual'}]]);
   h.context.lastStateAt=410;h.tick(450);
-  assert.deepEqual(h.sent.at(-1),{type:'heartbeat',jog_token:null,touch_token:null,controller_epoch:'epoch-A'});
+  assert.deepEqual(h.sent.at(-1),{type:'heartbeat',jog_tokens:[null,null,null],touch_tokens:[null,null],controller_epoch:'epoch-A'});
   h.tick(1409);assert.equal(h.closes(),0);h.tick(1410);assert.equal(h.closes(),1);
   const pi=harness({runtime:'linux',fresh_ms:250});pi.context.lastStateAt=1;pi.housekeep(999);assert.equal(pi.closes(),0);pi.housekeep(1002);assert.equal(pi.closes(),1);
 });
 
 test('an expired delta ACK affects only the matching contact',()=>{
-  const h=harness({runtime:'esp32-p4'});h.context.touchToken='current';
+  const h=harness({runtime:'esp32-p4'});h.context.touchToken='current';h.context.zToken='current-Z';
+  const canceled=[];
+  h.context.window.PipNcTouch.cancelToken=token=>{canceled.push(token);if(token==='current-Z')h.context.zToken=null;return true;};
   h.context.pending.set(1,{at:1,touchToken:'previous'});
-  h.housekeep(2201);assert.equal(h.closes(),0);assert.deepEqual(h.commands,[]);
-  h.context.pending.set(2,{at:1,touchToken:'current'});
-  h.housekeep(2301);assert.deepEqual(h.commands,[['stop',{scope:'manual'}]]);
+  h.housekeep(2201);assert.equal(h.closes(),0);assert.deepEqual(canceled,[]);
+  h.context.pending.set(2,{at:1,touchToken:'current-Z'});
+  h.housekeep(2301);assert.deepEqual(canceled,['current-Z']);assert.deepEqual(h.commands,[]);
+  assert.equal(h.context.touchToken,'current');
   assert.equal(h.closes(),0);assert.equal(h.context.pending.size,0);
 });
 test('a late arriving state cuts off the old contact even if the heartbeat timer was stalled',()=>{

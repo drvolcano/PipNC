@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 typedef struct {
     const char *route;
@@ -22,6 +23,7 @@ typedef struct {
  * On false, out is zeroed. Returned slices/strings remain valid for firmware life. */
 bool p4_assets_find(const char *uri, bool accept_gzip, P4Asset *out);
 size_t p4_assets_count(void);
+const uint8_t *p4_assets_version(void);
 const char *p4_assets_source_sha256(void);
 const char *p4_assets_payload_sha256(void);
 

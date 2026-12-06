@@ -91,16 +91,18 @@ static LifecycleAdmission lifecycle;
 static BusService bus_service;
 static uint32_t lifecycle_highwater,shadow_revision,shadow_worker_revision,shadow_detached_revision;
 static bool shadow_preparing;
-static char owner_token[33];
+static char owner_token[33],override_owner[33];
 static uint64_t owner_until,client_sequence,request_sequence,command_id,controller_epoch;
-static uint64_t preparation_generation;
+static uint64_t preparation_generation,program_generation;
+static uint64_t override_epoch,override_id,override_generation,override_revision;
+static double override_percent;
 static P4Stream *published_stream;
 static bool override_begin_pending,program_producer_active,boot_autostart_pending,reconfigure_pending;
 static ProgramClaim program_claim;
 static struct {bool handed_off;} program;
 static P4ControlRequest active_request,pending_request,event_ack_request;
 static bool have_request,request_pending,event_ack_pending;
-static bool touch_input_limited;static uint64_t touch_input_until_us;
+static bool touch_input_limited;static uint64_t touch_input_until_us,touch_jog_until_us[3];
 static atomic_uint stop_requested;
 static atomic_uint alarm_max_lateness;
 static uint32_t p4_raw_drops(void){return 0;}
@@ -121,6 +123,7 @@ static int xTaskCreatePinnedToCore(void(*fn)(void*),const char *name,unsigned st
     (void)name;(void)handle;CHECK(fn==shadow_prepare_task&&stack>=4096&&priority>0&&core==0);task_argument=arg;tasks++;return create_fail?0:pdPASS;
 }
 static int xQueueSend(void *queue,const void *item,unsigned wait){CHECK(queue==commands&&item&&wait==0);last_queued=*(const LifecycleCommand*)item;queued++;if(queue_hook)queue_hook();return queue_fail?0:pdTRUE;}
+static P4MachineSettings machine;
 '''
 
 
@@ -132,7 +135,7 @@ static void reset(void){
     state.stored_limits_revision=1;state.master=(P4MasterSnapshot){.state=P4_MASTER_OPERATIONAL,.opened=true,.mapped=true,.inputs_valid=true,.di_valid=true,.digital_inputs=3,.link_up=true,.last_wkc=P4_MASTER_EXPECTED_WKC,.aggregate_al_state=8,.sample_time_us=1000000};
     state.control.configured=true;state.control.epoch=7;state.control.sample_us=1000000;state.control.limits_revision=1;owner_token[0]=token[0]=error.id=0;
     owner_until=client_sequence=request_sequence=0;command_id=20;controller_epoch=7;
-    have_request=request_pending=event_ack_pending=false;touch_input_limited=false;touch_input_until_us=0;atomic_store(&stop_requested,false);
+    have_request=request_pending=event_ack_pending=false;clear_touch_input_locked();atomic_store(&stop_requested,false);
     bus_service=(BusService){.armed=true,.revision=1,.next_event_id=2};
     preparation_generation=0;published_stream=NULL;override_begin_pending=program_producer_active=reconfigure_pending=false;
     active_request=(P4ControlRequest){0};pending_request=(P4ControlRequest){0};event_ack_request=(P4ControlRequest){0};
@@ -381,13 +384,13 @@ static void touch_deadline_case(void){
     CHECK(p4_runtime_touch_control(token,1,&r,until,&id,&error));
     CHECK(id==21&&touch_input_limited&&touch_input_until_us==until&&active_request.velocity_mm_s==5.);
     mock_now+=50000;CHECK(renew());CHECK(touch_input_until_us==until&&active_request.velocity_mm_s==5.);
-    touch_input_brake();CHECK(active_request.velocity_mm_s==5.);
+    expire_manual_locked((uint64_t)mock_now);CHECK(active_request.velocity_mm_s==5.);
     /* The full raw input lifetime is available. CPU1 brakes at expiry. */
-    mock_now+=49999;touch_input_brake();CHECK(active_request.velocity_mm_s==5.);
-    mock_now++;uint64_t previous=request_sequence;touch_input_brake();
+    mock_now+=49999;expire_manual_locked((uint64_t)mock_now);CHECK(active_request.velocity_mm_s==5.);
+    mock_now++;uint64_t previous=request_sequence;expire_manual_locked((uint64_t)mock_now);
     CHECK(active_request.id==id&&active_request.velocity_mm_s==0.&&pending_request.velocity_mm_s==0.&&request_pending);
     CHECK(request_sequence==previous+1&&!touch_input_limited&&!touch_input_until_us);
-    touch_input_brake();CHECK(request_sequence==previous+1);CHECK(renew()&&active_request.velocity_mm_s==0.);
+    expire_manual_locked((uint64_t)mock_now);CHECK(request_sequence==previous+1);CHECK(renew()&&active_request.velocity_mm_s==0.);
     /* A fresh grant cannot re-arm an already released native ID. */
     r.id=id;state.control.sample_us=(uint64_t)mock_now;
     CHECK(!p4_runtime_touch_control(token,client_sequence+1,&r,(uint64_t)mock_now+100000,&id,&error));
@@ -396,11 +399,11 @@ static void touch_deadline_case(void){
     /* The runtime deadline applies even when the UI/CPU0 is entirely stalled. */
     reset();acquire();r=choice(P4_CONTROL_VELOCITY);until=(uint64_t)mock_now+100000;
     CHECK(p4_runtime_touch_control(token,1,&r,until,&id,&error));
-    mock_now+=200000;touch_input_brake();CHECK(active_request.velocity_mm_s==0.&&active_request.id==id);
+    mock_now+=200000;expire_manual_locked((uint64_t)mock_now);CHECK(active_request.velocity_mm_s==0.&&active_request.id==id);
     CHECK(active_request.deadline_us==(uint64_t)mock_now+240000);
     reset();acquire();r=choice(P4_CONTROL_VELOCITY);until=(uint64_t)mock_now+20000;
     CHECK(p4_runtime_touch_control(token,1,&r,until,&id,&error)&&active_request.velocity_mm_s==5.);
-    mock_now+=20000;touch_input_brake();CHECK(active_request.velocity_mm_s==0.);
+    mock_now+=20000;expire_manual_locked((uint64_t)mock_now);CHECK(active_request.velocity_mm_s==0.);
 }
 static void handwheel_lease_case(void){
     reset();acquire();
@@ -410,9 +413,9 @@ static void handwheel_lease_case(void){
     CHECK(p4_runtime_touch_control(token,1,&r,until,&id,&error)&&p4_wheel_armed(&active_request));
     CHECK(id==21&&!touch_input_limited&&active_request.wheel_input_until_us==until);
     uint64_t update=active_request.wheel_update;
-    mock_now+=120000;touch_input_brake();CHECK(active_request.wheel_action==P4_WHEEL_TRACK);
+    mock_now+=120000;expire_manual_locked((uint64_t)mock_now);CHECK(active_request.wheel_action==P4_WHEEL_TRACK);
     CHECK(renew()&&active_request.wheel_update==update&&active_request.deadline_us==(uint64_t)mock_now+240000);
-    mock_now+=210000;touch_input_brake();
+    mock_now+=210000;expire_manual_locked((uint64_t)mock_now);
     CHECK(active_request.wheel_action==P4_WHEEL_BRAKE&&active_request.id==id&&request_pending);
     r.id=id;state.control.sample_us=(uint64_t)mock_now;
     CHECK(!p4_runtime_touch_control(token,client_sequence+1,&r,(uint64_t)mock_now+100000,&id,&error));
@@ -424,9 +427,97 @@ static void handwheel_lease_case(void){
     p4_runtime_release(token);
     CHECK(active_request.wheel_action==P4_WHEEL_BRAKE&&!p4_runtime_owned(token));
 }
+static void vector_hold(void){
+    state.control.mode=P4_CONTROL_HOLD;state.control.reference_mask=state.control.enable_mask=7;
+    for(unsigned a=0;a<3;a++){
+        machine.axis[a].max_speed=10.;
+        state.control.output.control[a]=state.master.outputs[1+8*a+4]=5;
+    }
+}
+static void vector_jog_case(void){
+    reset();acquire();vector_hold();
+    P4ControlRequest r={.epoch=7,.mode=P4_CONTROL_JOG,.axis=-1,.jog_velocity_mm_s={4.,0.,0.}};
+    uint64_t id;
+    CHECK(p4_runtime_jog_control(token,1,&r,&id,&error)&&id==21&&request_pending);
+    request_pending=false; /* CPU1 popped the vector, but HOLD is still the published snapshot. */
+    P4ControlRequest move=choice(P4_CONTROL_ABSOLUTE);
+    CHECK(jog_in_progress_locked()&&!operator_stop_can_hold_locked((uint64_t)mock_now)&&!send(&move));
+    r.jog_velocity_mm_s[1]=-5.;
+    CHECK(p4_runtime_jog_control(token,client_sequence+1,&r,&id,&error)&&id==22);
+    CHECK(active_request.jog_velocity_mm_s[0]==4.&&active_request.jog_velocity_mm_s[1]==-5.);
+    state.control.mode=P4_CONTROL_JOG;state.control.jog_mask=3;state.control.command_id=id;
+    request_pending=false;
+    r.jog_velocity_mm_s[0]=0.;
+    CHECK(p4_runtime_jog_control(token,client_sequence+1,&r,&id,&error)&&id==23&&active_request.jog_velocity_mm_s[1]==-5.);
+    r.jog_velocity_mm_s[0]=-4.;
+    CHECK(!p4_runtime_jog_control(token,client_sequence+1,&r,&id,&error)); /* X still decelerates. */
+    state.control.jog_mask=2;state.control.command_id=23;
+    CHECK(p4_runtime_jog_control(token,client_sequence+1,&r,&id,&error)&&id==24);
+    p4_runtime_release(token);
+    CHECK(active_request.mode==P4_CONTROL_JOG&&active_request.id==25&&
+          !manual_request_driving(&active_request)&&!p4_runtime_owned(token));
+
+    reset();acquire();vector_hold();
+    CHECK(p4_runtime_jog_control(token,1,&r,&id,&error));
+    mock_now+=211000;CHECK(renew()); /* A late heartbeat cannot renew the drive vector. */
+    CHECK(active_request.mode==P4_CONTROL_JOG&&active_request.id>id&&!manual_request_driving(&active_request));
+    CHECK(renew()&&!manual_request_driving(&active_request));
+}
+static void vector_touch_case(void){
+    reset();acquire();vector_hold();
+    P4ControlRequest r={.epoch=7,.mode=P4_CONTROL_JOG,.axis=-1,.jog_touch=true,.jog_velocity_mm_s={4.,5.,0.}};
+    uint64_t id;CHECK(!send(&r)); /* The short touch lease is mandatory. */
+    r.jog_velocity_mm_s[2]=1.;
+    CHECK(!p4_runtime_touch_control(token,client_sequence+1,&r,(uint64_t)mock_now+100000,&id,&error));
+    r.jog_velocity_mm_s[2]=0.;
+    const uint64_t deadline=(uint64_t)mock_now+100000;
+    CHECK(p4_runtime_touch_control(token,client_sequence+1,&r,deadline,&id,&error)&&id==21);
+    CHECK(touch_input_limited&&touch_input_until_us==deadline);
+    state.control.mode=P4_CONTROL_JOG;state.control.jog_touch=true;state.control.jog_mask=3;state.control.command_id=id;
+    r.jog_touch=false;CHECK(!send(&r)); /* A MAN press cannot replace the active XY grip. */
+    mock_now+=50000;CHECK(renew()&&touch_input_until_us==deadline);
+    mock_now+=50000;expire_manual_locked((uint64_t)mock_now);
+    CHECK(active_request.jog_touch&&active_request.id>id&&!manual_request_driving(&active_request));
+    CHECK(renew()&&!manual_request_driving(&active_request));
+
+    reset();acquire();vector_hold();
+    r.jog_touch=true;r.jog_velocity_mm_s[1]=0.;
+    CHECK(p4_runtime_touch_control(token,1,&r,(uint64_t)mock_now+100000,&id,&error));
+    state.control.mode=P4_CONTROL_JOG;state.control.jog_touch=true;state.control.jog_mask=1;state.control.command_id=id;
+    state.control.jog_touch_hold_pending=2;state.master.outputs[1+8+4]=1;
+    r.jog_velocity_mm_s[1]=5.;
+    CHECK(p4_runtime_touch_control(token,2,&r,(uint64_t)mock_now+100000,&id,&error)&&id==22);
+}
+static void touch_pads_lease_case(void){
+    reset();acquire();vector_hold();
+    P4ControlRequest r={.epoch=7,.mode=P4_CONTROL_JOG,.axis=-1,.jog_touch=true,.jog_velocity_mm_s={4.,5.,-3.}};
+    uint64_t id;
+    uint64_t until[3]={(uint64_t)mock_now+20000,(uint64_t)mock_now+30000,(uint64_t)mock_now+50000};
+    CHECK(p4_runtime_touch_jog_control(token,1,&r,until,&id,&error)&&id==21);
+    CHECK(memcmp(until,touch_jog_until_us,sizeof(until))==0);
+    state.control.mode=P4_CONTROL_JOG;state.control.jog_touch=true;state.control.jog_mask=7;state.control.command_id=id;
+    mock_now+=20000;
+    CHECK(renew()&&active_request.id>id&&active_request.jog_velocity_mm_s[0]==0.);
+    CHECK(active_request.jog_velocity_mm_s[1]==5.&&active_request.jog_velocity_mm_s[2]==-3.);
+    CHECK(!touch_jog_until_us[0]&&touch_jog_until_us[1]==until[1]&&touch_jog_until_us[2]==until[2]);
+    /* A fresh Z sample can race the timeout of a cached sphere component. */
+    until[2]=(uint64_t)mock_now+90000;
+    state.master.sample_time_us=state.control.sample_us=(uint64_t)mock_now;
+    CHECK(p4_runtime_touch_jog_control(token,client_sequence+1,&r,until,&id,&error));
+    CHECK(!active_request.jog_velocity_mm_s[0]&&active_request.jog_velocity_mm_s[2]==-3.&&touch_jog_until_us[2]==until[2]);
+    until[2]=(uint64_t)mock_now+100001;
+    CHECK(!p4_runtime_touch_jog_control(token,client_sequence+1,&r,until,&id,&error)&&active_request.id==id);
+    mock_now+=10000;expire_manual_locked((uint64_t)mock_now);
+    CHECK(active_request.id>id&&!active_request.jog_velocity_mm_s[1]&&active_request.jog_velocity_mm_s[2]==-3.);
+    p4_runtime_release(token);
+    CHECK(!manual_request_driving(&active_request)&&!touch_jog_until_us[2]);
+}
 int main(int argc,char **argv){
     CHECK(argc==2);
-    if(!strcmp(argv[1],"maintenance"))maintenance_claim_case();
+    if(!strcmp(argv[1],"vector-jog"))vector_jog_case();
+    else if(!strcmp(argv[1],"vector-touch"))vector_touch_case();
+    else if(!strcmp(argv[1],"touch-pads-lease"))touch_pads_lease_case();
+    else if(!strcmp(argv[1],"maintenance"))maintenance_claim_case();
     else if(!strcmp(argv[1],"owner"))owner_case();else if(!strcmp(argv[1],"acquire-epoch"))acquire_epoch_case();else if(!strcmp(argv[1],"expired-owner"))expired_owner_case();
     else if(!strcmp(argv[1],"ids"))id_case();else if(!strcmp(argv[1],"sequence-epoch"))sequence_epoch_case();
     else if(!strcmp(argv[1],"payload-deadline"))payload_deadline_case();else if(!strcmp(argv[1],"release-stop"))release_stop_case();
@@ -440,6 +531,10 @@ int main(int argc,char **argv){
 
 
 class RuntimeBroker(unittest.TestCase):
+    def test_parallel_jog_vector(self): self.run_case("vector-jog")
+    def test_touch_vector_keeps_the_raw_deadline(self): self.run_case("vector-touch")
+    def test_touch_axes_expire_independently_across_heartbeat_and_new_samples(self): self.run_case("touch-pads-lease")
+
     @classmethod
     def setUpClass(cls):
         cls.temporary = tempfile.TemporaryDirectory(prefix="pipnc-p4-broker-")
@@ -447,7 +542,7 @@ class RuntimeBroker(unittest.TestCase):
         cls.directory = Path(cls.temporary.name)
         source = MAIN.read_text()
         bodies = []
-        for name in ("program_invalidate_locked", "brake_manual_locked", "detach_owner_locked", "operator_stop_can_hold_locked", "request_stop_with_maintenance_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_stop", "p4_runtime_command", "p4_runtime_owned_command", "token_matches", "p4_runtime_owned", "runtime_acquire", "p4_runtime_acquire", "p4_runtime_acquire_checked", "master_drive_error", "core_bus_healthy_locked", "core_event_bit", "core_status_bits_locked", "automatic_service_pending_locked", "service_owner_allowed_locked", "maintenance_available_locked", "p4_runtime_snapshot", "p4_runtime_ack_event", "p4_runtime_release", "runtime_control_input", "p4_runtime_control", "p4_runtime_touch_control", "touch_input_brake"):
+        for name in ("manual_velocity_request", "manual_request_driving", "jog_in_progress_locked", "jog_request_allowed_locked", "p4_runtime_jog_control", "program_invalidate_locked", "clear_touch_input_locked", "brake_manual_locked", "expire_manual_locked", "detach_owner_locked", "operator_stop_can_hold_locked", "request_stop_with_maintenance_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_stop", "p4_runtime_command", "p4_runtime_owned_command", "token_matches", "p4_runtime_owned", "runtime_acquire", "p4_runtime_acquire", "p4_runtime_acquire_checked", "master_drive_error", "core_bus_healthy_locked", "core_event_bit", "core_status_bits_locked", "automatic_service_pending_locked", "service_owner_allowed_locked", "maintenance_available_locked", "p4_runtime_snapshot", "p4_runtime_ack_event", "p4_runtime_release", "runtime_control_input", "p4_runtime_control", "p4_runtime_touch_control", "p4_runtime_touch_jog_control"):
             body = function(source, name)
             # Source text is inserted unchanged, including its original signature.
             bodies.append(body)

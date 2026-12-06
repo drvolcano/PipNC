@@ -137,5 +137,7 @@ test('SD/local file adoption shares the original import context, never compiles 
     assert.equal(f.c.canLoadFile(),false);assert.throws(()=>f.c.loadFile({name:'new.nc',source:'G1 X1'}));assert.equal(f.node('gcode-source').value,'(Existing draft)');
   }
   const tooLarge=harness();assert.throws(()=>tooLarge.c.loadFile({name:'large.nc',source:'ä'.repeat(262145)}),/512 KiB/);
-  assert.match(source,/<button id="gcode-import">Importieren<\/button>/);assert.match(source,/<button id="gcode-download">Exportieren<\/button>/);
+  const fileButtons=source.match(/<div class="gcode-file-tools">(.*?)<\/div>/)?.[1];
+  assert.deepEqual([...fileButtons.matchAll(/<button id="([^"]+)"/g)].map(match=>match[1]),['gcode-import','gcode-download']);
+  assert.match(source,/<button id="gcode-compile">Bahn prüfen<\/button>/);
 });

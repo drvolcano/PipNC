@@ -6,6 +6,7 @@
 #include "p4_ui_commands.h"
 #include "p4_ui_queries.h"
 #include "p4_ui_state.h"
+#include "p4_hmi.h"
 #include "p4_ui_program.h"
 #include "../../backend/programs.h"
 #include "esp_heap_caps.h"
@@ -39,12 +40,12 @@ typedef struct {
     char query_token[33];
     uint64_t sequence,last_sent_us,retry_state_after_us;
     uint64_t pending_state_sequence,pending_state_epoch,acked_state_sequence,acked_state_epoch;
-    uint64_t acked_state_us;
+    uint64_t acked_state_us,hello_epoch;
     uint32_t public_id,requested_ui_version;
     char ip[P4_UI_CONNECTION_IP_BYTES],user_agent[P4_UI_CONNECTION_AGENT_BYTES];
     unsigned generation,references;
     int socket;
-    bool active,send_failed,reload_state_sent;
+    bool active,send_failed,reload_state_sent,hmi,hello_sent;
 } UiClient;
 static UiClient *clients;
 static httpd_handle_t ui_server;
@@ -170,9 +171,14 @@ static bool accept_state_ack(UiClient *client,const cJSON *message){
     }
     portEXIT_CRITICAL(&ui_lock);return accepted;
 }
+static bool hello_needed(const UiClient *client){
+    return client->hmi&&!client->session.ready&&(!client->hello_sent||client->hello_epoch!=client->session.epoch||
+        (client->session.ui_version_mismatch&&!client->reload_state_sent));
+}
 static bool state_eligible(const UiClient *client,uint64_t now,uint64_t interval){
     return client->active&&!client->send_failed&&now>=client->retry_state_after_us&&now-client->last_sent_us>=interval&&
-        (!client->pending_state_sequence||(client->session.ui_version_mismatch&&!client->reload_state_sent));
+        (client->hmi&&!client->session.ready?hello_needed(client):
+         !client->pending_state_sequence||(client->session.ui_version_mismatch&&!client->reload_state_sent));
 }
 static void random_token(char out[33]){uint8_t value[16];esp_fill_random(value,sizeof(value));for(unsigned i=0;i<16;i++)snprintf(out+2*i,3,"%02x",value[i]);}
 static bool valid_token(const char *s){if(!s||strlen(s)!=32)return false;for(unsigned i=0;i<32;i++)if(!strchr("0123456789abcdef",s[i]))return false;return true;}
@@ -334,7 +340,7 @@ static bool send_ws_text(UiClient *client,const char *text,size_t size,P4UiMessa
     ws_header(packet,size);if(size)memcpy(packet+header,text,size);
     bool result=send_ws_packet(client,packet,size+header,kind);heap_caps_free(packet);return result;
 }
-static bool send_ws(UiClient *client,cJSON *message){
+static bool send_ws_image(UiClient *client,cJSON *message,const P4HmiStatus *status){
     if(!client||!client->active||client->send_failed){cJSON_Delete(message);return false;}
     if(!message){client->send_failed=true;diagnostic(P4_UI_REASON_SERIALIZE,0,true);httpd_sess_trigger_close(ui_server,client->socket);return false;}
     const char *type=string(message,"type");
@@ -342,11 +348,27 @@ static bool send_ws(UiClient *client,cJSON *message){
         same(type,"error")?P4_UI_MESSAGE_ERROR:same(type,"result")?P4_UI_MESSAGE_RESULT:P4_UI_MESSAGE_UNKNOWN;
     int64_t began=esp_timer_get_time();
     size_t size=0;char *payload=(char*)ws_scratch+UI_SEND_HEADER;
-    if(native_program_json_write_precise(message,payload,UI_SEND_BYTES,&size)){
+    bool formatted=client->hmi?(size=p4_hmi_encode((uint8_t*)payload,UI_SEND_BYTES,message,status))!=0:
+        native_program_json_write_precise(message,payload,UI_SEND_BYTES,&size);
+    if(formatted){
         diagnostic_time(&ui_diagnostics.format_last_us,&ui_diagnostics.format_max_us,began);
         cJSON_Delete(message);
         size_t header=ws_header(NULL,size);unsigned char *packet=ws_scratch+UI_SEND_HEADER-header;
-        ws_header(packet,size);return send_ws_packet(client,packet,size+header,kind);
+        ws_header(packet,size);if(client->hmi)packet[0]=0x82;
+        return send_ws_packet(client,packet,size+header,kind);
+    }
+    if(client->hmi){
+        size=p4_hmi_encode(NULL,UI_RPC_MAX,message,status);
+        const size_t h=ws_header(NULL,size);
+        uint8_t *packet=size?heap_caps_malloc(h+size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT):NULL;
+        const bool ok=packet&&p4_hmi_encode(packet+h,size,message,status)==size;
+        cJSON_Delete(message);
+        diagnostic_time(&ui_diagnostics.format_last_us,&ui_diagnostics.format_max_us,began);
+        if(ok){ws_header(packet,size);packet[0]=0x82;}
+        const bool sent=ok&&send_ws_packet(client,packet,size+h,kind);
+        heap_caps_free(packet);
+        if(!ok){client->send_failed=true;diagnostic(P4_UI_REASON_SERIALIZE,0,true);httpd_sess_trigger_close(ui_server,client->socket);}
+        return sent;
     }
     /* Preserve UI_RPC_MAX and the same precise formatter for rare replies
      * larger than the scratch capacity; never send the failed partial buffer. */
@@ -354,6 +376,20 @@ static bool send_ws(UiClient *client,cJSON *message){
     diagnostic_time(&ui_diagnostics.format_last_us,&ui_diagnostics.format_max_us,began);
     cJSON_Delete(message);if(!raw){client->send_failed=true;diagnostic(P4_UI_REASON_SERIALIZE,0,true);ESP_LOGW("PipNC-UI","WS state/reply serialization failed");httpd_sess_trigger_close(ui_server,client->socket);return false;}
     bool result=send_ws_text(client,raw,strlen(raw),kind);cJSON_free(raw);return result;
+}
+static bool send_ws(UiClient *client,cJSON *message){return send_ws_image(client,message,NULL);}
+static bool send_hmi_hello(UiClient *client,uint64_t now){
+    uint8_t packet[15];
+    ws_header(packet,13);packet[0]=0x82;
+    p4_hmi_header(packet+2,P4_HMI_HELLO);
+    p4_hmi_put(packet+6,client->session.epoch,8);
+    packet[14]=client->session.ui_version_mismatch;
+    if(!send_ws_packet(client,packet,sizeof(packet),P4_UI_MESSAGE_UNKNOWN))return false;
+    portENTER_CRITICAL(&ui_lock);
+    client->hello_sent=true;client->hello_epoch=client->session.epoch;client->last_sent_us=now;
+    client->pending_state_sequence=0;client->reload_state_sent=client->session.ui_version_mismatch;
+    portEXIT_CRITICAL(&ui_lock);
+    return true;
 }
 static void client_free(void *context){
     UiClient *client=context;if(!client)return;
@@ -366,7 +402,7 @@ static void client_free(void *context){
 static bool submit_native(const char *token,uint64_t epoch,const P4ControlRequest *request,PipNcDiagnostic *error){
     bool result=false;portENTER_CRITICAL(&ui_lock);
     for(unsigned i=0;i<UI_CLIENTS;i++)if(clients[i].active&&clients[i].session.epoch==epoch&&same(clients[i].session.owner_token,token)){
-        if(clients[i].session.manual.kind!=P4_UI_MANUAL_NONE)
+        if(p4_ui_manual_busy(&clients[i].session))
             pipnc_diagnostic_fail(error,PIPNC_DIAG_UI_TRANSPORT_22200);
         else result=p4_runtime_control(token,++clients[i].session.broker_sequence,request,false,false,error);
         break;
@@ -391,14 +427,24 @@ static void pump_work(void *unused){
         unsigned i=(next_client+n)%UI_CLIENTS;
         if(state_eligible(&clients[i],now,100000)){selected=&clients[i];next_client=(i+1)%UI_CLIENTS;break;}
     }
-    if(selected&&have_machine){
+    if(selected&&hello_needed(selected)){
+        send_hmi_hello(selected,now);
+    }else if(selected&&have_machine){
         unsigned generation=selected->generation;uint64_t view_id=selected->session.view_id;
         int64_t began=esp_timer_get_time();
         P4UiConnections connections;const bool core=selected->session.view==P4_UI_VIEW_CORE;
         if(core)p4_ui_connections_snapshot(&connections);
-        cJSON *message=p4_ui_state_with_connections(&snapshot,&machine,&selected->session,++selected->sequence,now,selected->query_token,core?&connections:NULL);
+        P4HmiStatus image;const uint64_t sequence=++selected->sequence;
+        cJSON *message=selected->hmi?p4_ui_hmi_state(&snapshot,&machine,&selected->session,sequence,now,selected->query_token,core?&connections:NULL,&image):
+            p4_ui_state_with_connections(&snapshot,&machine,&selected->session,sequence,now,selected->query_token,core?&connections:NULL);
         if(message){
-            if(!p4_ui_program_project(cJSON_GetObjectItemCaseSensitive(message,"program"),&selected->session)){cJSON_Delete(message);message=NULL;}
+            cJSON *program=cJSON_GetObjectItemCaseSensitive(message,"program");
+            if(!p4_ui_program_project(program,&selected->session)){cJSON_Delete(message);message=NULL;}
+            else if(selected->hmi){
+                const cJSON *progress=field(program,"progress_percent");
+                image.bytes[P4_HMI_PROGRESS]=cJSON_IsNumber(progress)?(uint8_t)progress->valuedouble:UINT8_MAX;
+                cJSON_DeleteItemFromObjectCaseSensitive(program,"progress_percent");
+            }
             if(message&&selected->session.authenticated&&!selected->session.observer&&selected->session.ready){
                 uint8_t random[16];char ticket[33];esp_fill_random(random,sizeof(random));
                 portENTER_CRITICAL(&ui_lock);p4_ui_commands_grant(&selected->session,random,now,ticket);portEXIT_CRITICAL(&ui_lock);
@@ -408,7 +454,7 @@ static void pump_work(void *unused){
                 }
             }
             diagnostic_time(&ui_diagnostics.build_last_us,&ui_diagnostics.build_max_us,began);
-            if(send_ws(selected,message)){
+            if(send_ws_image(selected,message,selected->hmi?&image:NULL)){
                 /* Only one state may enter TCP before the browser confirms
                  * receipt. Build the next snapshot later, never retain a FIFO.
                  * A mismatched old GUI gets one terminal reload notice. */
@@ -452,8 +498,9 @@ esp_err_t p4_ui_start(httpd_handle_t server){
     return ESP_OK;
 }
 static esp_err_t rpc_status_error(httpd_req_t *r,const char *status,PipNcDiagnostic error);
+static bool hmi_uri(const char *uri){return same(uri,"/ws?hmi=1")||same(uri,"/ws?hmi=1&observe=1");}
 esp_err_t p4_ui_ws_pre_handshake(httpd_req_t *r){
-    if(!same(r->uri,"/ws")&&!same(r->uri,"/ws?observe=1"))return ESP_FAIL;
+    if(!hmi_uri(r->uri)&&!same(r->uri,"/ws")&&!same(r->uri,"/ws?observe=1"))return ESP_FAIL;
     if(!p4_ui_same_origin(r)){rpc_status_error(r,"403 Forbidden",pipnc_diagnostic(PIPNC_DIAG_UI_TRANSPORT_22219));return ESP_FAIL;}
     return ESP_OK;
 }
@@ -471,7 +518,8 @@ esp_err_t p4_ui_ws_handler(httpd_req_t *r){
         if(client&&connection_serial<UINT32_MAX){unsigned generation=client->generation+1;memset(client,0,sizeof(*client));client->generation=generation;client->public_id=++connection_serial;client->references=1;client->active=true;client->socket=httpd_req_to_sockfd(r);}else client=NULL;
         portEXIT_CRITICAL(&ui_lock);
         if(!client)return ESP_FAIL;
-        bool observer=p4_ui_observer_uri(r->uri);
+        client->hmi=hmi_uri(r->uri);
+        bool observer=p4_ui_observer_uri(r->uri)||same(r->uri,"/ws?hmi=1&observe=1");
         /* This flag selects the normal GUI role, not an authenticated identity.
          * Ownership still requires the original explicit ready/claim flow. */
         portENTER_CRITICAL(&ui_lock);p4_ui_commands_init(&client->session,!observer,observer,snapshot.controller_epoch);portEXIT_CRITICAL(&ui_lock);
@@ -480,11 +528,29 @@ esp_err_t p4_ui_ws_handler(httpd_req_t *r){
     }
     UiClient *client=r->sess_ctx;if(!client||!client->active)return ESP_FAIL;
     httpd_ws_frame_t frame={0};esp_err_t result=httpd_ws_recv_frame(r,&frame,0);
-    if(result!=ESP_OK||frame.type!=HTTPD_WS_TYPE_TEXT||!frame.final||!frame.len||frame.len>UI_FRAME_MAX){diagnostic(P4_UI_REASON_INPUT_FRAME,result,true);return ESP_FAIL;}
+    if(result!=ESP_OK||frame.type!=(client->hmi?HTTPD_WS_TYPE_BINARY:HTTPD_WS_TYPE_TEXT)||!frame.final||!frame.len||frame.len>UI_FRAME_MAX){diagnostic(P4_UI_REASON_INPUT_FRAME,result,true);return ESP_FAIL;}
     frame.payload=ws_scratch;result=httpd_ws_recv_frame(r,&frame,frame.len);ws_scratch[frame.len]=0;
-    cJSON *message=result==ESP_OK?parse_message((char*)ws_scratch,frame.len):NULL;
+    if(result==ESP_OK&&client->hmi&&frame.len>=P4_HMI_HEADER_SIZE&&!p4_hmi_version_matches(ws_scratch,frame.len)){
+        portENTER_CRITICAL(&ui_lock);
+        p4_ui_commands_close(&client->session);client->session.ui_version_mismatch=true;
+        portEXIT_CRITICAL(&ui_lock);
+        return send_hmi_hello(client,(uint64_t)esp_timer_get_time())?ESP_OK:ESP_FAIL;
+    }
+    cJSON *message=result==ESP_OK?(client->hmi?p4_hmi_decode(ws_scratch,frame.len):parse_message((char*)ws_scratch,frame.len)):NULL;
     if(!message){diagnostic(P4_UI_REASON_INPUT_FRAME,result,true);return ESP_FAIL;}
     const char *type=string(message,"type");
+    if(same(type,"ready")){
+        const cJSON *version=field(message,"ui_version");
+        if(cJSON_IsNumber(version)&&isfinite(version->valuedouble)&&version->valuedouble>=1.&&
+           version->valuedouble<=UINT32_MAX&&floor(version->valuedouble)==version->valuedouble){
+            portENTER_CRITICAL(&ui_lock);client->requested_ui_version=(uint32_t)version->valuedouble;portEXIT_CRITICAL(&ui_lock);
+        }
+    }
+    /* Legacy sockets can receive the reload notice, but cannot become ready.
+     * On HMI sockets, readiness also gates STOP and requests before dispatch. */
+    if((!client->hmi&&!client->session.ready)||(client->hmi&&!client->session.ready&&!same(type,"ready"))){
+        cJSON_Delete(message);return ESP_OK;
+    }
     bool sent=true;
     if(same(type,"state_ack")){
         /* No ACK-of-ACK and no path through the native command module. */
@@ -506,8 +572,6 @@ esp_err_t p4_ui_ws_handler(httpd_req_t *r){
         }else sent=send_ws(client,reply(message,NULL,pipnc_diagnostic(PIPNC_DIAG_UI_TRANSPORT_22218)));
     }else{
         PipNcDiagnostic error={0};bool ok;
-        if(same(type,"ready")){const cJSON *version=field(message,"ui_version");
-            if(cJSON_IsNumber(version)&&isfinite(version->valuedouble)&&version->valuedouble>=1.&&version->valuedouble<=UINT32_MAX&&floor(version->valuedouble)==version->valuedouble){portENTER_CRITICAL(&ui_lock);client->requested_ui_version=(uint32_t)version->valuedouble;portEXIT_CRITICAL(&ui_lock);}}
         if(p4_ui_commands_bulk(message))ok=false,error=pipnc_diagnostic(PIPNC_DIAG_UI_TRANSPORT_22205);
         else {portENTER_CRITICAL(&ui_lock);ok=p4_ui_commands_handle(&client->session,message,(uint64_t)esp_timer_get_time(),&error);portEXIT_CRITICAL(&ui_lock);}
         if(ok&&same(type,"ready")&&!client->session.ui_version_mismatch)client->reload_state_sent=false;
@@ -535,7 +599,8 @@ static bool copy_request_session(UiClient *client,unsigned generation,P4UiSessio
     const cJSON *id=field(message,"id");
     bool ok=true;
     portENTER_CRITICAL(&ui_lock);
-    if(!client->active||client->generation!=generation)ok=false;
+    if(!client->active||client->generation!=generation||
+       !client->session.ready||client->session.ui_version_mismatch)ok=false;
     else if(command&&(!cJSON_IsNumber(id)||!isfinite(id->valuedouble)||id->valuedouble<1.||
              id->valuedouble>9007199254740991.||floor(id->valuedouble)!=id->valuedouble||
              id->valuedouble<=(double)client->session.client_sequence))ok=false;
@@ -548,16 +613,26 @@ static bool copy_request_session(UiClient *client,unsigned generation,P4UiSessio
     return ok;
 }
 static void release_request(UiClient *client){portENTER_CRITICAL(&ui_lock);if(client->references)client->references--;portEXIT_CRITICAL(&ui_lock);}
-static esp_err_t send_rpc(httpd_req_t *r,cJSON *message){
-    char *raw=message?native_program_json_print_precise(message):NULL;cJSON_Delete(message);
+static esp_err_t send_rpc_image(httpd_req_t *r,cJSON *message,bool hmi){
+    size_t size=0;
+    char *raw=NULL;
+    if(message&&hmi){
+        size=p4_hmi_encode(NULL,SIZE_MAX,message,NULL);
+        if(size)raw=heap_caps_malloc(size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+        if(raw&&p4_hmi_encode((uint8_t*)raw,size,message,NULL)!=size){heap_caps_free(raw);raw=NULL;}
+    }else if(message){
+        raw=native_program_json_print_precise(message);
+        if(raw)size=strlen(raw);
+    }
+    cJSON_Delete(message);
     if(!raw){
         httpd_resp_set_status(r,"500 Internal Server Error");httpd_resp_set_type(r,"application/json");
         httpd_resp_set_hdr(r,"Cache-Control","no-store");
         if(httpd_resp_send(r,"{\"ok\":false,\"message\":{\"id\":22208,\"params\":{}}}",HTTPD_RESP_USE_STRLEN)!=ESP_OK)httpd_sess_trigger_close(r->handle,httpd_req_to_sockfd(r));
         return ESP_FAIL;
     }
-    httpd_resp_set_type(r,"application/json");httpd_resp_set_hdr(r,"Cache-Control","no-store");
-    const char *p=raw;size_t remaining=strlen(raw);esp_err_t result=ESP_OK;
+    httpd_resp_set_type(r,hmi?"application/octet-stream":"application/json");httpd_resp_set_hdr(r,"Cache-Control","no-store");
+    const char *p=raw;size_t remaining=size;esp_err_t result=ESP_OK;
     while(result==ESP_OK&&remaining){
         size_t n=remaining;if(n>4096)n=4096;
         result=httpd_resp_send_chunk(r,p,(ssize_t)n);p+=n;remaining-=n;
@@ -568,8 +643,10 @@ static esp_err_t send_rpc(httpd_req_t *r,cJSON *message){
     if(result==ESP_OK)result=httpd_resp_send_chunk(r,NULL,0);
     /* Async completion does not close an incomplete chunked HTTP response. */
     if(result!=ESP_OK)httpd_sess_trigger_close(r->handle,httpd_req_to_sockfd(r));
-    cJSON_free(raw);return result;
+    if(hmi)heap_caps_free(raw);else cJSON_free(raw);
+    return result;
 }
+static esp_err_t send_rpc(httpd_req_t *r,cJSON *message){return send_rpc_image(r,message,false);}
 static esp_err_t rpc_status_error(httpd_req_t *r,const char *status,PipNcDiagnostic error){
     cJSON *message=cJSON_CreateObject();
     if(!message||!cJSON_AddBoolToObject(message,"ok",false)||!p4_message_put(message,"message",p4_diagnostic_json(error))){
@@ -595,7 +672,7 @@ esp_err_t p4_ui_rpc(httpd_req_t *r){
             if(count<=0||(size_t)count>(size_t)r->content_len-read)break;
             read+=(size_t)count;timeouts=0;
         }
-        raw[read]=0;if(read==(size_t)r->content_len)message=parse_message(raw,read);
+        raw[read]=0;if(read==(size_t)r->content_len)message=client->hmi?p4_hmi_decode((const uint8_t*)raw,read):parse_message(raw,read);
         if(!message)error=pipnc_diagnostic(PIPNC_DIAG_UI_TRANSPORT_22209);
     }
     if(message&&copy_request_session(client,generation,session,message,&error)){
@@ -619,7 +696,7 @@ esp_err_t p4_ui_rpc(httpd_req_t *r){
     }else if(!error.id)error=pipnc_diagnostic(PIPNC_DIAG_UI_TRANSPORT_22213);
     if(!client_current(client,generation)){cJSON_Delete(response);response=NULL;error=pipnc_diagnostic(PIPNC_DIAG_UI_TRANSPORT_22213);}
     const bool have_response=response!=NULL;
-    esp_err_t result=have_response?send_rpc(r,response):rpc_status_error(r,"409 Conflict",diagnostic_or(error,PIPNC_DIAG_UI_TRANSPORT_22217));response=NULL;
+    esp_err_t result=have_response?send_rpc_image(r,response,client->hmi):rpc_status_error(r,"409 Conflict",diagnostic_or(error,PIPNC_DIAG_UI_TRANSPORT_22217));response=NULL;
     if(accepted_start)p4_ui_program_reply(session->owner_token,have_response&&result==ESP_OK&&client_current(client,generation));
     cJSON_Delete(message);heap_caps_free(raw);heap_caps_free(session);release_request(client);return result;
 }

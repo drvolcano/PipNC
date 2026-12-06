@@ -20,7 +20,7 @@ function fixture({matches=false,readOnly=true,status='running'}={}){
   runInContext(source.slice(0,source.indexOf('// Geometry stays independent')),c);
   Object.assign(c,{programModel:c.window.PipNcProgramModel,byId:node,execution:{...program,status},executionOnline:true,executionDisplayFresh:true,executionLimitsReady:true,executionMotionReady:true,executionMotionLocked:false,executionSupported:true,executionBusy:false,executionFeedback:'',executionFollow:true,
     programCanStart:false,programReadOnly:readOnly,controllerSwitching:false,controllerLabel:'EtherCAT',currentPage:'gcode',manualBusy:false,codeBusy:false,detailBusy:false,cycleBusy:false,documentCentres:null,executionP4:false,executionPermissions:null,executionSessionOwned:false,controllerProgramReason:null,
-    compiled:matches?preview:null,compilation:1,executionOperation:1,executionConnection:1,executionTempoPending:null,executionOwnerRun:null,demoPending:true,fileImportOperation:0,codeOrigin:'Entwurf',documentToolContext:{},documentToolContextExact:false,
+    compiled:matches?preview:null,compilation:1,executionOperation:1,executionConnection:1,executionTempoPending:null,pendingStartRun:null,executionOwnerRun:null,demoPending:true,fileImportOperation:0,codeOrigin:'Entwurf',documentToolContext:{},documentToolContextExact:false,
     codeRevalidationPending:false,codeCompileOperation:0,programDetailsReady:true,executionRetainDisplay:false,executionPositionInvalid:false,executionDetailIdentity:'',executionViews:{},
     executionMatches:()=>matches,executionOwns:()=>false,executionLocksCode:()=>matches&&c.window.PipNcProgramModel.active(c.execution.status),onStatus(notice){c.lastStatus=notice;},
     previewToolContext:()=>({}),clientToken:()=>'observer-token',sessionValue(){},request:(action,data)=>{requests.push({action,data});return pending;},acceptProgram:p=>{c.execution=p;},
@@ -40,6 +40,22 @@ function installStateUpdates(f){
     controllerEpoch:'epoch-before',followedLine:0,generation:0,programToolNumber:null,toolRevision:null,toolSelectionTouched:false,
     detailOperation:0,detailDraft:null,clearPreview(){},invalidateCode(){},compile(){},scheduleProgram(){},readProgram(){}});
   runInContext(source.slice(source.indexOf('  function updateState('),source.indexOf('  async function readProgram(')),f.c);
+}
+function nativeStartFixture(readOnly=false){
+  const f=fixture({matches:!readOnly,readOnly,status:'completed'});
+  installStateUpdates(f);
+  runInContext(source.split('\n').find(line=>line.includes('const codeDetailFields=')),f.c);
+  runInContext(source.slice(source.indexOf('  function acceptProgram('),source.indexOf('  function scheduleProgram(')),f.c);
+  Object.assign(f.c,{executionP4:true,programCanStart:!readOnly,executionPermissions:{program_start:{allowed:!readOnly}}});
+  f.node('gcode-source').value=preview.source;
+  const reason={textContent:''},button={},dialog={open:false,opened:0,setAttribute(){},addEventListener(){},querySelector:()=>button,
+    show(){this.open=true;this.opened++;},close(){this.open=false;}};
+  let mounted=false;
+  f.c.document.createElement=tag=>{assert.equal(tag,'dialog');return dialog;};
+  f.c.document.body={append(node){assert.equal(node,dialog);mounted=true;}};
+  f.c.byId=id=>id==='program-start-rejection'?(mounted?dialog:null):id==='program-start-rejection-reason'?reason:f.node(id);
+  f.c.executionControls();
+  return {...f,dialog,reason,button};
 }
 function compileLifecycle(){
   const f=fixture({readOnly:false,status:'completed'});installStateUpdates(f);
@@ -315,16 +331,16 @@ await test('dwell countdown and paused dwell state are distinct from moving and 
   assert.match(f.statusText(),/G4 noch/);assert.equal(f.node('program-override').disabled,true);
   f.c.execution.status='paused';f.c.executionControls();assert.match(f.statusText(),/^G-Code Verweilzeit pausiert · Zeile 12/);
 });
-await test('pending native override retains the requested choice and waits for applied timing before resume',()=>{
-  const f=fixture({matches:true,readOnly:false,status:'paused'});f.c.executionOwns=()=>true;
-  Object.assign(f.c.execution,{override_min:1,override_max:100,override_preparing:true,override_requested_percent:50,override_percent:100,can_override:false,can_resume:false});
+await test('ramping native override retains the requested choice during motion and allows another selection',()=>{
+  const f=fixture({matches:true,readOnly:false,status:'running'});f.c.executionOwns=()=>true;
+  f.c.executionP4=true;f.c.executionPermissions={program_override:{allowed:true},program_pause:{allowed:true}};
+  Object.assign(f.c.execution,{override_min:1,override_max:100,override_preparing:false,override_requested_percent:50,override_percent:100,override_revision:2,override_applied_revision:1,can_override:true,remaining_seconds:60});
   f.c.executionControls();assert.equal(f.node('program-override').value,'50');
-  assert.equal(f.node('program-override').disabled,true);assert.equal(f.node('program-start').disabled,true);
-  assert.match(f.statusText(),/Tempo 50 % wird bestätigt/);
-  assert.match(f.statusText(),/Rest wird neu berechnet/);
-  Object.assign(f.c.execution,{override_preparing:false,override_percent:50,can_override:true,can_resume:true});
-  f.c.executionControls();assert.equal(f.node('program-override').value,'50');assert.equal(f.node('program-start').disabled,false);
-  assert.equal(f.c.execution.status,'paused');
+  assert.equal(f.node('program-override').disabled,false);assert.equal(f.node('program-pause').disabled,false);
+  assert.match(f.statusText(),/G-Code läuft · Tempo 50 % wird angepasst/);assert.doesNotMatch(f.statusText(),/Rest ca\./);
+  Object.assign(f.c.execution,{override_percent:50,override_applied_revision:2});
+  f.c.executionControls();assert.equal(f.node('program-override').value,'50');assert.match(f.statusText(),/Rest ca\./);
+  assert.equal(f.c.execution.status,'running');
 });
 await test('local override request keeps its choice before reply and hides the previous estimate even after blur',async()=>{
   const f=fixture({matches:true,readOnly:false,status:'paused'});f.c.executionOwns=()=>true;
@@ -333,10 +349,10 @@ await test('local override request keeps its choice before reply and hides the p
   const changing=f.c.controlProgram('program_override',{override_percent:50});
   assert.equal(f.requests[0].data.override_percent,50);assert.equal(f.node('program-override').value,'50');
   assert.match(f.statusText(),/Tempo 50 % wird bestätigt/);
-  assert.match(f.statusText(),/Rest wird neu berechnet/);assert.doesNotMatch(f.statusText(),/Rest ca\./);
+  assert.doesNotMatch(f.statusText(),/Rest ca\./);
   assert.equal(f.node('program-start').disabled,true);
   f.c.document.activeElement=f.node('gcode-source');f.c.executionControls();assert.equal(f.node('program-override').value,'50');
-  f.reply({program:{...f.c.execution,override_preparing:true,override_requested_percent:50,can_resume:false,can_override:false}});await changing;
+  f.reply({program:{...f.c.execution,override_preparing:false,override_requested_percent:50,override_percent:50,can_resume:true,can_override:true}});await changing;
   f.c.executionControls();assert.equal(f.node('program-override').value,'50');assert.equal(f.c.executionTempoPending,null);
 });
 await test('a rejected local override displays the reason and the confirmed value again, including a focused select',async()=>{
@@ -359,7 +375,7 @@ await test('start choice stays explicitly requested during native preload until 
   f.reply({program:next,can_control:true});await starting;f.c.executionControls();
   assert.equal(f.requests[0].action,'program_start');assert.equal(f.requests[0].data.override_percent,50);
   assert.equal(f.node('program-override').value,'50');assert.match(f.statusText(),/0 \/ 8192 Blöcke · Tempo 50 % angefordert/);
-  assert.match(f.statusText(),/Rest wird neu berechnet/);assert.equal(f.c.executionTempoPending,null);
+  assert.doesNotMatch(f.statusText(),/Rest ca\./);assert.equal(f.c.executionTempoPending,null);
   Object.assign(f.c.execution,{native_phase:'running',override_percent:50,override_requested_percent:50,remaining_seconds:90});
   f.c.executionControls();assert.equal(f.node('program-override').value,'50');assert.doesNotMatch(f.statusText(),/angefordert|bestätigt/);
   assert.match(f.statusText(),/Rest ca\./);
@@ -390,6 +406,51 @@ await test('a rejected start restores the confirmed tempo and preserves the draf
   const starting=f.c.startProgram();f.fail(new Error('Programmursprung stimmt nicht überein.'));await starting;f.c.executionControls();
   assert.equal(f.node('program-override').value,'100');assert.match(f.c.lastStatus?.text,/Programmursprung/);
   assert.equal(f.node('gcode-source').value,preview.source);assert.equal(f.c.executionTempoPending,null);assert.equal(f.c.execution.status,'completed');
+});
+await test('only the author of an acknowledged native Start sees its rejection and OK dismisses it once across page changes',async()=>{
+  const owner=nativeStartFixture(),observer=nativeStartFixture(true);
+  const preparing={...program,run_id:'accepted-start',status:'running',native_phase:28,revision:1};
+  const rejected={...preparing,status:'aborted',native_phase:32,revision:2,message:{id:2059,params:{axis:2}}};
+  const start=owner.c.startProgram();
+  owner.reply({program:preparing,can_control:true});await start;
+  owner.c.viewChanged('manual');
+  for(const client of [owner,observer]){
+    client.c.acceptProgram(rejected,{details:false});client.c.executionControls();
+    assert.equal(client.c.lastStatus?.text??'','');
+  }
+  assert.equal(observer.dialog.opened,0);assert.equal(owner.dialog.opened,1);
+  assert.equal(owner.reason.textContent,'Z · Fahrgrenze wird nicht eingehalten.');
+  assert.match(owner.dialog.innerHTML,/>OK<\/button>/);
+  owner.c.viewChanged('gcode');assert.equal(owner.dialog.open,true);
+  assert.equal(owner.node('program-start').disabled,true);
+  owner.button.onclick();assert.equal(owner.dialog.open,false);
+  assert.equal(owner.node('program-start').disabled,false);
+  owner.c.acceptProgram(rejected);assert.equal(owner.dialog.opened,1);
+  assert.deepEqual(owner.requests.map(call=>call.action),['program_start']);
+});
+await test('a rejection that overtakes the Start reply waits for the matching run ID and preserves the terminal state',async()=>{
+  const f=nativeStartFixture(),start=f.c.startProgram();
+  const preparing={...program,run_id:'quick-start',status:'running',native_phase:28,revision:2};
+  f.c.acceptProgram({...preparing,status:'aborted',native_phase:32,message:{id:2059}},{details:false});
+  assert.equal(f.dialog.opened,0);
+  f.reply({program:preparing,can_control:true});await start;
+  assert.equal(f.dialog.opened,1);assert.equal(f.c.execution.status,'aborted');
+  assert.equal(f.reason.textContent,'Fahrgrenze wird nicht eingehalten.');
+});
+await test('direct native Start errors go to the local dialog while runtime aborts and foreign runs never open it',async()=>{
+  const direct=nativeStartFixture(),failed=direct.c.startProgram();
+  direct.fail(Error('Aktivierter Halt fehlt.'));await failed;
+  direct.c.executionControls();
+  assert.equal(direct.reason.textContent,'Aktivierter Halt fehlt.');assert.equal(direct.dialog.opened,1);
+  assert.equal(direct.c.lastStatus?.text??'','');
+  const f=nativeStartFixture(),start=f.c.startProgram();
+  const preparing={...program,run_id:'native-run',status:'running',native_phase:28,revision:2};
+  f.reply({program:preparing,can_control:true});await start;
+  f.c.acceptProgram({...preparing,run_id:'foreign-run',status:'aborted',native_phase:32,message:{id:2059}});
+  assert.equal(f.dialog.opened,0);
+  f.c.acceptProgram({...preparing,status:'aborted',native_phase:1,message:{id:3017}});
+  f.c.executionControls();
+  assert.equal(f.dialog.opened,0);assert.match(f.c.lastStatus?.text,/vom Bediener gestoppt/);
 });
 await test('a late start reply cannot replace a newer run or reuse its pending tempo',async()=>{
   const f=fixture({matches:true,readOnly:false,status:'completed'});f.c.programCanStart=true;

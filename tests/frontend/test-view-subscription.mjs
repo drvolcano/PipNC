@@ -36,7 +36,7 @@ test('the actual page mapping gives every page the base, and orders current view
   const sent=[],context=createContext({document:{hidden:false},activePage:'manual',socket:{},controllerEpoch:'A',state:{mode:'live',controller:{runtime:'esp32-p4',ui_version:7}},readyMode:'live:A:7',isConnected:()=>true,
     diagnosticViews:{select:(...args)=>sent.push(args)}});
   runInContext(source.slice(source.indexOf('function syncDiagnosticView('),source.indexOf('function diagnosticViewMatches(')),context);
-  for(const version of [7,8,9,10,11,12])for(const [page,expected] of [['manual','none'],['touch','none'],['help','none'],['programs','none'],['memory','pos'],['gcode','code'],['tools','tools'],['settings','par'],['diagnostic','cat'],['core','core']]){
+  for(const version of [7,8,9,10,11,12])for(const [page,expected] of [['manual','none'],['touch','none'],['help','none'],['programs','none'],['memory','pos'],['gcode','code'],['files','none'],['tools','tools'],['settings','par'],['diagnostic','cat'],['core','core']]){
     context.state.controller.ui_version=version;context.readyMode='live:A:'+version;
     context.activePage=page;context.syncDiagnosticView();assert.equal(sent.at(-1)[0],expected);assert.equal(sent.at(-1)[3],true);
   }

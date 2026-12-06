@@ -32,9 +32,8 @@ test('the connection badge distinguishes transport loss and stale GUI without is
     assert.deepEqual(context.state,before);
   }
   context.state.program={run_id:'p4-1',status:'running'};context.state.busy=true;
-  for(const [speed,text] of [[null,'— mm/s'],[undefined,'— mm/s'],[NaN,'— mm/s'],[Infinity,'— mm/s'],['10','— mm/s'],[0,'0,0 mm/s'],[12.34,'12,3 mm/s']]){
-    context.state.speed=speed;const before=structuredClone(context.state);assert.doesNotThrow(()=>context.paintState());assert.equal(nodes.get('activity').textContent,text);assert.deepEqual(context.state,before);
-  }
+  context.state.speed=12.34;const moving=structuredClone(context.state);context.paintState();
+  assert.equal(nodes.has('activity'),false);assert.deepEqual(context.state,moving);
   const assertOffline=()=>{
     context.paintState();
     assert.equal(nodes.get('mode').textContent,'Offline');

@@ -5,13 +5,14 @@
 .topbar {flex-wrap:nowrap;gap:4px;min-height:28px;min-width:0;background:#000;padding:0}
 .status-brand {display:flex;align-items:center;gap:7px;justify-content:center;font-weight:600}
 .controller-label {display:flex;align-items:center;flex:none;min-height:28px;padding:4px 8px;background:#143510;color:var(--green);font-size:11px;white-space:nowrap}
-.status-brand,.topbar .connection,.topbar #message,.topbar #activity {background:var(--status-bg);height:28px;padding:4px 8px;color:var(--status-color);font-size:12px;line-height:20px;white-space:nowrap;border-radius:var(--status-radius,0)}
+.status-brand,.topbar .connection,.topbar #message {background:var(--status-bg);height:28px;padding:4px 8px;color:var(--status-color);font-size:12px;line-height:20px;white-space:nowrap;border-radius:var(--status-radius,0)}
 .topbar .connection {margin-left:0;flex:none;flex-wrap:nowrap;gap:8px;width:auto}
 .topbar #message {flex:1 1 120px;min-width:0;display:block;overflow:hidden;text-overflow:ellipsis}
-.topbar #activity {color:var(--amber)}
-.topbar #activity:empty {display:none}
 .topbar #message.unsaved-warning {font-weight:700}
 .topbar #message.tools-link {cursor:pointer}
+#action-feedback {margin:0;font-size:12px;line-height:1.5;color:var(--dim);overflow-wrap:anywhere}
+#action-feedback[data-level="warning"] {color:var(--amber)}
+#action-feedback[data-level="error"] {color:var(--red)}
 .readout-strip {display:grid;grid-template-columns:minmax(0,var(--readout-width)) 304px;gap:14px;align-items:start;min-width:0;padding:4px 0}
 .readout-strip .position-band {grid-column:auto;width:100%;min-width:0}
 .program-shell {display:flex;gap:8px;align-items:start}
@@ -33,6 +34,10 @@ button.selected:disabled {background:#264a1e;color:#a3d88d}
 .page-toolbar .unsaved-warning,#tools-feedback.unsaved-warning,#settings-feedback.unsaved-warning,#settings-status.unsaved-warning {display:flex;align-items:baseline;gap:10px;color:var(--amber);font-size:20px;font-weight:700;line-height:1.5;overflow-wrap:anywhere}
 .unsaved-warning:not(#message)::before {content:'\26a0\fe0e';flex:none;font-size:1.25em;line-height:1}
 .button-row {display:flex;gap:12px;flex-wrap:wrap}
+.program-start-rejection {position:fixed;inset:0;z-index:6;width:min(30rem,calc(100vw - 32px));max-height:calc(100% - 8rem);margin:auto;padding:16px;overflow:auto;border:2px solid var(--amber);background:var(--bg);color:var(--amber)}
+.program-start-rejection h2 {margin:0;font:inherit;font-weight:700}
+.program-start-rejection p {margin:12px 0 16px;overflow-wrap:anywhere;white-space:pre-line}
+.program-start-rejection button {display:block;width:100%}
 .bottom-navigation {display:flex;position:fixed;inset:auto 0 0;min-height:calc(56px + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);padding-left:max(18px,env(safe-area-inset-left),calc((100% - 1404px) / 2));padding-right:max(18px,env(safe-area-inset-right),calc((100% - 1404px) / 2));z-index:8;min-width:0;gap:12px;background:#000}
 .primary-navigation {display:flex;position:relative;flex:1;min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:thin;isolation:isolate;align-items:flex-start;gap:10px;padding:2px 12px 4px;min-height:56px}
 .primary-navigation:before {content:"";position:absolute;left:0;right:0;top:0;min-width:926px;border-top:2px solid var(--dim);z-index:-1}
@@ -83,6 +88,9 @@ html[data-theme="system"] {
   --amber:#925600;
   --stop:#b42318;
   --control:#eef1f5;
+  --checkbox-green:#276e36;
+  --checkbox-dim:#507456;
+  --checkbox-surface:#fff;
   --code-font:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace;
   --machine-detail:#64748b;
   --machine-bed:#f8fafc;
@@ -147,7 +155,6 @@ html[data-theme="system"] .readout-strip {background:var(--bg)}
 html[data-theme="system"] .machine-header {--status-bg:#e5e9ef;--status-color:#465368;--status-radius:4px;--status-warning-bg:#fff0cb;--status-warning-border:#a76e08;--status-fault-bg:#fbe4e2;--status-fault-color:#9e241c;--status-fault-border:#dcaaa5}
 html[data-theme="system"] .status-brand {color:#263244}
 html[data-theme="system"] .controller-label {background:#e5e9ef;color:#465368;border-radius:4px}
-html[data-theme="system"] .topbar #activity {color:var(--green)}
 html[data-theme="system"] .coord:before {border:1px solid #bcc6d3;border-radius:6px}
 html[data-theme="system"] .relative {background:#fff;color:#1f2937;border-radius:0 6px 6px 0}
 html[data-theme="system"] .relative.unreferenced {color:#925600}
@@ -230,14 +237,32 @@ html[data-theme="system"] .program-execution {background:#fff;border:1px solid #
 html[data-theme="system"] .execution-readout,
 html[data-theme="system"] .program-runtime {color:#263244}
 html[data-theme="system"] .execution-readout>strong {text-transform:none;letter-spacing:0}
-html[data-theme="system"] .execution-controls .execution-follow,
-html[data-theme="system"] .preview-width-controls label {color:#465368}
-html[data-theme="system"] .preview-width-controls input,
-html[data-theme="system"] .execution-follow input {background:#fff;border-color:#94a3b8;border-radius:4px}
-html[data-theme="system"] .preview-width-controls input:checked,
-html[data-theme="system"] .execution-follow input:checked {background:var(--green);border-color:var(--green)}
-html[data-theme="system"] .preview-width-controls input::after,
-html[data-theme="system"] .execution-follow input::after {border-color:#fff}
+
+.pip-app label:has(> input[type="checkbox"]) {
+  display:inline-flex;flex-direction:row;align-items:center;gap:8px;
+  min-height:44px;width:fit-content;max-width:100%;
+  color:var(--checkbox-green,var(--green));cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;
+}
+.pip-app label > input[type="checkbox"] {
+  -webkit-appearance:none;appearance:none;display:grid;place-items:center;flex:none;
+  width:22px;height:22px;min-height:0;margin:0;padding:0;
+  border:1px solid currentColor;border-radius:0;background:var(--checkbox-surface,var(--bg));
+  color:var(--checkbox-green,var(--dim));cursor:pointer;
+}
+.pip-app label > input[type="checkbox"]::after {
+  content:"";box-sizing:border-box;width:6px;height:11px;
+  border:solid var(--checkbox-surface,var(--bg));border-width:0 2px 2px 0;
+  transform:translateY(-1px) rotate(45deg);visibility:hidden;
+}
+.pip-app label:has(> input[type="checkbox"]:checked) {color:var(--amber)}
+.pip-app label > input[type="checkbox"]:checked {color:var(--amber);background:var(--amber)}
+.pip-app label > input[type="checkbox"]:checked::after {visibility:visible}
+.pip-app label > input[type="checkbox"]:focus-visible {outline:2px solid var(--amber);outline-offset:2px}
+.pip-app label:has(> input[type="checkbox"]:disabled) {color:var(--checkbox-dim,var(--dim));cursor:default}
+.pip-app label > input[type="checkbox"]:disabled {
+  color:var(--checkbox-dim,var(--faint));background:var(--checkbox-surface,var(--bg));opacity:1;cursor:default;
+}
+.pip-app label > input[type="checkbox"]:disabled::after {border-color:currentColor}
 
 /* Familiar, fixed bottom tabs; no ornamental line winding around the selection. */
 html[data-theme="system"] .bottom-navigation {background:#fff;border-top:1px solid #cbd3dd;border-radius:8px 8px 0 0;box-shadow:0 -2px 8px #18283c0b}

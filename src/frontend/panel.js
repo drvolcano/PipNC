@@ -122,6 +122,7 @@ const PipNcStatusText=(()=>{
     4005:"Bahnvorlauf konnte nicht vorbereitet werden.",
     4006:"Analytischer Quellblock für den Bahnvorlauf fehlt oder ist ungültig.",
     4007:"Geplanter Bahnvorlauf aufgebraucht.",
+    4008:"Programm überschreitet die Fahrgrenze",
     5001:"Virtuelle Echtzeitprüfung wurde abgebrochen.",
     5002:"Virtueller Programmauftrag konnte nicht an den Regler gebunden werden.",
     5003:"Konfiguration für die virtuelle Echtzeitprüfung ist ungültig.",
@@ -369,7 +370,7 @@ const PipNcStatusText=(()=>{
     20003:"Vor der Fahrt zuerst REF ausführen.",
     20004:"POS benötigt XYZ-HOLD und ausgeschaltete Ausgänge.",
     20005:"Achskonfiguration fehlt.",
-    20006:"Aktiven Nullpunkt oder Grenzslot zuerst lösen.",
+    20006:"Grenzslot vor dem Überschreiben abwählen.",
     20007:"Für Z nur die untere Slotgrenze wählen.",
     20008:"Diese Nullpunktaktion ist nicht konfiguriert.",
     20009:"Slot wurde geändert oder Überschreiben nicht bestätigt.",
@@ -403,7 +404,7 @@ const PipNcStatusText=(()=>{
     20037:"Ausgänge benötigen XYZ-HOLD oder ausgeschaltete unreferenzierte Stufen.",
     20038:"Stufen sind noch nicht ausgeschaltet.",
     20039:"Vor REF den Kontakt beenden.",
-    20040:"Achse, neuer Kontakt oder bestätigtes HOLD fehlt.",
+    20040:"Tippbefehl abgelehnt · loslassen, Stillstand abwarten und neu ansetzen.",
     20041:"Serverfreigabe für Touch ist abgelaufen.",
     20042:"Richtung oder Achsgeschwindigkeit ungültig.",
     20043:"Richtung liegt außerhalb der bestätigten Fahrgrenzen.",
@@ -451,7 +452,7 @@ const PipNcStatusText=(()=>{
     20085:"Nicht unterstützte Programmparameter.",
     20086:"Dieser Programmlauf ist bereits beendet.",
     20087:"Eigenen aktiven nativen Programmlauf und frischen Prozesszustand abwarten.",
-    20088:"Programmtempo nur in bestätigter Bewegungspause mit gueltigen 1 bis 100 Prozent ändern.",
+    20088:"Programmtempo zwischen 1 und 100 Prozent für einen aktiven Lauf wählen.",
     20089:"Native Pause oder genau passender M0-Halt ist noch nicht bestätigt.",
     20090:"Programm ist bereits angehalten.",
     20091:"Programmantwort konnte nicht erstellt werden; Auftrag verworfen.",
@@ -482,7 +483,7 @@ const PipNcStatusText=(()=>{
     21100:"Feste SD-Benchmarkquelle fehlt oder ist nicht lesbar.",
     21101:"Planungsbenchmark abgebrochen oder Master nicht geschlossen.",
     21102:"Speicher für privaten Planungsbenchmark fehlt.",
-    21103:"Tempoänderung nur im bestätigten Bewegungshalt ändern; Vorbereitung muss verfügbar sein.",
+    21103:"Tempoänderung für diesen Lauf derzeit nicht verfügbar.",
     21104:"Compiler-Task konnte nicht starten.",
     21105:"Vor Programmprüfung Stillstand und Bedienfreigabe abwarten; alten Lauf zuerst beenden.",
     21106:"Nicht genug Speicher.",
@@ -762,7 +763,7 @@ const PipNcStatusText=(()=>{
     30307:"Vereinfachte Zeichnung; analytische Bahn unverändert.",
   };
   Object.assign(messages,cpuMessages);
-  const phases=['—','Abgebrochen','Ausgänge','Ereignisgrenze','Abgeschlossen','Verweilzeit','Abschluss','Fehlgeschlagen','Störung','Halten','Referenzfahrt','Inaktiv','Laden','M0','Pausiert','Vorbereiten','Prüfung X','Prüfung Y','Prüfung Z','Programm','Resetimpuls','Bereit','Freifahren','Freifahren abbremsen','Lauf','Schalter suchen','Schalter abbremsen','Stillstand bestätigen','Vorbereiten','Tippen','Bremsen','Fahrgrenze'];
+  const phases=['—','Abgebrochen','Ausgänge','Ereignisgrenze','Abgeschlossen','Verweilzeit','Abschluss','Fehlgeschlagen','Störung','Halten','Referenzfahrt','Inaktiv','Laden','M0','Pausiert','Vorbereiten','Prüfung X','Prüfung Y','Prüfung Z','Programm','Resetimpuls','Bereit','Freifahren','Freifahren abbremsen','Lauf','Schalter suchen','Schalter abbremsen','Stillstand bestätigen','Vorbereiten','Tippen','Bremsen','Fahrgrenze','Start abgelehnt'];
   const modes=['Aus','Geschwindigkeit','Zielposition','Referenzfahrt','Halten','Antriebsreset','Ausgänge','Programm','Ereignisbestätigung'];
   const integer=value=>typeof value==='number'&&Number.isSafeInteger(value);
   const validId=value=>integer(value)&&value>=0;
@@ -822,9 +823,13 @@ const PipNcStatusText=(()=>{
     if(integer(p.axis)&&p.axis>=0&&p.axis<3)text='XYZ'[p.axis]+' · '+text;
     if(integer(p.slave)&&p.slave>0)text='Teilnehmer '+p.slave+' · '+text;
     if(integer(p.index)&&p.index>=0&&p.index<=65535){text+=' · 0x'+p.index.toString(16).toUpperCase().padStart(4,'0');if(integer(p.subindex)&&p.subindex>=0&&p.subindex<=255)text+=':'+p.subindex.toString(16).toUpperCase().padStart(2,'0');}
-    const sequence=scalar(p.sequence,false);if(sequence!==null)text+=' · Folge '+sequence;
+    const sequence=scalar(p.sequence,false);if(sequence!==null)text+=(value.id===4008?' · Zeile ':' · Folge ')+sequence;
     const actual=scalar(p.actual),expected=scalar(p.expected);
-    if(actual!==null||expected!==null){
+    if(value.id===4008&&actual!==null&&expected!==null){
+      const mm=n=>(Number(n)/1e6).toLocaleString('de-AT',{maximumFractionDigits:6})+' mm';
+      const limit=Number(actual)<Number(expected)?'Untergrenze':'Obergrenze';
+      text+=' · Maschinenziel '+mm(actual)+' · '+limit+' '+mm(expected);
+    }else if(actual!==null||expected!==null){
       const unit=[1005,1008,1024,1031,1033,1035,1040,1041,1045,1046,1047,2010,2011,3004,3013,3021,6006].includes(value.id)?' µs':'';
       text+=' · '+(actual??'—')+(expected!==null?' / '+expected:'')+unit;
     }
@@ -844,14 +849,18 @@ const PipNcPermissions=Object.freeze({
 });
 window.PipNcPermissions=PipNcPermissions;
 window.PipNcCommitReceipt=(()=>{
-  const pending=new Map();let saved=null;
+  const pending=new Map();
   return Object.freeze({record(commit,resource='storage'){
     if(!commit||commit.committed!==true||typeof commit.cleanup_required!=='boolean')return false;
     const key=typeof resource==='string'&&resource.length>0&&resource.length<=160?resource:'storage';
     if(commit.cleanup_required)pending.set(key,Object.freeze({text:PipNcStatusText.message(commit.message)||PipNcStatusText.message({id:9010}),level:'warning',code:'storage-cleanup'}));
-    else{pending.delete(key);saved=Object.freeze({text:'Gespeichert',level:'info',code:'storage-saved'});}
+    else pending.delete(key);
     if(typeof renderStatus==='function')renderStatus();return true;
-  },notice(){return pending.values().next().value??saved;}});
+  },notice(resources){
+    for(const [key,notice] of pending)
+      if(!resources||resources.includes(key.split(':',1)[0]))return notice;
+    return null;
+  }});
 })();
 const $ = id => document.getElementById(id);
 const pipncGuiRevision='__PIPNC_GUI_REVISION__';
@@ -881,8 +890,9 @@ const appearance=(()=>{
   }};
 })();
 window.PipNcTouch?.mount();
-const pageNames=['manual',...($('touch-view')?['touch']:[]),'memory','programs','gcode','tools','diagnostic','core','settings','help'];
-let socket, state = null, commandId = 0, activeJog = null, lastStateAt = 0;
+const pageNames=['manual',...($('touch-view')?['touch']:[]),'memory','programs','gcode','files','tools','diagnostic','core','settings','help'];
+let socket, state = null, commandId = 0, lastStateAt = 0;
+const activeJogs = new Map();
 let statusError=null,diagnosticsKey=null,motionNotice=null,limitSuppression=null,lastReportedLimit=null;
 let touchStatus=null,programStatus=null;
 let readyMode = null;
@@ -908,7 +918,7 @@ function createDiagnosticViews({send}){
     send(attempt,{type:'view',page,view_id:current.id,controller_epoch:epoch});
   },matches,reset(){current=null;}};
 }
-const diagnosticViews=createDiagnosticViews({send:(attempt,message)=>attempt.send(JSON.stringify(message))});
+const diagnosticViews=createDiagnosticViews({send:(attempt,message)=>attempt.send(attempt.hmi?PipNcHmi.encode(message):JSON.stringify(message))});
 function syncDiagnosticView(){
   const views={memory:'pos',gcode:'code',tools:'tools',settings:'par',diagnostic:'cat',core:'core'};
   const page=document.hidden?'none':views[activePage]??'none';
@@ -926,10 +936,10 @@ function controlGestureGuard(root,generation){
   const pressed=new Map(),surface=root.ownerDocument??root;let released=null;
   const button=event=>{const node=event.target?.closest?.('button');return node&&root.contains(node)?node:null;};
   const valid=intent=>intent&&intent.button&&!intent.button.disabled&&!intent.button.hidden
-    &&(intent.button.id==='stop'||intent.generation===generation());
+    &&(intent.button.id==='stop'||intent.generation===generation(intent.button));
   root.addEventListener('pointerdown',event=>{
     released=null;const target=button(event);
-    pressed.set(event.pointerId,{pointerId:event.pointerId,button:target&&!target.disabled&&!target.hidden?target:null,generation:generation()});
+    pressed.set(event.pointerId,{pointerId:event.pointerId,button:target&&!target.disabled&&!target.hidden?target:null,generation:generation(target)});
   },true);
   surface.addEventListener('pointerup',event=>{
     const intent=pressed.get(event.pointerId);pressed.delete(event.pointerId);
@@ -997,6 +1007,7 @@ function coreAcknowledgement(view){
 window.PipNcControlGate=(()=>{
   let api=null,view=null,online=false,readonly=false,pending=null,replyId=null,slider=null,requestedAt=0;
   let presentation=null,presentationGeneration=0;
+  let acknowledgement=null,acknowledgementGeneration=0;
   const get=id=>document.getElementById(id);
   const owned=()=>online&&!!view?.can_control;
   const motionLocked=()=>owned()&&view?.controller?.motion_locked===true;
@@ -1016,6 +1027,9 @@ window.PipNcControlGate=(()=>{
     const showAcknowledgement=kind==='fault'&&(native?!!acknowledgeId:recovering);
     const nextPresentation=JSON.stringify([kind,pauseSlot,showAcknowledgement,view?.controller?.epoch,acknowledgeId,native?Object.keys(view.controller.permissions??{}).sort().map(key=>[key,view.controller.permissions[key]?.allowed===true]):null]);
     if(nextPresentation!==presentation){presentation=nextPresentation;presentationGeneration++;}
+    const nextAcknowledgement=JSON.stringify([native,showAcknowledgement,view?.controller?.epoch,acknowledgeId,!pending&&
+      (native?window.PipNcPermissions.allowed(view,'event_ack'):!view?.busy)]);
+    if(nextAcknowledgement!==acknowledgement){acknowledgement=nextAcknowledgement;acknowledgementGeneration++;}
     const hidePrograms=kind!=='ready'&&!pauseSlot;
     const programs=root.querySelector('.program-shell');if(programs){programs.style.visibility=hidePrograms?'hidden':'';programs.inert=hidePrograms;programs.setAttribute('aria-hidden',String(hidePrograms));}
     get('home').hidden=kind!=='ready';
@@ -1043,7 +1057,7 @@ window.PipNcControlGate=(()=>{
     api=options;if(get('control-shell'))return;
     const stop=get('stop'),programs=document.querySelector('.program-shell');
     const shell=document.createElement('div');shell.id='control-shell';shell.className='control-shell';shell.setAttribute('aria-label','Bedienfreigabe und Steuerung');stop.before(shell);
-    controlGestureGuard(shell,()=>presentationGeneration);
+    controlGestureGuard(shell,button=>button?.id==='recover'?acknowledgementGeneration:presentationGeneration);
     const area=document.createElement('div');area.className='control-area';
     const actions=document.createElement('div');actions.className='control-actions';
     if(programs)actions.append(programs);
@@ -1189,11 +1203,10 @@ function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='m
   const add=(text,level='info',scope='global',code='',tone=null,extra={})=>{if(text)candidates.push({text,level,scope,code,tone,rank:ranks[level]??1,...extra});};
   const native=PipNcPermissions.native(state);
   if(!native&&state?.controller?.core_state==='STOP'&&state.controller.events_pending===true)add('CORE STOP · Meldungen','warning','global','core-event');
-  if(toolsDirty)add('TOOL nicht gespeichert','warning','global','tools-dirty');
   if(native){
     const diagnostics=state.controller.diagnostics;
     const primary=diagnostics?.primary;
-    const step=motionStepStatus(primary);
+    const step=motionStepStatus(primary,state.jog_mask);
     if(!primary||!Object.hasOwn(ranks,primary.severity))add('Maschinenstatus nicht verfügbar.','warning','global','status');
     else if(state.controller.runtime_mode===5&&primary.severity==='info')add('Firmware wird aktualisiert …','active','global','update');
     else if(step&&['info','ready'].includes(primary.severity))add(step,'active','global','motion');
@@ -1204,8 +1217,8 @@ function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='m
       add(PipNcStatusText.message(primary.message),active?'active':primary.severity,'global','machine-primary',null,
         {priority:2,navigate:({core:'core',reference:'manual',config:'settings'})[primary.source]??null});
     }
-    if(motion?.text)add(motion.text,'warning','local','limit','stop');
   }else {
+    if(toolsDirty)add('TOOL nicht gespeichert','warning','global','tools-dirty');
     const storage=state.system?.storage;if(storage?.level)add(storage.message,storage.level,'global','storage');
     const controller=state.controller,info=controller?.diagnostics;
     const p4=controller?.runtime==='esp32-p4';
@@ -1242,9 +1255,9 @@ function chooseStatus({state,fresh,local=[],motion=null,toolsDirty=false,page='m
     }
     if(motion?.text)add(motion.text,'warning','global','limit','stop');
     if(state.message)add(nativeMessage(state.message),'info','global','machine');
+    if(receipt?.text)add(receipt.text,receipt.level??'warning','global',receipt.code??'storage-cleanup',null,{priority:1});
+    for(const item of local)if(item?.text)add(item.text,item.level??(item.warning?'warning':'info'),'local',item.code??'local');
   }
-  if(receipt?.text)add(receipt.text,receipt.level??'warning','global',receipt.code??'storage-cleanup',null,{priority:1});
-  for(const item of local)if(item?.text)add(item.text,item.level??(item.warning?'warning':'info'),'local',item.code??'local');
   candidates.sort((a,b)=>b.rank-a.rank||(b.priority??0)-(a.priority??0)||(a.scope==='global'?0:1)-(b.scope==='global'?0:1));
   const selected=[];
   for(const item of candidates){
@@ -1262,13 +1275,17 @@ function referenceStatus(state){
   const text=['X','Y','Z'].includes(axis)?'Referenziere '+axis:'Referenziere';
   return text+(detail?' · '+detail:' …');
 }
-function motionStepStatus(status){
+function motionStepStatus(status,jogMask){
+  if([29,30,31].includes(status?.step)){
+    const axes=['X','Y','Z'].filter((axis,i)=>jogMask?jogMask&(1<<i):axis===status.axis).join(', ');
+    if(!axes)return '';
+    if(status.step===29)return 'Tippe '+axes;
+    if(status.step===30)return 'Bremse '+axes;
+    return 'Fahrgrenze '+axes+' erreicht';
+  }
   if(!['X','Y','Z'].includes(status?.axis))return '';
   switch(status.step){
     case 15:case 22:case 23:case 25:case 26:return referenceStatus({homing_phase:{axis:status.axis,phase:status.step}});
-    case 29:return 'Tippe '+status.axis;
-    case 30:return 'Bremse '+status.axis;
-    case 31:return 'Fahrgrenze '+status.axis+' erreicht';
     default:return '';
   }
 }
@@ -1342,13 +1359,14 @@ function motionIntent(info){
     limitSuppression={axis:motionNotice.axis,direction:motionNotice.direction,until:performance.now()+150};motionNotice=null;renderStatus();
   }
 }
-function showError(message,level='error',duration=0) {
-  statusError={text:message,level,code:'request',expires:duration?performance.now()+duration:null};
+function showError(message,level='error',duration=5000,retryAfter=null,page=activePage) {
+  statusError={text:message,level,code:'request',expires:performance.now()+duration,retryAfter,page};
   renderStatus();renderDiagnostics();
 }
 function programRunStatus(state,submittedTempo=null){
   const program=state?.program;
-  if(!program?.run_id)return '';
+  if(!program?.run_id||program.native_phase===32||
+     (PipNcPermissions.native(state)&&['completed','aborted','error'].includes(program.status)))return '';
   const step=state.controller?.diagnostics?.primary?.step;
   const status=step===14?'paused':program.status;
   const labels={running:'läuft',pausing:'wird pausiert',paused:'pausiert',waiting_tool:'wartet auf Werkzeugwechsel',completed:'fertig',aborted:'abgebrochen',error:'mit Fehler beendet'};
@@ -1356,16 +1374,18 @@ function programRunStatus(state,submittedTempo=null){
   const preparing=status==='running'&&[12,28,'loading','preparing'].includes(program.native_phase);
   const pendingPercent=submittedTempo?.run===program.run_id?submittedTempo.percent:null;
   const override=Number.isFinite(pendingPercent)||program.override_preparing;
+  const ramping=['running','pausing','paused'].includes(status)&&program.override_revision>program.override_applied_revision&&Number.isFinite(program.override_requested_percent);
   const loadingTempo=preparing&&Number.isFinite(program.override_requested_percent)&&program.override_requested_percent!==program.override_percent;
   const programLabel=`G-Code ${label}`;
-  let text=override?`${step===14?programLabel:'G-Code'} · Tempo ${pendingPercent??program.override_requested_percent} % wird bestätigt`:preparing?'G-Code wird vorbereitet':programLabel;
+  let text=preparing?'G-Code wird vorbereitet':programLabel;
+  if(override)text+=` · Tempo ${pendingPercent??program.override_requested_percent} % wird bestätigt`;
+  else if(ramping)text+=` · Tempo ${program.override_requested_percent} % wird angepasst`;
   if(preparing&&Number.isFinite(program.loaded_blocks)&&Number.isFinite(program.total_blocks))text+=` · ${program.loaded_blocks} / ${program.total_blocks} Blöcke`;
   if(loadingTempo&&!override)text+=` · Tempo ${program.override_requested_percent} % angefordert`;
   if(Number.isInteger(program.progress_percent)&&program.progress_percent>=0&&program.progress_percent<=100)text+=` · ${program.progress_percent} %`;
   if(Number.isInteger(program.source_line)&&program.source_line>0)text+=` · Zeile ${program.source_line}`;
   if(Number.isFinite(program.elapsed_active_seconds)&&program.elapsed_active_seconds>=0)text+=` · Aktiv ${Math.round(program.elapsed_active_seconds)} s`;
-  if(override||loadingTempo)text+=' · Rest wird neu berechnet';
-  else if(['running','pausing','paused','waiting_tool'].includes(program.status)&&Number.isFinite(program.remaining_seconds)&&program.remaining_seconds>=0){
+  if(!override&&!loadingTempo&&!ramping&&['running','pausing','paused','waiting_tool'].includes(program.status)&&Number.isFinite(program.remaining_seconds)&&program.remaining_seconds>=0){
     const seconds=Math.ceil(program.remaining_seconds),minutes=Math.ceil(seconds/60);
     text+=seconds<60?` · Rest ca. ${seconds} s`:` · Rest ca. ${minutes} min`;
     if(program.remaining_manual_tool_changes)text+=' + Wechselpause';
@@ -1375,19 +1395,45 @@ function programRunStatus(state,submittedTempo=null){
     text+=` · G4 noch ${Math.ceil(program.dwell_remaining_seconds)} s`;
   return text;
 }
+function paintActionFeedback(notice) {
+  const feedback=$('action-feedback');
+  const text=notice?.text??'';
+  if(feedback.textContent!==text)feedback.textContent=text;
+  feedback.hidden=!text;
+  if(!text)return;
+  const level=notice.level??(notice.warning?'warning':'info');
+  if(feedback.dataset.level!==level)feedback.dataset.level=level;
+  const host=activePage==='manual'?$('speed').closest('.drive-fields'):
+    activePage==='gcode'?$('program-run'):$(activePage+'-view');
+  if(host&&feedback.parentElement!==host){
+    if(activePage==='manual')host.append(feedback);
+    else host.prepend(feedback);
+  }
+}
 function renderStatus() {
   const fresh=isFresh();
   const now=performance.now();
   paintConnectionLabels(fresh);
   const reload=typeof uiReloadRequired!=='undefined'&&uiReloadRequired;
+  const native=PipNcPermissions.native(state);
+  const motion=motionNotice&&now<motionNotice.expires?motionNotice:null;
+  const actionError=statusError?.expires&&now>=statusError.expires?null:statusError;
+  const pageNotice=activePage==='touch'?touchStatus:activePage==='gcode'?programStatus:null;
+  const receipts=typeof window!=='undefined'?window.PipNcCommitReceipt:null;
+  const resources={files:['program'],tools:['tools'],settings:['machine','network'],memory:['pos']}[activePage];
+  if(native&&!reload){
+    const feedback=[actionError?.page===activePage?actionError:null,
+      fresh&&['manual','touch'].includes(activePage)&&motion?{text:motion.text,level:'warning'}:null,
+      fresh?pageNotice:null,resources?receipts?.notice(resources):null].find(item=>item?.text);
+    paintActionFeedback(feedback);
+  }else paintActionFeedback(null);
   const primaryStatus=state?.controller?.diagnostics?.primary;
   const step=primaryStatus?.step;
-  const run=fresh&&step!==8&&!primaryStatus?.axis?programRunStatus(state,programStatus?.submittedTempo):'';
+  const run=fresh&&step!==8&&!primaryStatus?.axis?programRunStatus(state,native?null:programStatus?.submittedTempo):'';
   const list=reload?[{text:'GUI veraltet · Seite neu laden',level:'error',rank:3}]:chooseStatus({state,fresh,page:activePage,programRun:run,
-    motion:motionNotice&&now<motionNotice.expires?motionNotice:null,
-    receipt:typeof window!=='undefined'?window.PipNcCommitReceipt?.notice():null,
+    motion,receipt:native?null:receipts?.notice(),
     toolsDirty:typeof window!=='undefined'&&!!window.PipNcTools?.hasChanges(),
-    local:[statusError?.expires&&now>=statusError.expires?null:statusError,activePage==='touch'?touchStatus:activePage==='gcode'?programStatus:null]});
+    local:[actionError,pageNotice]});
   if(fresh){
     if(run)list.push({text:run,code:'program',level:step!==13&&step!==14&&['running','pausing'].includes(state.program.status)?'active':'info',navigate:activePage==='gcode'?null:'gcode'});
     else if(!list.length)list.push({text:'Kein Ablauf aktiv',code:'program-idle'});
@@ -1477,25 +1523,26 @@ function updateProgramStatus(notice) {
 function isConnected() { return socket?.readyState === WebSocket.OPEN; }
 function isFresh() { return !!state&&!(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)&&isConnected() && performance.now() - lastStateAt < freshnessWindow(state); }
 function controls() {
-  const connected = isFresh(), control = connected && !stateDisplay.syncing() && state?.can_control && !window.PipNcControlGate?.busy();
-  const limitsReady=state?.motion_limits_ready!==false;
-  const displayFresh=connected&&!stateDisplay.syncing();
+  const connected=isFresh(),displayFresh=connected&&!stateDisplay.syncing();
+  window.PipNcControlGate?.update(state,{fresh:connected,observerOnly:observerOnly||stateDisplay.syncing()});
   const native=PipNcPermissions.native(state),localPending=!!window.PipNcControlGate?.busy();
+  const control=displayFresh&&state?.can_control&&!localPending,limitsReady=state?.motion_limits_ready!==false;
   const permitted=operation=>displayFresh&&!localPending&&PipNcPermissions.allowed(state,operation);
   const channelBusy=typeof bulkChannelBusy==='function'&&bulkChannelBusy();
   const programActive=['running','pausing','paused','waiting_tool'].includes(state?.program?.status);
   const baseReady = native?displayFresh:control && state?.hardware_connected !== false && state?.controller?.motion_ready!==false && state?.controller?.diagnostics?.state!=='fault';
   const motionLocked=state?.controller?.motion_locked===true,ready=baseReady&&!motionLocked;
   const touchActive=!!window.PipNcTouch?.active();
-  const baseIdle=baseReady&&!state.busy&&!activeJog&&!touchActive,idle=baseIdle&&!motionLocked;
+  const baseIdle=baseReady&&!state.busy&&!activeJogs.size&&!touchActive,idle=baseIdle&&!motionLocked;
   const cap = state?.capabilities ?? {axes:["X","Y","Z"],home:true,park:true,probe:true,outputs:true};
   const referenced = state && Object.values(state.referenced).every(Boolean);
   const rawOutputs=native?undefined:state?.ethercat?.do,actuatorsOff=state?.controller?.runtime==='esp32-p4'
     ?Number.isInteger(rawOutputs)&&rawOutputs>=0&&rawOutputs<=255&&(rawOutputs&0xfe)===0:rawOutputs===0;
-  $("stop").disabled = !isConnected();
+  $("stop").disabled = !isConnected()||!!(socket?.hmi&&(!socket.hmiEpoch||uiReloadRequired));
   const acknowledgeId=coreAcknowledgement(state);
-  $("recover").disabled = native?!acknowledgeId||!permitted('event_ack'):!control || !cap.recover || !!state?.busy;
-  $("recover").textContent = !native&&state?.operation==='recover'?'Quittieren …':'Quittieren';
+  const acknowledging=!!acknowledgeId&&[...pending.values()].some(entry=>entry.coreAckId===acknowledgeId);
+  $("recover").disabled = native?!acknowledgeId||acknowledging||!permitted('event_ack'):!control || !cap.recover || !!state?.busy;
+  $("recover").textContent = (native?acknowledging:state?.operation==='recover')?'Quittieren …':'Quittieren';
   $("recover").title = native?'CORE-Meldung quittieren':state?.controller?.id==='ethercat'
     ? 'Antriebsfehler quittieren · Motorfreigaben bleiben aus; danach REF'
     : 'Controllerstörung quittieren';
@@ -1508,9 +1555,15 @@ function controls() {
   $("park").disabled = native?!permitted('park'):!idle || !cap.park || !referenced || !limitsReady;
   $("probe").disabled = native?!permitted('probe'):!idle || !cap.probe || !referenced || !!state?.spindle || !!state?.coolant;
   all("[data-drive]").forEach(b => {
-    if(native){b.disabled=!(permitted(driveMode==='distance'?'move':'jog')||(displayFresh&&state?.can_control===true&&activeJog?.button===b));return;}
+    if(native){
+      const blocked=window.PipNcTouchModel?.directionBlocked?.(state,b.dataset.axis,Number(b.dataset.sign));
+      const contact=activeJogs.get(b.dataset.axis);
+      const held=contact?.button===b;
+      b.disabled=!!blocked||!!(contact&&!held)||!(permitted(driveMode==='distance'?'move':'jog')||(displayFresh&&state?.can_control===true&&held));
+      return;
+    }
     const axisReady = ready && limitsReady && !touchActive && cap.axes.includes(b.dataset.axis) && (referenced||cap.manual_unreferenced===true);
-    b.disabled = driveMode === 'distance' ? !(axisReady && idle && cap.distance!==false) : !(axisReady && (!state.busy || activeJog?.button === b));
+    b.disabled = driveMode === 'distance' ? !(axisReady && idle && cap.distance!==false) : !(axisReady && (!state.busy || activeJogs.get(b.dataset.axis)?.button===b));
   });
   const outputLocked=!baseReady||!cap.outputs||programActive||['home','probe','probe_check','recover','path','program'].includes(state?.operation);
   $("spindle").disabled = native?!permitted(state?.spindle?'spindle_off':'spindle_on'):outputLocked || (!state?.spindle && (motionLocked || !limitsReady || !!state?.busy || touchActive));
@@ -1518,9 +1571,8 @@ function controls() {
   ["distance", "speed"].forEach(id => $(id).disabled = native?!displayFresh||!PipNcPermissions.allowed(state,'edit_machine'):!baseIdle);
   const speedLimits=$('manual-axis-speed-limits'),limitText=window.PipNcTouchModel?.speedLimitText(state,connected)??'';
   speedLimits.textContent=limitText;speedLimits.hidden=!limitText;
-  all('[data-drive-mode]').forEach(b=>b.disabled=native?!displayFresh||!!activeJog||touchActive:!!state?.busy||!!activeJog||touchActive);
-  window.PipNcControlGate?.update(state,{fresh:connected,observerOnly:observerOnly||stateDisplay.syncing()});
-  const commitReady=displayFresh&&!localPending&&!touchActive&&!activeJog&&!channelBusy;
+  all('[data-drive-mode]').forEach(b=>b.disabled=native?!displayFresh||!!activeJogs.size||touchActive:!!state?.busy||!!activeJogs.size||touchActive);
+  const commitReady=displayFresh&&!localPending&&!touchActive&&!activeJogs.size&&!channelBusy;
   const editing={connected,nativePolicy:native,canEdit:native?displayFresh&&!observerOnly&&PipNcPermissions.allowed(state,'edit_machine'):state?.controller?.runtime==='esp32-p4'?displayFresh&&!observerOnly&&state?.can_control===true:undefined,
     canSave:!!control&&!touchActive&&!state?.busy&&!programActive&&!state?.spindle&&!state?.coolant,simulation:state?.mode!=='live',controllerEpoch:state?.controller?.epoch,controllerId:state?.controller?.id,page:activePage,
     changeToken:displayFresh&&diagnosticViewMatches('par')?state?.par?.change_token:undefined};
@@ -1528,7 +1580,8 @@ function controls() {
   window.PipNcSettings?.update({...editing,canSave:native?commitReady&&PipNcPermissions.allowed(state,'settings_save'):editing.canSave,
     canSaveNetwork:displayFresh&&!channelBusy&&!observerOnly&&PipNcPermissions.allowed(state,'network_save'),readReady:legacyReads||(displayFresh&&activePage==='settings'&&diagnosticViewMatches('par'))});
   window.PipNcTools?.update({...editing,canSave:native?commitReady&&PipNcPermissions.allowed(state,'tools_save'):editing.canSave,readReady:legacyReads||(displayFresh&&activePage==='tools'&&diagnosticViewMatches('tools'))});
-  window.PipNcProgramFiles?.update({...editing,canSave:native?displayFresh&&!localPending&&PipNcPermissions.allowed(state,'file_save'):editing.canSave,commitBlocked:native&&channelBusy,connection:socket});
+  window.PipNcProgramFiles?.update({...editing,visible:activePage==='files',connected:displayFresh&&(!native||!!httpRequestTransport()),
+    canSave:native?PipNcPermissions.allowed(state,'file_save'):editing.canSave,commitBlocked:native&&channelBusy,connection:socket});
   window.PipNcMaintenance?.update(displayFresh?state:null);
   window.PipNcAdapterDiagnostics?.update(state?.controller);
   window.PipNcEthercat?.update(state,{fresh:displayFresh,details:displayFresh&&diagnosticViewMatches('cat'),canRecover:native?permitted('recover'):!!control,protect:controlGestureGuard,
@@ -1539,8 +1592,8 @@ function controls() {
   window.PipNcTouch?.update({...state,can_control:native?displayFresh&&state?.can_control===true:!!ready},{fresh:displayFresh,page:activePage});
 }
 function command(action, data = {}) {
-  if(action!=='stop'&&typeof uiReloadRequired!=='undefined'&&uiReloadRequired){showError('Seite neu laden.','warning');return false;}
-  if (action==='stop'?!isConnected():!isFresh()) { showError("Keine aktuelle Verbindung. Befehl nicht gesendet."); return false; }
+  if((action!=='stop'||socket?.hmi)&&typeof uiReloadRequired!=='undefined'&&uiReloadRequired){showError('Seite neu laden.','warning');return false;}
+  if (action==='stop'?(!isConnected()||socket?.hmi&&!socket.hmiEpoch):!isFresh()) { showError("Keine aktuelle Verbindung. Befehl nicht gesendet."); return false; }
   if(stateDisplay.syncing()&&!['stop','jog_stop','touch_end','touch_release','touch_brake','release_control'].includes(action)){
     showError('Anzeige wird synchronisiert · keine neue Bedienaktion.','warning');return false;
   }
@@ -1558,11 +1611,13 @@ function command(action, data = {}) {
   const id = ++commandId;
   const attempt=socket,epoch=controllerEpoch,message={type:"command", id, action, ...data,...(action==='stop'&&data.scope!=='manual'?{}:{controller_epoch:epoch})};
   window.PipNcTouch?.commandSent?.(id,action,data);window.PipNcControlGate?.commandSent(id,action);
-  pending.set(id, {at:performance.now(),touchToken:action==='touch_delta'&&state?.controller?.runtime==='esp32-p4'?data.token:null});
+  pending.set(id, {at:performance.now(),page:activePage,coreAckId:action==='event_ack'?data.event_id:null,manualInput:['touch_begin','touch_grab','touch_delta','jog_start','move'].includes(action),
+    jogToken:(action==='jog_start'||action==='jog_stop')&&state?.controller?.runtime==='esp32-p4'?data.token:null,
+    touchToken:action.startsWith('touch_')&&state?.controller?.runtime==='esp32-p4'?data.token:null});
   if(bulk){
     const abort=new AbortController();httpCommands.set(id,{attempt,epoch,abort:()=>abort.abort()});
     sendHttpMessage(message,transport,attempt,epoch,abort.signal).finally(bulkRelease);
-  }else attempt.send(JSON.stringify(message));
+  }else attempt.send(attempt.hmi?PipNcHmi.encode(message):JSON.stringify(message));
   return true;
 }
 // Only idempotent view reads may wait for the bulk channel. Writes and motion
@@ -1616,7 +1671,7 @@ function request(action,data={}) {
 function requestNow(action,data={}) {
   if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)return Promise.reject(new Error('Seite neu laden.'));
   if(!isFresh())return Promise.reject(new Error('Keine aktuelle Verbindung.'));
-  if(state?.controller?.motion_locked===true&&['program_start','program_resume','program_park'].includes(action))return Promise.reject(new Error('Bewegungsstarts gesperrt.'));
+  if(state?.controller?.motion_locked===true&&['program_start','program_resume','program_park','program_override'].includes(action))return Promise.reject(new Error(action==='program_override'?'Bedienung gesperrt.':'Bewegungsstarts gesperrt.'));
   if(stateDisplay.syncing()&&!['state_barrier','settings_read','network_read','tools_read','program_read','program_compile','program_pause','program_abort'].includes(action))return Promise.reject(new Error('Anzeige wird synchronisiert · keine neue Bedienaktion.'));
   if(['program_start','program_park','program_resume','program_override'].includes(action)&&(!state?.can_control||window.PipNcControlGate?.busy()))return Promise.reject(new Error('Bedienung gesperrt · zuerst zum Bedienen schieben.'));
   const http=state?.controller?.runtime==='esp32-p4'&&action!=='state_barrier'&&!shortProgramRequest(action);
@@ -1630,7 +1685,7 @@ function requestNow(action,data={}) {
     queries.set(id,{resolve,reject,timer,epoch,attempt,action,receiptResource,receiptStarted:false,abort:abort?()=>abort.abort():null,uncertainMotion:state?.controller?.runtime==='esp32-p4'&&['program_start','program_resume'].includes(action)});
     const message={type:'request',id,action,data,controller_epoch:epoch};
     if(http)sendHttpMessage(message,transport,attempt,epoch,abort.signal);
-    else attempt.send(JSON.stringify(message));
+    else attempt.send(attempt.hmi?PipNcHmi.encode(message):JSON.stringify(message));
   });
 }
 function httpRequestTransport(){
@@ -1678,23 +1733,35 @@ function receiveReply(message,attempt,channel='WebSocket',boundEpoch=null){
       $('latency').textContent=`${channel} · ${Math.round(performance.now()-sent.at)} ms`;
       pending.delete(message.id);httpCommands.delete(message.id);
       if(message.type==='ack'&&message.commit)window.PipNcCommitReceipt?.record(message.commit,'pos');
+      if(message.type==='ack'&&sent.jogToken)
+        for(const jog of activeJogs.values())if(jog.token===sent.jogToken)jog.acknowledged=true;
+      if(message.type==='ack'&&sent.manualInput&&statusError?.retryAfter!=null&&message.id>statusError.retryAfter){
+        statusError=null;renderStatus();renderDiagnostics();
+      }
       window.PipNcTouch?.acknowledged?.(message.id,message.type==='ack');window.PipNcControlGate?.reply(message.id,message.type==='ack');
     }
     if(message.type==='error'){
+      if(sent?.jogToken){
+        for(const jog of activeJogs.values())if(jog.token===sent.jogToken)forgetJog(jog);
+      }
       if(sent?.touchToken){
-        if(window.PipNcTouch?.token()!==sent.touchToken)return;
+        const touch=window.PipNcTouch;
+        if(!(touch?.tokens?.()??[touch?.token()]).includes(sent.touchToken))return;
         if(message.message?.id===20013)return; // An old sample cannot authorize motion.
         if(message.message?.id===20012){
-          window.PipNcTouch.end();
+          if(!touch.contactEnded?.(sent.touchToken)&&!touch.cancelToken?.(sent.touchToken,false))touch.end();
           return;
         }
+        if(!touch.cancelToken?.(sent.touchToken))touch.end();
       }
-      window.PipNcTouch?.end();
+      if(!sent?.jogToken&&!sent?.touchToken)window.PipNcTouch?.end();
       const text=message.message&&typeof message.message==='object'?PipNcStatusText.message(message.message):message.error||
         ((state?.controller?.runtime!=='esp32-p4'||state.controller.ui_version!==12)&&typeof message.message==='string'?message.message:'')||'Befehl abgelehnt.';
-      const atLimit=[20043,20047].includes(message.message?.id);
-      if(atLimit)showError(text,'warning',4000);else showError(text);
-      if(activeJog)endJog();
+      if([20040,20042].includes(message.message?.id))showError(text,'warning',4000,sent?.manualInput?message.id:null,sent?.page);
+      else if([20043,20047].includes(message.message?.id))showError(text,'warning',4000,null,sent?.page);
+      else showError(text,'error',undefined,null,sent?.page);
+      if(sent?.jogToken||sent?.coreAckId)controls();
+      else if(activeJogs.size)endJog();
     }
   }
 }
@@ -1713,13 +1780,14 @@ function sendHttpMessage(message,transport,attempt,epoch,signal){
     (acceptedWriteReceipt(queries.get(message.id),attempt)&&queries.get(message.id).epoch===epoch));
   return Promise.resolve().then(()=>{
     if(!current()||signal.aborted)throw new Error('Anbindung wurde gewechselt.');
-    const exchange=fetch(transport.url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-PipNC-Session':transport.token},body:JSON.stringify(message),signal});
+    const exchange=fetch(transport.url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':attempt.hmi?'application/octet-stream':'application/json','X-PipNC-Session':transport.token},
+      body:attempt.hmi?PipNcHmi.encode(message):JSON.stringify(message),signal});
     const query=queries.get(message.id);if(message.type==='request'&&acceptedWriteReceipt({...query,receiptStarted:true},attempt)&&query.epoch===epoch)query.receiptStarted=true;
     return exchange;
   }).then(async response=>{
     if(!replyCurrent())throw new Error('Anbindung wurde gewechselt. Antwort verworfen.');
     if(!response.ok)throw new Error(await httpFailureMessage(response));
-    const reply=await response.json();
+    const reply=attempt.hmi?PipNcHmi.decode(await response.arrayBuffer()):await response.json();
     if(!replyCurrent())throw new Error('Anbindung wurde gewechselt. Antwort verworfen.');
     if(!reply||reply.id!==message.id||(message.type==='request'?(reply.type!=='result'||typeof reply.ok!=='boolean'):!['ack','error'].includes(reply.type)))throw new Error('Dateikanal: Antwort passt nicht zur Anfrage. Stand neu laden.');
     receiveReply(reply,attempt,'HTTP',epoch);
@@ -1742,17 +1810,57 @@ function numeric(id, label) {
   if (!Number.isFinite(value) || value <= 0) { showError(`${label}: bitte eine positive Zahl eingeben.`); $(id).focus(); return null; }
   return value;
 }
-function endJog() {
-  if (!activeJog) return;
-  const jog = activeJog; activeJog = null;
+function manualSpeed(axis) {
+  const speed=numeric('speed','Geschwindigkeit');
+  if(speed===null||!PipNcPermissions.native(state))return speed;
+  const limit=state.axis_max_speed?.[axis],hasLimit=Number.isFinite(limit)&&limit>0;
+  if(speed>=.1&&(!hasLimit||speed<=limit))return speed;
+  const range=hasLimit?'0,1 bis '+limit.toLocaleString('de-AT',{maximumFractionDigits:3}):'mindestens 0,1';
+  showError(`${axis} · Tempo ${range} mm/s eingeben.`,'warning',4000,commandId);
+  return null;
+}
+function endJog(target=null,refresh=true) {
+  let ended=false;
+  for(const jog of target?[target]:activeJogs.values()){
+    if(!forgetJog(jog))continue;
+    command("jog_stop",{token:jog.token});
+    ended=true;
+  }
+  if(ended&&refresh)controls();
+}
+function forgetJog(jog) {
+  if(activeJogs.get(jog.axis)!==jog)return false;
+  activeJogs.delete(jog.axis);
   jog.button.classList.remove("held");
-  command("jog_stop", {token:jog.token});
+  return true;
+}
+function clearJogs() {
+  for(const jog of activeJogs.values())forgetJog(jog);
+}
+function startJog(button,contact) {
+  const {axis,sign}=button.dataset;
+  if(driveMode!=='endless'||button.disabled||!isFresh()||!['X','Y','Z'].includes(axis)||
+    activeJogs.has(axis)||(!PipNcPermissions.native(state)&&activeJogs.size))return;
+  if(contact.pointerId!==undefined&&[...activeJogs.values()].some(jog=>jog.pointerId===contact.pointerId))return;
+  const speed=manualSpeed(axis);
+  if(speed===null)return;
+  if(contact.pointerId!==undefined){
+    try{button.setPointerCapture(contact.pointerId);}catch{return;}
+  }
+  const token=`${Date.now()}-${++commandId}`;
+  const jog={...contact,button,axis,token,observed:false};
+  activeJogs.set(axis,jog);
+  button.classList.add('held');
+  if(!command('jog_start',{axis,direction:Number(sign),speed,token}))forgetJog(jog);
   controls();
+}
+function endPointerJog(event) {
+  for(const jog of activeJogs.values())if(jog.pointerId===event.pointerId){endJog(jog);return;}
 }
 function stopAll(scope) {
   window.PipNcTouch?.end(false);
-  if (activeJog) { activeJog.button.classList.remove("held"); activeJog = null; }
-  command("stop", scope==='manual'?{scope:'manual'}:{}); controls();
+  clearJogs();
+  command("stop",scope==='manual'?{scope:'manual'}:{});controls();
 }
 const ethercatSignalCatalog=Object.fromEntries(['X','Y','Z'].map(axis=>['ethercat-ref-'+axis,{
   label:'Ref'+axis,function:'Ref'+axis,group:'Eingänge · EtherCAT',description:`EL7041 ${axis} Input 1 · Statusbit 11 · aktiv high`
@@ -1795,7 +1903,7 @@ function render(next) {
   if(controllerEpoch!==null&&epoch!==controllerEpoch){
     cancelQueuedBulkReads('Steuerung neu verbunden · Anfrage verworfen.');
     window.PipNcTouch?.end(false);
-    if(activeJog){activeJog.button.classList.remove('held');activeJog=null;}
+    clearJogs();
     pending.clear();readyMode=null;programStatus=null;statusError=null;motionNotice=null;limitSuppression=null;lastReportedLimit=null;graphicKey='';
     for(const [id,query] of queries){if(acceptedWriteReceipt(query,socket))continue;clearTimeout(query.timer);queries.delete(id);query.abort?.();query.reject(new Error('Steuerung neu verbunden · Anfrage verworfen.'));}
     abortHttpCommands();
@@ -1803,9 +1911,23 @@ function render(next) {
   }
   controllerEpoch=epoch;
   state = next; lastStateAt = performance.now();
+  if(activeJogs.size){
+    if(!state.can_control||state.controller?.motion_locked===true)clearJogs();
+    else if(PipNcPermissions.native(state)){
+      for(const jog of activeJogs.values()){
+        if(window.PipNcTouchModel?.directionBlocked?.(state,jog.axis,Number(jog.button.dataset.sign))){
+          endJog(jog,false);
+        }else if(jog.acknowledged&&Number.isInteger(state.jog_mask)){
+          if(state.jog_mask&(1<<"XYZ".indexOf(jog.axis)))jog.observed=true;
+          else if(jog.observed)forgetJog(jog);
+        }
+      }
+    }else if(!state.busy&&pending.size===0)clearJogs();
+  }
   if(state.hardware_connected===false||state.capabilities?.recover||!['X','Y','Z'].every(a=>state.referenced?.[a])){motionNotice=null;lastReportedLimit=null;}
   else {
-    if(state.touch?.target_velocity_mm_s)motionIntent({axis:state.touch.axis,direction:Math.sign(state.touch.target_velocity_mm_s)});
+    if(state.touch?.target_velocity_mm_s&&['X','Y','Z'].includes(state.touch.axis))
+      motionIntent({axis:state.touch.axis,direction:Math.sign(state.touch.target_velocity_mm_s)});
     recordMotionLimit(state.touch?.limit);
   }
   // UI5/6 legacy, UI7 views and explicit UI8–12 receipts. UI12 machine
@@ -1813,7 +1935,8 @@ function render(next) {
   const advertised=state.controller?.ui_version;
   const uiVersion=Number.isInteger(advertised)&&advertised>=12?12:advertised===11?11:advertised===10?10:advertised===9?9:advertised===8?8:advertised===7?7:advertised===6?6:5;
   const readyKey=state.mode+':'+controllerEpoch+':'+uiVersion;
-  if (readyMode !== readyKey && socket?.readyState === WebSocket.OPEN) {
+  if(socket?.hmi&&socket.hmiEpoch===controllerEpoch)readyMode=readyKey;
+  else if (readyMode !== readyKey && socket?.readyState === WebSocket.OPEN) {
     const ready={type:'ready',ui_version:uiVersion,mode:state.mode,controller_epoch:controllerEpoch};
     if(state.controller?.gui_revision!==undefined)ready.gui_revision=pipncGuiRevision;
     socket.send(JSON.stringify(ready));
@@ -1821,9 +1944,6 @@ function render(next) {
   }
   syncDiagnosticView();
   window.PipNcPrograms?.updateState(next,{details:isFresh()&&!stateDisplay.syncing()&&diagnosticViewMatches('code')});
-  if (activeJog && !state.busy && pending.size === 0) {
-    activeJog.button.classList.remove("held"); activeJog = null;
-  }
   // Faults, ownership, touch tickets and control gates are accepted for every
   // state. Expensive position/SVG painting uses only the latest state below.
   renderStatus();controls();
@@ -1853,7 +1973,6 @@ function paintState() {
     $(name).setAttribute("aria-pressed", String(state[name]));
   }
   renderStatus();
-  $("activity").textContent = state.busy ? `${Number.isFinite(state.speed)?state.speed.toFixed(1).replace(".", ","):'—'} mm/s` : "";
 }
 function createStateDisplay({now,frame,cancel,paint,sync,barrier,visible,timer,clearTimer,stall=500}) {
   let generation=0,pendingFrame=0,latest=null,lastSeq=0,epoch=null;
@@ -1959,11 +2078,23 @@ function maybeAutoReloadGui(){
   }catch{return;}
   location.reload();
 }
+function requireGuiReload(autoReload){
+  guiReloadPending=autoReload;uiReloadRequired=true;readyMode=null;
+  for(const query of queries.values()){clearTimeout(query.timer);query.abort?.();query.reject(new Error('Seite neu laden.'));}
+  queries.clear();abortHttpCommands();pending.clear();window.PipNcTouch?.end(false);
+  clearJogs();
+  stateDisplay.reset();diagnosticViews.reset();
+  window.PipNcPrograms?.updateState(null,{details:false});controls();renderStatus();
+  maybeAutoReloadGui();
+}
 function connect() {
   if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)return;
   const scheme = location.protocol === "https:" ? "wss" : "ws";
   try {
-    socket = new WebSocket(`${scheme}://${location.host}/ws${observerOnly?'?observe=1':''}`);
+    const hmi=typeof PipNcHmi!=='undefined';
+    const query=hmi?(observerOnly?'?hmi=1&observe=1':'?hmi=1'):(observerOnly?'?observe=1':'');
+    socket = new WebSocket(`${scheme}://${location.host}/ws${query}`);
+    if(hmi){socket.binaryType='arraybuffer';socket.hmi=true;}
   } catch (error) {
     $("mode").title = `Verbindung blockiert: ${error}`;
     controls();renderStatus();
@@ -1979,8 +2110,19 @@ function connect() {
     }
   },3000);
   socket.onmessage = event => {
-    if(attempt!==socket)return;
-    const message = JSON.parse(event.data);
+    if(attempt!==socket||(attempt.hmi&&uiReloadRequired))return;
+    let message;
+    try{message=attempt.hmi?PipNcHmi.decode(event.data,!!attempt.hmiEpoch):JSON.parse(event.data);}
+    catch{attempt.close();return;}
+    if(message.type==='hello'){
+      if(uiReloadRequired)return;
+      attempt.hmiEpoch=message.epoch;
+      attempt.send(PipNcHmi.encode({type:'ready',ui_version:12,mode:'live',controller_epoch:message.epoch,gui_revision:pipncGuiRevision}));
+      return;
+    }
+    if(message.type==='version_mismatch'){
+      clearTimeout(connectTimeout);requireGuiReload(false);return;
+    }
     if (message.type === "state") {
       clearTimeout(connectTimeout);
       if(typeof uiReloadRequired!=='undefined'&&uiReloadRequired)return;
@@ -1988,16 +2130,10 @@ function connect() {
       const localRevision=typeof pipncGuiRevision==='undefined'?'':pipncGuiRevision;
       const staleBundle=(localRevision.length===64||advertised?.gui_revision!==undefined)&&advertised?.gui_revision!==localRevision;
       if(advertised?.runtime==='esp32-p4'&&(staleBundle||advertised.ui_version_mismatch===true||Number.isInteger(advertised.ui_version)&&advertised.ui_version>12)){
-        guiReloadPending=staleBundle&&validGuiRevision(localRevision)&&validGuiRevision(advertised.gui_revision)&&
-          message.busy===false&&!state?.busy&&!state?.can_control&&!activeJog&&!window.PipNcTouch?.active()&&
-          !pending.size&&!httpCommands.size&&![...queries.values()].some(query=>query.receiptResource||query.uncertainMotion)&&!hasGuiDrafts();
-        uiReloadRequired=true;readyMode=null;
-        for(const query of queries.values()){clearTimeout(query.timer);query.abort?.();query.reject(new Error('Seite neu laden.'));}queries.clear();
-        abortHttpCommands();pending.clear();window.PipNcTouch?.end(false);
-        if(activeJog){activeJog.button.classList.remove('held');activeJog=null;}
-        stateDisplay.reset();diagnosticViews.reset();
-        window.PipNcPrograms?.updateState(null,{details:false});controls();renderStatus();
-        maybeAutoReloadGui();return;
+        requireGuiReload(staleBundle&&validGuiRevision(localRevision)&&validGuiRevision(advertised.gui_revision)&&
+          message.busy===false&&!state?.busy&&!state?.can_control&&!activeJogs.size&&!window.PipNcTouch?.active()&&
+          !pending.size&&!httpCommands.size&&![...queries.values()].some(query=>query.receiptResource||query.uncertainMotion)&&!hasGuiDrafts());
+        return;
       }
       if(advertised?.runtime==='esp32-p4'&&advertised.epoch===controllerEpoch)closeStaleConnection(performance.now(),true);
       if(stateDisplay.receive(message,render)){
@@ -2010,8 +2146,10 @@ function connect() {
         // authority. Only the socket/epoch that accepted this known UI8–12 state may ACK.
         if(attempt===socket&&attempt.readyState===WebSocket.OPEN&&controller?.runtime==='esp32-p4'&&(controller.ui_version===8||controller.ui_version===9||controller.ui_version===10||controller.ui_version===11||controller.ui_version===12)&&
            typeof controller.epoch==='string'&&/^p4-[0-9a-f]{16}$/.test(controller.epoch)&&controller.epoch===controllerEpoch&&
-           Number.isSafeInteger(message.seq)&&message.seq>0)
-          attempt.send(JSON.stringify({type:'state_ack',seq:message.seq,controller_epoch:controller.epoch}));
+           Number.isSafeInteger(message.seq)&&message.seq>0){
+          const ack={type:'state_ack',seq:message.seq,controller_epoch:controller.epoch};
+          attempt.send(attempt.hmi?PipNcHmi.encode(ack):JSON.stringify(ack));
+        }
         window.PipNcPrograms?.connected();
       }
     }
@@ -2028,7 +2166,7 @@ function connect() {
     pending.clear(); state = null;
     window.PipNcPrograms?.updateState(null,{details:false});
     stateDisplay.reset();
-    if (activeJog) { activeJog.button.classList.remove("held"); activeJog = null; }
+    clearJogs();
     $("latency").textContent = "WebSocket · — ms";
     lastStateAt = 0;
     renderStatus();
@@ -2046,7 +2184,7 @@ $("recover").onclick = () => {
   if($("recover").disabled||$("recover").hidden)return;
   statusError=null;
   const event_id=coreAcknowledgement(state);
-  if(event_id)command('event_ack',{event_id});
+  if(event_id){if(command('event_ack',{event_id}))controls();}
   else if(!PipNcPermissions.native(state))command('recover');
 };
 all("[data-action]").forEach(b => b.onclick = () => {
@@ -2079,6 +2217,7 @@ const navigationItems={
   memory:{short:'POS',name:'Positionen',symbol:'#i-zero'},
   programs:{short:'GEN',name:'Generator',path:'M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h6v6h-6Z'},
   gcode:{short:'CODE',name:'G-Code',path:'M4 5h16M4 10h12M4 15h16M4 20h12'},
+  files:{short:'CARD',name:'SD-Dateien',path:'M5 3h10l4 4v14H5ZM8 5v5m4-5v5m4-3v3M8 17h8'},
   tools:{short:'TOOL',name:'Werkzeuge',path:'M8 3h8v7H8ZM9 10v7l3 4 3-4v-7M9 13l6 2m-6 0 6 2'},
   help:{short:'HLP',name:'Befehlsreferenz',path:'M4 3h16v18H4ZM9 8a3 3 0 0 1 6 0c0 2-3 2-3 4m0 4v1'},
   diagnostic:{short:'CAT',name:'EtherCAT-Diagnose',path:'M5 3h14v10h-4v4H9v-4H5ZM8 3v5m3-5v5m3-5v5m3-5v5M12 17v4M5 21h14'},
@@ -2106,40 +2245,39 @@ all('[data-drive-mode]').forEach(b=>b.onclick=()=>{
 });
 all("[data-drive]").forEach(b => b.addEventListener('click',()=> {
   if(driveMode!=='distance')return;
-  const distance = numeric("distance", "Distanz"), speed = numeric("speed", "Geschwindigkeit");
+  const distance = numeric("distance", "Distanz"), speed = manualSpeed(b.dataset.axis);
   if (distance !== null && speed !== null) command("move", {axis:b.dataset.axis, direction:Number(b.dataset.sign), distance, speed});
 }));
 for (const name of ["spindle", "coolant"]) $(name).onclick = () => command("output", {output:name, value:!state[name]});
 all("input").forEach(input => input.addEventListener("focus", () => input.select()));
 all("[data-drive]").forEach(button => {
   button.addEventListener("contextmenu", event => event.preventDefault());
-  button.addEventListener("pointerdown", event => {
-    if (driveMode!=='endless' || event.button !== 0 || activeJog || button.disabled || !isFresh()) return;
+  button.addEventListener("pointerdown",event=>{
+    if(driveMode!=='endless'||event.button!==0||button.disabled)return;
     event.preventDefault();
-    const speed = numeric("speed", "Geschwindigkeit"); if (speed === null) return;
-    const token = `${Date.now()}-${++commandId}`;
-    activeJog = {button, token, pointerId:event.pointerId};
-    button.classList.add("held"); button.setPointerCapture(event.pointerId);
-    if (!command("jog_start", {axis:button.dataset.axis, direction:Number(button.dataset.sign), speed, token})) {activeJog = null;button.classList.remove('held');}
-    controls();
+    startJog(button,{pointerId:event.pointerId});
   });
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) button.addEventListener(type, event => {
-    if (activeJog?.pointerId === event.pointerId) endJog();
+  for(const type of ["pointerup","pointercancel","lostpointercapture"])button.addEventListener(type,event=>{
+    const jog=activeJogs.get(button.dataset.axis);
+    if(jog?.button===button&&jog.pointerId===event.pointerId)endJog(jog);
   });
   button.addEventListener('keydown',event=>{
     if(driveMode!=='endless'||![' ','Enter'].includes(event.key))return;
-    event.preventDefault();if(event.repeat||activeJog||button.disabled||!isFresh())return;
-    const speed=numeric('speed','Geschwindigkeit');if(speed===null)return;
-    const token=`key-${Date.now()}-${++commandId}`;
-    activeJog={button,token,keyboard:true};button.classList.add('held');
-    if(!command('jog_start',{axis:button.dataset.axis,direction:Number(button.dataset.sign),speed,token})){activeJog=null;button.classList.remove('held');}
-    controls();
+    event.preventDefault();if(event.repeat)return;
+    startJog(button,{key:event.key});
   });
-  button.addEventListener('keyup',event=>{if([' ','Enter'].includes(event.key)&&activeJog?.keyboard){event.preventDefault();endJog();}});
-  button.addEventListener('blur',()=>{if(activeJog?.button===button)endJog();});
+  button.addEventListener('keyup',event=>{
+    const jog=activeJogs.get(button.dataset.axis);
+    if(jog?.button===button&&jog.key===event.key){event.preventDefault();endJog(jog);}
+  });
+  button.addEventListener('blur',()=>{
+    const jog=activeJogs.get(button.dataset.axis);
+    if(jog?.button===button&&jog.key)endJog(jog);
+  });
 });
-// Touch owns its captured pointerup; a bubbling release may start finite coast.
-window.addEventListener("pointerup", () => endJog());
+// A bubbling pointerup only stops the MAN contact that owns that pointer.
+window.addEventListener("pointerup",endPointerJog);
+window.addEventListener("pointercancel",endPointerJog);
 window.addEventListener("blur", () => {endJog();window.PipNcTouch?.end();usbResetSlider?.cancel();});
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { if (state?.can_control) stopAll('manual'); }
@@ -2171,15 +2309,15 @@ function closeStaleConnection(now,receiving=false){
   const age=now-lastStateAt,freshness=freshnessWindow(state);
   if(!lastStateAt||age<freshness||socket?.readyState!==WebSocket.OPEN)return false;
   if(state?.controller?.runtime!=='esp32-p4'){
-    if(activeJog)endJog();
+    if(activeJogs.size)endJog();
     window.PipNcTouch?.end();
     renderStatus();controls();socket.close();return true;
   }
   if(handledStateGapAt!==lastStateAt){
     handledStateGapAt=lastStateAt;
-    if(state?.can_control&&(activeJog||window.PipNcTouch?.token()||state.touch?.active))stopAll('manual');
+    if(state?.can_control&&(activeJogs.size||state.jog_mask||window.PipNcTouch?.token()||state.touch?.active))stopAll('manual');
     else{
-      if(activeJog){activeJog.button.classList.remove('held');activeJog=null;}
+      clearJogs();
       window.PipNcTouch?.end(false);
     }
     stateDisplay.resume();
@@ -2196,19 +2334,35 @@ setInterval(() => {
   if(state?.controller?.runtime==='esp32-p4'&&closeStaleConnection(now))return;
   if (socket?.readyState === WebSocket.OPEN && !document.hidden) {
     if(now-lastHeartbeatAt<heartbeatInterval(state))return;
-    socket.send(JSON.stringify({type:"heartbeat", jog_token:activeJog?.token ?? null,touch_token:window.PipNcTouch?.token()??null,controller_epoch:controllerEpoch}));
+    const heartbeat={type:"heartbeat",controller_epoch:controllerEpoch};
+    if(state?.controller?.runtime==='esp32-p4'){
+      heartbeat.jog_tokens=['X','Y','Z'].map(axis=>activeJogs.get(axis)?.token??null);
+      heartbeat.touch_tokens=window.PipNcTouch?.tokens?.()??[null,null];
+    }else{
+      heartbeat.jog_token=activeJogs.values().next().value?.token??null;
+      heartbeat.touch_token=window.PipNcTouch?.token()??null;
+    }
+    socket.send(socket.hmi?PipNcHmi.encode(heartbeat):JSON.stringify(heartbeat));
   }
   lastHeartbeatAt=now;
 }, 50);
 setInterval(() => {
-  closeStaleConnection(performance.now());
-  for (const [id, sent] of pending) if (performance.now() - sent.at > 2000) {
+  const now=performance.now();
+  closeStaleConnection(now);
+  if(statusError?.expires<=now||motionNotice?.expires<=now){
+    if(statusError?.expires<=now){statusError=null;renderDiagnostics();}
+    if(motionNotice?.expires<=now)motionNotice=null;
+    renderStatus();
+  }
+  for (const [id, sent] of pending) if (now - sent.at > 2000) {
     pending.delete(id);
     if(sent.touchToken){
-      if(window.PipNcTouch?.token()===sent.touchToken)stopAll('manual');
+      const touch=window.PipNcTouch;
+      if((touch?.tokens?.()??[touch?.token()]).includes(sent.touchToken)&&!touch?.cancelToken?.(sent.touchToken))
+        stopAll('manual');
       continue;
     }
-    showError("Befehl nicht bestätigt. Bitte Verbindung prüfen.");
+    showError("Befehl nicht bestätigt. Bitte Verbindung prüfen.",'error',undefined,null,sent.page);
     if (socket?.readyState === WebSocket.OPEN) { command("stop",{scope:'manual'}); socket.close(); }
     break;
   }
@@ -2225,8 +2379,9 @@ function initializePages(){
   window.PipNcTools?.init({request});
   window.PipNcProgramFiles?.init({request,getSource:()=>window.PipNcPrograms.source(),
     canLoad:()=>window.PipNcPrograms.canLoadFile(),
-    canSave:()=>isFresh()&&!stateDisplay.syncing()&&state?.can_control===true&&!observerOnly,
-    onLoad:file=>window.PipNcPrograms.loadFile(file)});
+    canSave:()=>isFresh()&&!stateDisplay.syncing()&&!observerOnly&&
+      (PipNcPermissions.native(state)?PipNcPermissions.allowed(state,'file_save'):state?.can_control===true),
+    onLoad:file=>{window.PipNcPrograms.loadFile(file);setView('gcode');}});
   window.PipNcHelp?.init();
   setView(location.hash.slice(1)||'manual');connect();
 }

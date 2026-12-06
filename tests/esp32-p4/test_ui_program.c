@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static unsigned checks,preparations,submissions,releases,stops,overrides;
+static unsigned checks,preparations,submissions,releases,cancellations,stops,overrides;
 static uint64_t now=1000000,assigned=100;
 static P4RuntimeSnapshot state;
 static P4MachineSettings machine;
@@ -41,6 +41,10 @@ void p4_runtime_release(const char *token){
     releases++;
     if(p4_runtime_owned(token)){native_owned=false;state.owner_active=false;state.program_ready=state.program_preparing=false;}
 }
+void p4_runtime_cancel_program_preparation(const char *token,uint64_t epoch,uint64_t id){
+    if(!p4_runtime_owned(token)||epoch!=state.controller_epoch||id!=assigned)return;
+    cancellations++;state.program_preparing=state.program_ready=false;
+}
 bool p4_runtime_abort_program(const char *token,uint64_t epoch,uint64_t id,PipNcDiagnostic *err){
     if(!p4_runtime_owned(token)||epoch!=state.controller_epoch||id!=assigned)return pipnc_diagnostic_fail(err,PIPNC_DIAG_UI_PROGRAM_RUN_IDENTITY);
     stops++;p4_runtime_release(token);state.mode=P4_STOPPING;state.control.reference_mask=0;return true;
@@ -55,7 +59,9 @@ bool p4_runtime_prepare_program_context(const char *token,const char *source,con
     return true;
 }
 uint64_t p4_runtime_program_preparation_id(const char *token,uint64_t epoch){return p4_runtime_owned(token)&&epoch==state.controller_epoch?assigned:0;}
-bool p4_runtime_override(const char *token,double percent,PipNcDiagnostic *err){(void)err;CHECK(p4_runtime_owned(token)&&percent>=1&&percent<=100);overrides++;return true;}
+bool p4_runtime_override(const char *token,uint64_t epoch,uint64_t id,double percent,PipNcDiagnostic *err){
+    (void)err;CHECK(p4_runtime_owned(token)&&epoch==state.controller_epoch&&id==state.program_id&&percent>=1&&percent<=100);overrides++;return true;
+}
 char *p4_runtime_program_document_bound(P4RuntimeSnapshot *out){
     *out=state;if(!cache[0])return NULL;
     size_t length=strlen(cache);char *copy=malloc(length+1);CHECK(copy);memcpy(copy,cache,length+1);
@@ -85,7 +91,7 @@ static void fixture(void){
     for(unsigned a=0;a<3;a++){word(a,4,5);state.control.output.control[a]=5;state.master.drives[a].status_word=3;}
     memset(&session,0,sizeof(session));session.authenticated=session.ready=true;session.epoch=17;strcpy(session.owner_token,owner);
     memset(expected_key,'a',64);expected_key[64]=0;
-    preparations=submissions=releases=stops=overrides=0;native_owned=true;prepare_fail=submit_fail=change_document=fail_reply=false;in_prepare=in_submit=NULL;cache[0]=0;error.id=0;fresh();
+    preparations=submissions=releases=cancellations=stops=overrides=0;native_owned=true;prepare_fail=submit_fail=change_document=fail_reply=false;in_prepare=in_submit=NULL;cache[0]=0;error.id=0;fresh();
     cJSON_Delete(received_context);received_context=NULL;
 }
 static cJSON *start_data(void){
@@ -99,7 +105,8 @@ static cJSON *binding(void){
     CHECK(cJSON_AddStringToObject(data,"run_id",run)&&cJSON_AddStringToObject(data,"client_token",client));return data;
 }
 static void prepared(void){
-    state.program_preparing=false;state.program_ready=true;state.program_id=assigned;strcpy(state.program_key,expected_key);state.program_motion_count=1;state.program_event_count=2;fresh();
+    state.program_preparing=false;state.program_ready=true;state.program_id=assigned;strcpy(state.program_key,expected_key);state.program_motion_count=1;state.program_event_count=2;
+    state.program_message=p4_message(P4_MSG_NONE);pipnc_diagnostic_clear(&state.program_error);fresh();
 }
 static void running(void){
     state.program_ready=false;state.control.program_id=assigned;state.control.program_active=state.control.program_attached=true;state.control.program_finished=false;state.control.program_phase=P4_PHASE_RUNNING;state.control.mode=P4_CONTROL_PROGRAM;
@@ -164,11 +171,38 @@ static void context_and_failures(void){
     fixture();cJSON_Delete(started());prepared();submit_fail=true;p4_ui_program_tick(submit,now);CHECK(submissions==1&&!stops);fresh();p4_ui_program_tick(submit,now);CHECK(submissions==1);
 }
 static void close_during_prepare(void){p4_ui_program_closed(owner);}
+static void rejected_preparation_keeps_owner(void){
+    for(unsigned scenario=0;scenario<3;scenario++){
+        fixture();cJSON_Delete(started());prepared();
+        if(scenario==0){
+            state.program_ready=false;state.program_message=p4_message_axis(P4_MSG_CONTROL_SOFT_LIMIT,2);
+        }else if(scenario==1){
+            state.program_ready=false;state.program_error=pipnc_diagnostic(PIPNC_DIAG_PROGRAM_21009);
+        }else strcpy(state.program_key,"unexpected-key");
+        p4_ui_program_tick(submit,now);
+        CHECK(!submissions&&!stops&&!releases&&cancellations==1&&state.owner_active&&native_owned);
+        CHECK(state.control.mode==P4_CONTROL_HOLD&&state.control.reference_mask==7&&state.control.enable_mask==7);
+        cJSON *read=cJSON_CreateObject(),*out=request("program_read",read),*job=get(out,"program");
+        CHECK(out&&strcmp(get(job,"status")->valuestring,"aborted")==0);
+        CHECK(get(job,"native_phase")->valueint==P4_PHASE_START_REJECTED);
+        const cJSON *message=get(job,"message"),*validation=get(job,"validation_error");
+        if(scenario==0){
+            CHECK(get(message,"id")->valueint==P4_MSG_CONTROL_SOFT_LIMIT);
+            CHECK(get(get(message,"params"),"axis")->valueint==2);
+        }else if(scenario==1){
+            CHECK(cJSON_IsNull(message)&&get(validation,"id")->valueint==PIPNC_DIAG_PROGRAM_21009);
+        }else CHECK(get(message,"id")->valueint==P4_MSG_PROGRAM_BINDING_INVALID);
+        cJSON_Delete(out);cJSON_Delete(read);
+        /* A fresh, explicit start uses the same browser lease. */
+        cJSON_Delete(started());prepared();p4_ui_program_tick(submit,now);
+        CHECK(submissions==1&&!stops&&!releases&&native_owned);
+    }
+}
 static void nested_tick(void){p4_ui_program_tick(submit,now);}
 static void close_during_submit(void){p4_ui_program_closed(owner);}
 static void cancellation(void){
     fixture();cJSON *pending=start_data(),*accepted=request("program_start",pending);CHECK(accepted);cJSON_Delete(accepted);cJSON_Delete(pending);
-    prepared();p4_ui_program_reply(owner,false);p4_ui_program_reply(owner,true);fresh();p4_ui_program_tick(submit,now);CHECK(!submissions&&!stops);
+    prepared();p4_ui_program_reply(owner,false);p4_ui_program_reply(owner,true);fresh();p4_ui_program_tick(submit,now);CHECK(!submissions&&!stops&&cancellations==1&&native_owned);
     fixture();in_prepare=close_during_prepare;cJSON *data=start_data();CHECK(!request("program_start",data)&&preparations==1&&!stops);cJSON_Delete(data);fresh();p4_ui_program_tick(submit,now);CHECK(!submissions);
     fixture();cJSON_Delete(started());prepared();in_submit=nested_tick;p4_ui_program_tick(submit,now);CHECK(submissions==1);in_submit=NULL;
     fixture();cJSON_Delete(started());prepared();in_submit=close_during_submit;p4_ui_program_tick(submit,now);CHECK(submissions==1&&!stops);in_submit=NULL;fresh();p4_ui_program_tick(submit,now);CHECK(submissions==1);
@@ -195,7 +229,10 @@ static void pause_resume_override(void){
     state.control.event_nonce=78;CHECK(!request("program_resume",data)&&submissions==4);cJSON_Delete(data);
     data=binding();CHECK(cJSON_AddNumberToObject(data,"override_percent",50));state.control.can_override=false;CHECK(!request("program_override",data)&&!overrides);
     state.control.program_phase=P4_PHASE_PAUSED;state.control.can_override=true;out=request("program_override",data);CHECK(out&&overrides==1&&submissions==4);cJSON_Delete(out);
-    state.control.override_preparing=true;CHECK(!request("program_override",data)&&overrides==1);cJSON_Delete(data);
+    state.control.program_phase=P4_PHASE_RUNNING;state.control.program_paused=false;
+    word(0,4,1);state.control.output.control[0]=1;state.control.output.velocity[0]=100;
+    CHECK((out=request("program_override",data))&&overrides==2&&submissions==4);cJSON_Delete(out);
+    state.control.can_override=false;state.control.program_phase=P4_PHASE_M0;CHECK(!request("program_override",data)&&overrides==2);cJSON_Delete(data);
     data=binding();cJSON_SetValuestring(get(data,"client_token"),other_client);CHECK(!request("program_abort",data)&&!stops);cJSON_Delete(data);
 }
 static void locked_program_controls(void){
@@ -218,7 +255,7 @@ static void locked_program_controls(void){
     CHECK(out&&cJSON_IsTrue(get(out,"can_control"))&&cJSON_IsFalse(get(get(out,"program"),"can_resume")));
     cJSON_Delete(out);cJSON_Delete(read);
     state.control.can_override=true;CHECK(cJSON_AddNumberToObject(data,"override_percent",50));
-    out=request("program_override",data);CHECK(out&&overrides==1&&!stops);cJSON_Delete(out);
+    CHECK(!request("program_override",data)&&!overrides&&!stops&&error.id==PIPNC_DIAG_UI_PROGRAM_MOTION_LOCKED);
     cJSON_DeleteItemFromObjectCaseSensitive(data,"override_percent");
     session.input_locked=false;out=request("program_resume",data);
     CHECK(out&&submissions==3&&!sent[2].pause&&!stops);cJSON_Delete(out);
@@ -254,7 +291,7 @@ static cJSON *base_preparing(void){
 static void pending_metadata_and_override(void){
     fixture();cJSON *data=start_data();cJSON_SetNumberValue(get(data,"override_percent"),50);
     cJSON *out=request("program_start",data);CHECK(out);cJSON *program=get(out,"program");
-    CHECK(get(program,"override_requested_percent")->valuedouble==50&&get(program,"override_percent")->valuedouble==100&&cJSON_IsTrue(get(program,"override_preparing")));
+    CHECK(get(program,"override_requested_percent")->valuedouble==50&&get(program,"override_percent")->valuedouble==100&&cJSON_IsFalse(get(program,"override_preparing")));
     cJSON_Delete(out);cJSON_Delete(data);
     program=base_preparing();cJSON_SetValuestring(get(program,"name"),"old 7948 block job");
     cJSON_ReplaceItemInObjectCaseSensitive(program,"origin",cJSON_Parse("{\"X\":200,\"Y\":200,\"Z\":62.5}"));
@@ -307,6 +344,6 @@ static void response_oom(void){
 }
 int main(void){
     CHECK(p4_ui_program_handles("program_read")&&!p4_ui_program_handles("program_park")&&!p4_ui_program_handles("program_compile")&&!p4_ui_program_handles(NULL));
-    start_once();admission();context_and_failures();cancellation();pause_resume_override();locked_program_controls();read_and_complete();old_terminal_and_deadlines();pending_metadata_and_override();terminal_never_masks_foreign_preparation();projection_preserves_page_partition();response_oom();
+    start_once();admission();context_and_failures();rejected_preparation_keeps_owner();cancellation();pause_resume_override();locked_program_controls();read_and_complete();old_terminal_and_deadlines();pending_metadata_and_override();terminal_never_masks_foreign_preparation();projection_preserves_page_partition();response_oom();
     cJSON_Delete(received_context);printf("P4 original program lifecycle: %u checks passed\n",checks);return 0;
 }

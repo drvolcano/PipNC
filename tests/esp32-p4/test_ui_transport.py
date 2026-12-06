@@ -63,6 +63,8 @@ PRELUDE = r'''
 #include "p4_storage_commit_json.h"
 #include "p4_ui_queries.h"
 #include "p4_ui_program.h"
+#include "p4_hmi.h"
+const uint8_t *p4_assets_version(void){static const uint8_t version[]={0,3,59};return version;}
 #include "@ROOT@/src/backend/json.h"
 #include <assert.h>
 #include <inttypes.h>
@@ -100,6 +102,7 @@ typedef int portMUX_TYPE;
 #define HTTPD_WS_CLIENT_HTTP 1
 #define HTTPD_WS_CLIENT_WEBSOCKET 2
 #define HTTPD_WS_TYPE_TEXT 1
+#define HTTPD_WS_TYPE_BINARY 2
 #define HTTPD_403_FORBIDDEN 403
 #define HTTPD_500_INTERNAL_SERVER_ERROR 500
 #define HTTPD_SOCK_ERR_TIMEOUT -9
@@ -125,6 +128,7 @@ typedef struct httpd_req {
  size_t input_offset,input_chunk;unsigned recv_calls,timeout_calls,oversize_calls;
  bool origin_ok,basic_ok,fragment;httpd_handle_t handle;void *sess_ctx;void(*free_ctx)(void*);
  char status[64],type[64],body[32768];size_t body_size;unsigned chunks,fail_chunk;
+    size_t binary_len;
 } httpd_req_t;
 static int64_t clock_us=1000000,clock_step=1;
 static unsigned heap_calls,heap_fail_count,ws_close_calls,ws_send_calls,command_calls;
@@ -178,10 +182,10 @@ static int httpd_req_get_hdr_value_str(httpd_req_t *r,const char *name,char *out
 static int mock_getpeername(int fd,struct sockaddr *out,socklen_t *size){(void)fd;CHECK(!lock_depth);peer_calls++;if(!peer_known){errno=ENOTCONN;return -1;}CHECK(*size>=sizeof(peer_address));memcpy(out,&peer_address,sizeof(peer_address));*size=sizeof(peer_address);return 0;}
 #define getpeername mock_getpeername
 bool p4_runtime_owned(const char *token){CHECK(!lock_depth);owned_calls++;if(owned_hook)owned_hook();return mock_owned&&!strcmp(token,"synthetic-owner");}
-static int httpd_req_recv(httpd_req_t *r,char *out,size_t size){r->recv_calls++;if(receive_update)receive_hook();if(r->timeout_calls){r->timeout_calls--;return HTTPD_SOCK_ERR_TIMEOUT;}if(r->oversize_calls){r->oversize_calls--;return (int)size+1;}if(r->input_offset>=strlen(r->input))return 0;size_t n=strlen(r->input)-r->input_offset;if(n>size)n=size;if(r->input_chunk&&n>r->input_chunk)n=r->input_chunk;memcpy(out,r->input+r->input_offset,n);r->input_offset+=n;return (int)n;}
+static int httpd_req_recv(httpd_req_t *r,char *out,size_t size){r->recv_calls++;if(receive_update)receive_hook();if(r->timeout_calls){r->timeout_calls--;return HTTPD_SOCK_ERR_TIMEOUT;}if(r->oversize_calls){r->oversize_calls--;return (int)size+1;}size_t len=r->binary_len?r->binary_len:strlen(r->input);if(r->input_offset>=len)return 0;size_t n=len-r->input_offset;if(n>size)n=size;if(r->input_chunk&&n>r->input_chunk)n=r->input_chunk;memcpy(out,r->input+r->input_offset,n);r->input_offset+=n;return (int)n;}
 static int httpd_req_to_sockfd(httpd_req_t *r){return r->socket;}
 static int httpd_ws_get_fd_info(httpd_handle_t h,int fd){(void)h;(void)fd;return snapshot.master.state;}
-static esp_err_t httpd_ws_recv_frame(httpd_req_t *r,httpd_ws_frame_t *frame,size_t capacity){recv_frame_calls++;frame->type=HTTPD_WS_TYPE_TEXT;frame->final=!r->fragment;frame->len=strlen(r->input);if(!capacity)return ESP_OK;CHECK(capacity>=frame->len);memcpy(frame->payload,r->input,frame->len);return ESP_OK;}
+static esp_err_t httpd_ws_recv_frame(httpd_req_t *r,httpd_ws_frame_t *frame,size_t capacity){recv_frame_calls++;frame->type=r->binary_len?HTTPD_WS_TYPE_BINARY:HTTPD_WS_TYPE_TEXT;frame->final=!r->fragment;frame->len=r->binary_len?r->binary_len:strlen(r->input);if(!capacity)return ESP_OK;CHECK(capacity>=frame->len);memcpy(frame->payload,r->input,frame->len);return ESP_OK;}
 int mock_getsockopt(int fd,int level,int option,void *out,socklen_t *length){(void)fd;(void)level;(void)option;(void)out;(void)length;socket_option_calls++;errno=EINVAL;return -1;}
 int mock_setsockopt(int fd,int level,int option,const void *value,socklen_t length){(void)fd;(void)level;(void)option;(void)value;(void)length;socket_option_calls++;errno=EINVAL;return -1;}
 #define getsockopt mock_getsockopt
@@ -227,16 +231,19 @@ static unsigned module_payload_size;
 static bool fail_state_build;
 cJSON *p4_ui_state(const P4RuntimeSnapshot *r,const P4MachineSettings *m,const P4UiSession *s,uint64_t seq,uint64_t now,const char *ticket){(void)m;(void)now;(void)ticket;CHECK(!lock_depth);clock_us+=37;state_build_calls++;built_cycles=r->master.cycles;built_view=s->view_id;if(fail_state_build)return NULL;char text[256];snprintf(text,sizeof(text),"{\"type\":\"state\",\"seq\":%llu,\"controller\":{\"epoch\":\"p4-%016llx\"},\"program\":{}}",(unsigned long long)seq,(unsigned long long)r->controller_epoch);return cJSON_Parse(text);}
 cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *r,const P4MachineSettings *m,const P4UiSession *s,uint64_t seq,uint64_t now,const char *ticket,const P4UiConnections *connections){connections_supplied=connections!=NULL;if(connections)supplied_connections=*connections;return p4_ui_state(r,m,s,seq,now,ticket);}
+cJSON *p4_ui_hmi_state(const P4RuntimeSnapshot *r,const P4MachineSettings *m,const P4UiSession *s,uint64_t seq,uint64_t now,const char *ticket,const P4UiConnections *connections,P4HmiStatus *status){
+    memset(status,0,sizeof(*status));return p4_ui_state_with_connections(r,m,s,seq,now,ticket,connections);
+}
 bool p4_runtime_control(const char *token,uint64_t seq,const P4ControlRequest *request,bool renew,bool release,PipNcDiagnostic *error){(void)token;(void)seq;(void)request;(void)renew;(void)release;(void)error;native_control_calls++;CHECK(lock_depth==1);return true;}
 void p4_ui_commands_init(P4UiSession *s,bool auth,bool observe,uint64_t epoch){CHECK(lock_depth==1);memset(s,0,sizeof(*s));s->authenticated=auth;s->observer=observe;s->epoch=epoch;}
 void p4_ui_commands_epoch(uint64_t epoch,char out[33]){snprintf(out,33,"p4-%016"PRIx64,epoch);}
 bool p4_ui_commands_bulk(const cJSON *j){const cJSON *v=cJSON_GetObjectItemCaseSensitive(j,"action");return cJSON_IsString(v)&&!strcmp(v->valuestring,"slot_store");}
-bool p4_ui_commands_handle(P4UiSession *s,const cJSON *j,uint64_t now,PipNcDiagnostic *error){(void)j;(void)now;command_calls++;CHECK(s);copied_client_sequence=s->client_sequence;if(fail_ack_heap)fail_print=true;if(!command_ok&&error)pipnc_diagnostic_fail(error,PIPNC_DIAG_UI_TRANSPORT_22214);return command_ok;}
+bool p4_ui_commands_handle(P4UiSession *s,const cJSON *j,uint64_t now,PipNcDiagnostic *error){(void)now;command_calls++;CHECK(s);const cJSON *type=cJSON_GetObjectItemCaseSensitive(j,"type");if(command_ok&&cJSON_IsString(type)&&!strcmp(type->valuestring,"ready"))s->ready=true;copied_client_sequence=s->client_sequence;if(fail_ack_heap)fail_print=true;if(!command_ok&&error)pipnc_diagnostic_fail(error,PIPNC_DIAG_UI_TRANSPORT_22214);return command_ok;}
 bool p4_ui_commands_handle_result(P4UiSession *s,const cJSON *j,uint64_t now,P4StorageCommit *commit,PipNcDiagnostic *error){
     p4_storage_commit_reset(commit);bool ok=p4_ui_commands_handle(s,j,now,error);if(ok&&commit)commit->committed=true;return ok;
 }
 
-void p4_ui_commands_close(P4UiSession *s){CHECK(lock_depth==1);command_closed_calls++;memset(s,0,sizeof(*s));}
+void p4_ui_commands_close(P4UiSession *s){CHECK(lock_depth==1);command_closed_calls++;s->ready=false;s->owner_token[0]=0;}
 void p4_ui_program_closed(const char *owner){CHECK(!lock_depth);CHECK(owner);program_closed_calls++;}
 void p4_ui_program_reply(const char *owner,bool delivered){CHECK(!lock_depth);reply_calls++;reply_delivered=delivered;snprintf(reply_owner,sizeof(reply_owner),"%s",owner);}
 bool p4_ui_query_handles(const char *action){return !strcmp(action,"settings_read")||!strcmp(action,"settings_save");}
@@ -708,7 +715,53 @@ static void test_rpc_oom_response(void){
   CHECK(!commit_live);cJSON_InitHooks(NULL);check_oom_response(&r);
  }
 }
-int main(int argc,char **argv){CHECK(argc==2);const char *names[]={"rpc_oom_response","short_program_rpc","pos_commit","session","barrier","rpc_guards","observer_rpc","start_reply","lost_reply","close_during_rpc","generation","receive","json_bounds","ws_send_failure","lost_reply_serialization","lost_reply_terminator","bulk_id_reservation","newer_ws_id_during_upload","epoch_during_upload","fragment","ws_ack_oom","ws_closed_socket","partial_send_deadline","complete_send_after_deadline","state_backpressure_skips_only_unsent_snapshot","scratch_fresh_values","header_boundaries","large_reply_fallback","partial_scratch_never_replayed","stale_and_fallback_oom","nonblocking_partial_recovery","nonblocking_no_socket_options","nonblocking_retry_errors","nonblocking_select_timeout","nonblocking_select_fatal","nonblocking_select_late","nonblocking_invalid_return","nonblocking_zero_return","nonblocking_retry_late","rpc_pacing_bytes","rpc_pacing_no_catchup","rpc_pacing_failure","rpc_pacing_start_gate","pump_dispatch_timing","pump_pending_timestamp","pump_queue_rejection","pump_timing_saturation","diagnostic_timing","diagnostic_failure_survives_free","diagnostic_input_reject","state_marker_delivery","view_dispatch","send_failure_context","state_credit_latest_only","state_credit_epoch_socket_and_types","state_credit_reload_once","state_credit_reply_and_fairness","active_connection_snapshot","connection_metadata_bounds_and_version","connection_probe_lifetime"};void(*tests[])(void)={test_rpc_oom_response,test_short_program_rpc,test_pos_commit,test_session,test_barrier,test_rpc_guards,test_observer_rpc,test_start_reply,test_lost_reply,test_close_during_rpc,test_generation,test_receive,test_json_bounds,test_ws_send_failure,test_lost_reply_serialization,test_lost_reply_terminator,test_bulk_id_reservation,test_newer_ws_id_during_upload,test_epoch_during_upload,test_fragment,test_ws_ack_oom,test_ws_closed_socket,test_partial_send_deadline,test_complete_send_after_deadline,test_state_backpressure_skips_only_unsent_snapshot,test_scratch_fresh_values,test_header_boundaries,test_large_reply_fallback,test_partial_scratch_never_replayed,test_stale_and_fallback_oom,test_nonblocking_partial_recovery,test_nonblocking_no_socket_options,test_nonblocking_retry_errors,test_nonblocking_select_timeout,test_nonblocking_select_fatal,test_nonblocking_select_late,test_nonblocking_invalid_return,test_nonblocking_zero_return,test_nonblocking_retry_late,test_rpc_pacing_bytes,test_rpc_pacing_no_catchup,test_rpc_pacing_failure,test_rpc_pacing_start_gate,test_pump_dispatch_timing,test_pump_pending_timestamp,test_pump_queue_rejection,test_pump_timing_saturation,test_diagnostic_timing,test_diagnostic_failure_survives_free,test_diagnostic_input_reject,test_state_marker_delivery,test_view_dispatch,test_send_failure_context,test_state_credit_latest_only,test_state_credit_epoch_socket_and_types,test_state_credit_reload_once,test_state_credit_reply_and_fairness,test_active_connection_snapshot,test_connection_metadata_bounds_and_version,test_connection_probe_lifetime};for(unsigned i=0;i<sizeof(tests)/sizeof(*tests);i++)if(!strcmp(argv[1],names[i])){tests[i]();CHECK(!lock_depth&&!socket_option_calls);printf("%s: %u actual-transport checks PASS\n",names[i],checks);return 0;}return 2;}
+static httpd_req_t binary_request(const char *text,uint8_t buffer[256]){
+ cJSON *json=cJSON_Parse(text);CHECK(json);size_t n=p4_hmi_encode(buffer,256,json,NULL);cJSON_Delete(json);CHECK(n);
+ httpd_req_t r=request((const char*)buffer);r.binary_len=n;r.content_len=n;r.sess_ctx=&clients[0];return r;
+}
+static void test_hmi_version_gate(void){
+ setup();
+ httpd_req_t opening=request("");opening.method=HTTP_GET;opening.uri="/ws?hmi=1";
+ CHECK(p4_ui_ws_handler(&opening)==ESP_OK&&clients[0].hmi&&!clients[0].session.ready);
+ pump_work(NULL);CHECK(wire_size==15&&wire[0]==0x82&&wire[2]==0&&wire[3]==3&&wire[4]==59&&wire[5]==P4_HMI_HELLO);
+ CHECK(!state_build_calls&&!command_calls);
+ uint8_t buffer[256];
+ httpd_req_t r=binary_request("{\"type\":\"command\",\"id\":1,\"action\":\"stop\"}",buffer);
+ CHECK(p4_ui_ws_handler(&r)==ESP_OK&&!command_calls);
+ r=binary_request(read_json,buffer);r.query=clients[0].query_token;
+ CHECK(p4_ui_rpc(&r)==ESP_OK&&!query_calls);
+ r=binary_request("{\"type\":\"ready\",\"ui_version\":12}",buffer);buffer[2]++;
+ wire_size=0;CHECK(p4_ui_ws_handler(&r)==ESP_OK&&!command_calls&&!clients[0].session.ready);
+ CHECK(wire_size==15&&wire[14]==1&&clients[0].session.ui_version_mismatch);
+ r=binary_request("{\"type\":\"ready\",\"ui_version\":12}",buffer);
+ CHECK(p4_ui_ws_handler(&r)==ESP_OK&&command_calls==1&&clients[0].session.ready);
+ clients[0].session.ui_version_mismatch=false;
+ clock_us+=100001;wire_size=0;pump_work(NULL);
+ CHECK(state_build_calls==1&&wire[0]==0x82&&wire[7]==P4_HMI_STATE);
+ r=binary_request("{\"type\":\"command\",\"id\":1,\"action\":\"stop\"}",buffer);
+ CHECK(p4_ui_ws_handler(&r)==ESP_OK&&command_calls==2);
+ r=binary_request(read_json,buffer);r.query=clients[0].query_token;
+ CHECK(p4_ui_rpc(&r)==ESP_OK&&query_calls==1&&r.body_size>4);
+ cJSON *reply=p4_hmi_decode((const uint8_t*)r.body,r.body_size);
+ CHECK(reply&&cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(reply,"ok")));cJSON_Delete(reply);
+ r=binary_request(read_json,buffer);r.query=clients[0].query_token;buffer[2]++;
+ CHECK(p4_ui_rpc(&r)==ESP_OK&&query_calls==1);
+
+ const uint8_t sample[80]={0,3,59,P4_HMI_TOUCH,23,0,0,0,0,0,0,0,3,0,0,0,
+    0,0,0,0,1,0,0,0,0,0,0,0,0,0,0x29,0x40};
+ cJSON *delta=p4_hmi_decode(sample,sizeof(sample));
+ CHECK(delta&&same(string(delta,"action"),"touch_delta")&&same(string(delta,"controller_epoch"),"p4-0000000000000017"));
+ CHECK(field(delta,"id")->valueint==3&&field(delta,"sequence")->valueint==1&&field(delta,"age_ms")->valuedouble==12.5);
+ CHECK(!p4_hmi_decode(sample,sizeof(sample)-1));cJSON_Delete(delta);
+ delta=p4_hmi_decode(sample,72);
+ CHECK(delta&&!field(delta,"displacement_mm")&&field(delta,"age_ms")->valuedouble==12.5);
+ cJSON_Delete(delta);CHECK(!p4_hmi_decode(sample,71));
+ uint8_t xy[80];memcpy(xy,sample,sizeof(xy));xy[3]=P4_HMI_TOUCH_XY;
+ delta=p4_hmi_decode(xy,sizeof(xy));
+ CHECK(delta&&field(delta,"velocity_x_mm_s")&&field(delta,"velocity_y_mm_s")&&!field(delta,"velocity_mm_s"));
+ cJSON_Delete(delta);CHECK(!p4_hmi_decode(xy,72));
+}
+int main(int argc,char **argv){CHECK(argc==2);const char *names[]={"hmi_version_gate","rpc_oom_response","short_program_rpc","pos_commit","session","barrier","rpc_guards","observer_rpc","start_reply","lost_reply","close_during_rpc","generation","receive","json_bounds","ws_send_failure","lost_reply_serialization","lost_reply_terminator","bulk_id_reservation","newer_ws_id_during_upload","epoch_during_upload","fragment","ws_ack_oom","ws_closed_socket","partial_send_deadline","complete_send_after_deadline","state_backpressure_skips_only_unsent_snapshot","scratch_fresh_values","header_boundaries","large_reply_fallback","partial_scratch_never_replayed","stale_and_fallback_oom","nonblocking_partial_recovery","nonblocking_no_socket_options","nonblocking_retry_errors","nonblocking_select_timeout","nonblocking_select_fatal","nonblocking_select_late","nonblocking_invalid_return","nonblocking_zero_return","nonblocking_retry_late","rpc_pacing_bytes","rpc_pacing_no_catchup","rpc_pacing_failure","rpc_pacing_start_gate","pump_dispatch_timing","pump_pending_timestamp","pump_queue_rejection","pump_timing_saturation","diagnostic_timing","diagnostic_failure_survives_free","diagnostic_input_reject","state_marker_delivery","view_dispatch","send_failure_context","state_credit_latest_only","state_credit_epoch_socket_and_types","state_credit_reload_once","state_credit_reply_and_fairness","active_connection_snapshot","connection_metadata_bounds_and_version","connection_probe_lifetime"};void(*tests[])(void)={test_hmi_version_gate,test_rpc_oom_response,test_short_program_rpc,test_pos_commit,test_session,test_barrier,test_rpc_guards,test_observer_rpc,test_start_reply,test_lost_reply,test_close_during_rpc,test_generation,test_receive,test_json_bounds,test_ws_send_failure,test_lost_reply_serialization,test_lost_reply_terminator,test_bulk_id_reservation,test_newer_ws_id_during_upload,test_epoch_during_upload,test_fragment,test_ws_ack_oom,test_ws_closed_socket,test_partial_send_deadline,test_complete_send_after_deadline,test_state_backpressure_skips_only_unsent_snapshot,test_scratch_fresh_values,test_header_boundaries,test_large_reply_fallback,test_partial_scratch_never_replayed,test_stale_and_fallback_oom,test_nonblocking_partial_recovery,test_nonblocking_no_socket_options,test_nonblocking_retry_errors,test_nonblocking_select_timeout,test_nonblocking_select_fatal,test_nonblocking_select_late,test_nonblocking_invalid_return,test_nonblocking_zero_return,test_nonblocking_retry_late,test_rpc_pacing_bytes,test_rpc_pacing_no_catchup,test_rpc_pacing_failure,test_rpc_pacing_start_gate,test_pump_dispatch_timing,test_pump_pending_timestamp,test_pump_queue_rejection,test_pump_timing_saturation,test_diagnostic_timing,test_diagnostic_failure_survives_free,test_diagnostic_input_reject,test_state_marker_delivery,test_view_dispatch,test_send_failure_context,test_state_credit_latest_only,test_state_credit_epoch_socket_and_types,test_state_credit_reload_once,test_state_credit_reply_and_fairness,test_active_connection_snapshot,test_connection_metadata_bounds_and_version,test_connection_probe_lifetime};for(unsigned i=0;i<sizeof(tests)/sizeof(*tests);i++)if(!strcmp(argv[1],names[i])){tests[i]();CHECK(!lock_depth&&!socket_option_calls);printf("%s: %u actual-transport checks PASS\n",names[i],checks);return 0;}return 2;}
 '''
 
 
@@ -719,10 +772,10 @@ class UiTransport(unittest.TestCase):
         directory = Path(cls.temporary.name)
         source = (ROOT / 'src/firmware/main/p4_ui.c').read_text()
         names = ('field', 'string', 'same', 'random_token', 'valid_token', 'equal_token',
-                 'accept_state_ack', 'state_eligible', 'unique_json', 'json_number_grammar', 'parse_message', 'diagnostic_or', 'reply', 'prepare_commit_ack', 'complete_commit_ack', 'short_program_request',
-                 'capture_connection', 'p4_ui_connections_snapshot', 'p4_ui_diagnostics', 'diagnostic_locked', 'diagnostic', 'diagnostic_send_failure', 'diagnostic_duration', 'diagnostic_time', 'ws_header', 'send_ws_packet', 'send_ws_text', 'send_ws', 'client_free', 'submit_native', 'pump_work', 'pump_task',
-                 'p4_ui_ws_handler', 'retain_request', 'client_current', 'copy_request_session', 'release_request',
-                 'send_rpc', 'rpc_status_error', 'p4_ui_rpc')
+                 'accept_state_ack', 'hello_needed', 'state_eligible', 'unique_json', 'json_number_grammar', 'parse_message', 'diagnostic_or', 'reply', 'prepare_commit_ack', 'complete_commit_ack', 'short_program_request',
+                 'capture_connection', 'p4_ui_connections_snapshot', 'p4_ui_diagnostics', 'diagnostic_locked', 'diagnostic', 'diagnostic_send_failure', 'diagnostic_duration', 'diagnostic_time', 'ws_header', 'send_ws_packet', 'send_ws_text', 'send_ws_image', 'send_ws', 'send_hmi_hello', 'client_free', 'submit_native', 'pump_work', 'pump_task',
+                 'hmi_uri', 'p4_ui_ws_handler', 'retain_request', 'client_current', 'copy_request_session', 'release_request',
+                 'send_rpc_image', 'send_rpc', 'rpc_status_error', 'p4_ui_rpc')
         functions = '\n'.join(body for _, body in sorted(extract(source, name) for name in names))
         globals_ = source[source.index('#define UI_CLIENTS'):source.index('static void capture_connection')]
         code = PRELUDE.replace('@ROOT@', str(ROOT)).replace('@GLOBALS@', globals_).replace('@FUNCTIONS@', functions) + TESTS
@@ -739,7 +792,7 @@ class UiTransport(unittest.TestCase):
         cls.executable = directory / 'transport'
         result = subprocess.run([cc, *flags, '-I'+str(ROOT/'src/firmware/main'),
                                  '-I'+str(ROOT/'src/firmware/main/compat'),
-                                 '-I'+str(cjson), str(fixture), str(vendor), '-o', str(cls.executable)],
+                                 '-I'+str(cjson), str(fixture), str(ROOT/'src/firmware/main/p4_hmi.c'), str(vendor), '-lm', '-o', str(cls.executable)],
                                 text=True, capture_output=True)
         if result.returncode:
             raise RuntimeError('Actual UI transport host compile failed:\n'+result.stdout+result.stderr)
@@ -778,7 +831,7 @@ class UiTransport(unittest.TestCase):
         type(self).checks += int(re.search(r': (\d+) actual-transport checks PASS', result.stdout)[1])
 
 
-for _name in ('session', 'barrier', 'rpc_guards', 'observer_rpc', 'start_reply', 'lost_reply',
+for _name in ('hmi_version_gate', 'session', 'barrier', 'rpc_guards', 'observer_rpc', 'start_reply', 'lost_reply',
               'close_during_rpc', 'generation', 'receive', 'json_bounds', 'ws_send_failure',
               'lost_reply_serialization', 'lost_reply_terminator', 'bulk_id_reservation',
               'newer_ws_id_during_upload', 'epoch_during_upload', 'fragment', 'ws_ack_oom', 'ws_closed_socket',

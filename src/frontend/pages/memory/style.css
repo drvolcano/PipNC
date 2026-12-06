@@ -27,8 +27,7 @@
 .mem-save button.mem-holding::after {content:"";position:absolute;left:0;bottom:0;width:var(--store-progress,0%);height:4px;background:var(--amber);pointer-events:none}
 .mem-save .icon {width:22px;height:22px;vertical-align:middle}
 .mem-note {margin-top:10px;margin-bottom:0}
-.mem-guard {display:flex;flex-direction:row;align-items:center;gap:12px;min-height:48px;width:fit-content;margin-top:8px;font-size:14px}
-.mem-guard input[type=checkbox] {width:22px;height:22px;min-height:0;margin:0;padding:0;accent-color:var(--green)}
+.mem-guard {margin-top:8px;font-size:14px}
 #mem-z-blocked {color:var(--amber)}
 @media(max-width:760px){
   .mem-row {grid-template-columns:62px 54px minmax(0,1fr);grid-template-rows:44px auto;padding-bottom:4px}

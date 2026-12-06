@@ -19,6 +19,14 @@ und Meldungen tauscht CORE intern mit den anderen Diensten auf dem ESP32 aus.
 Bedienoberfläche, Netzwerk, Dateizugriff und Persistenz liegen außerhalb des
 CORE. Die [Dateigrenze](#dateigrenze) beschreibt die Übergaben.
 
+Ab 0.3.71 berechnet CPU0 die Bahn mit Vorlauf und legt die XYZ-Sollwerte
+im Raster von 1 ms in einen rollierenden Puffer. Er enthält vor dem Start
+100 ms Bewegung oder einen vollständigen kürzeren Auftrag. CPU1 führt den
+Puffer aus und interpoliert bei einem gebrochenen Zeilenindex. Die
+Geschwindigkeitsvorsteuerung ergibt sich aus der Differenz der Sollpunkte.
+Der Override rampt die Abarbeitungsrate des gesamten Programms einschließlich
+G0. An G61- und Ereignishalten wartet der CORE auf den bestätigten Stillstand.
+
 ## Fachliche Schnittstelle
 
 Die Tabellen vergleichen die gewünschte Schnittstelle mit dem implementierten
@@ -163,8 +171,9 @@ Der CORE erfasst seinen Zustand beim Eintreffen von STOP.
 
 Im Handbetrieb liefert die vorhandene native Verriegelung den Übergang zum
 Leerlauf. Jog, Touch und Tippen um Distanz zählen bis zum Ende der Bewegung
-einschließlich der Bremsrampe als aktiv. Die Freigabe für die nächste Fahrt
-folgt erst auf den bestätigten HOLD-Zustand mit frischen Prozessdaten.
+einschließlich der Bremsrampe als aktiv. Beim MAN-Dauertippen kann eine
+weitere Achse aus ihrem bestätigten HOLD mit frischen Prozessdaten starten.
+Für andere Fahrbefehle müssen alle Achsen in HOLD sein.
 
 Leerlauf beschreibt hier den NC-Aktivitätszustand. Die `RUN`-/`STOP`-Anzeige
 meldet die Bewegungsfreigabe. Der interne Laufzeitmodus `P4_IDLE` gehört zum
@@ -191,11 +200,11 @@ erkennbar.
 | `take_control`, `release_control`, `heartbeat` | Bedienen freigeben bzw. Eingabe der Sitzung sperren und Bedienhoheit erneuern. Das Ende der Bedienhoheit nimmt künftigen Befehlen die Berechtigung. Ein vorhandener Handkontakt wird gezielt gebremst. |
 | `home` | `P4_CONTROL_HOME` startet die native Referenzfahrt bei frischen, ruhigen Prozessdaten und abgeschalteten AUX-Ausgängen. Der CORE ermittelt den Maschinenbezug und meldet Phase und Ergebnis. |
 | `move` | `P4_CONTROL_ABSOLUTE` erhält Achse, Maschinenziel als Encoderzählwert, Geschwindigkeit und Rampen. Die GUI übergibt Richtung und Weg. Die native Annahme prüft Referenz, Haltezustand und Zielgrenzen. |
-| `jog_start`, `jog_stop` | `P4_CONTROL_VELOCITY` erhält Achse, Sollgeschwindigkeit und Rampen. Ein Ende des Kontakts setzt die Sollgeschwindigkeit null auf derselben nativen ID. |
-| `touch_begin`, `touch_delta`, `touch_release`, `touch_grab`, `touch_brake`, `touch_end` | Handrad mit frischem Eingabenachweis. Der Griff bindet P und V; Folgemeldungen liefern kumulierten Weg und Geschwindigkeit. Der CORE begrenzt die Sollposition und führt nach normalem Loslassen einen endlichen Auslauf. Wiederaufsetzen hält die Sollposition fest. Kontaktverlust verwirft den Sollweg und bremst. |
+| `jog_start`, `jog_stop` | `P4_CONTROL_JOG` erhält einen Vektor aus drei Sollgeschwindigkeiten. Die Sitzung erneuert je Achse den gehaltenen Kontakt über `heartbeat.jog_tokens`. Das Ende eines Kontakts setzt nur dessen Sollgeschwindigkeit auf null. Die Achse bremst bis HOLD. Die anderen Achsen behalten ihre Sollgeschwindigkeiten und Rampen. Jede Änderung des Vektors erhält eine neue native ID. |
+| `touch_begin`, `touch_delta`, `touch_release`, `touch_grab`, `touch_brake`, `touch_end` | Kugel und Z-Schiene haben eigene Kontakte und können gleichzeitig Sollgeschwindigkeiten liefern. Die Option „XY gleichzeitig“ verbindet X und Y innerhalb eines Kugelkontakts. Die Sitzung führt die Komponenten in `P4_CONTROL_JOG` zusammen. Der CORE nutzt die konfigurierten Rampenobergrenzen je Achse. Nach gültigem Loslassen liefert das GUI den Auslauf des jeweiligen Kontakts in einem begrenzten Zeitfenster. Der ESP32 prüft die Frische der Komponenten unabhängig. Wiederaufsetzen bremst den Auslauf auf derselben Touchfläche. |
 | `output` mit `spindle` oder `coolant` und `value` | `P4_CONTROL_HOLD` bei referenzierten, gehaltenen Achsen oder `P4_CONTROL_AUX` bei bestätigten ausgeschalteten Antrieben. Einschalten braucht Bewegungsfreigabe, Ausschalten ist auch bei gesetzter Bediensperre möglich. |
 | `program_start` | Bindet Quelle, Werkzeugkontext und Dokument-Key. Nach bestätigter Vorbereitung, Startposition und HOLD nimmt der CORE `P4_CONTROL_PROGRAM` mit der Programm-ID an. Danach plant und fährt er autonom. |
-| `program_pause`, `program_resume`, `program_override` | Pause fordert beim laufenden `P4_CONTROL_PROGRAM` das geregelte Ausrampen an. Fortsetzen verwendet den bestätigten Haltepunkt. M0-Fortsetzen nutzt `P4_CONTROL_EVENT_ACK` mit Ereignisindex und Nonce. Override wird bei dafür freigegebenem Halt an die aktuelle Planbindung übergeben. |
+| `program_pause`, `program_resume`, `program_override` | Pause rampt die Abarbeitung des Sollwertpuffers bis zum Stillstand aus. Fortsetzen fährt von derselben Stelle weiter. M0-Fortsetzen nutzt `P4_CONTROL_EVENT_ACK` mit Ereignisindex und Nonce. Override ändert während der Fahrt oder Pause die Abarbeitungsrate des aktuellen Auftrags zwischen 1 und 100 %. |
 | `program_abort`, `stop` | Programmabbruch prüft den aktuellen Auftrag und die Bedienhoheit. Der ausdrückliche NC-STOP schaltet AUX ab und hält EtherCAT im Takt. Nur bei bestätigt bereits gehaltenen Achsen und ohne aktiven Auftrag bleibt HOLD samt Referenz erhalten. `stop` mit `scope: manual` gibt ausschließlich den Handkontakt frei. |
 | `event_ack` mit `event_id` | Quittiert genau das offene, quittierbare Ereignis im aktuellen, wieder gesunden Controller. Meldungsquittierung startet keine Fahrt. |
 | CAT-Wartung `master_stop`, Bus-Start, `recover`, Shadow und Benchmark | Explizite Wartung. Master-STOP schließt den Bus, Bus-Start prüft Station und PDOs. Recovery ist ein begrenzter Reset in bestätigtem Stillstand. Shadow simuliert, Benchmark misst. |
@@ -216,26 +225,56 @@ AL-Zustand und Zeitgrenzen, bevor er Eingangsdaten als frisch freigibt.
   `message`. Der G-Code-Fortschritt steht separat in `program.progress_percent`.
   Er verwendet den Anteil der ausgeführten Planzeit, sobald der Gesamtplan
   bekannt ist. 100 Prozent entsprechen dem bestätigten Programmabschluss.
-- Beim Verbindungsaufbau veröffentlicht der ESP32 `controller.gui_revision`
-  im Maschinenstatus. Die GUI vergleicht sie mit der Prüfsumme ihres
-  eingebetteten Pakets und sendet im `ready` ihre `gui_revision` zusammen mit
-  `ui_version`, `mode` und `controller_epoch`. Fehlende oder abweichende
-  Prüfsummen in `ready` sperren die Bedienfreigabe dieser Sitzung.
-- Über `/ws` trägt ein `command` die Felder `type`, `id`, `action` und
-  `controller_epoch` sowie die Parameter der Aktion. Die Controller-Epoch
-  hat die Form `p4-` gefolgt von 16 Hexziffern. Die Sitzung und der Auftrag
-  führen eigene Zähler. Expliziter STOP bleibt auch vor der normalen
-  Bedienfreigabe möglich. Der Server antwortet mit `ack` oder `error` und
-  derselben `id`.
-- `touch_delta` übergibt beim Handrad `displacement_mm` seit dem Greifen
-  und `velocity_mm_s`. `token`, `sequence`, `ticket` und `age_ms`
-  binden die Probe an Kontakt, Reihenfolge und Eingabefrist. Das frühere
-  Feldpaar `delta_mm` und `dt_ms` wird beim Handrad optional akzeptiert.
-- Programmstart und Datenanfragen verwenden `request` mit `id`, `action`,
-  `controller_epoch` und `data`. Der größere Transfer läuft über
-  `POST /api/ui-request` mit einem Ticket der aktuellen Sitzung. Die kleinen
-  Programmaktionen Pause, Fortsetzen, Abbrechen und Override laufen über
-  denselben WebSocket. `result` trägt die `id` der Anfrage.
+- Das installierte GUI verwendet binäre Frames über `/ws?hmi=1`. Jedes
+  Telegramm beginnt mit drei Versionsbytes (Major, Minor, Revision) und einem
+  Byte für die Telegrammart. Mehrbytewerte verwenden Little Endian. Build und
+  GUI erhalten dieselbe Version aus dem Firmware-Build.
+- Das erste Telegramm enthält die Controller-Epoch und die Versionskennung.
+  Das GUI prüft die drei Bytes vor dem Decodieren des Status und bestätigt
+  seine Version, Epoch und GUI-Prüfsumme per `ready`. Erst dann sendet der
+  ESP32 ein HMI-Abbild und nimmt Bedienbefehle und GUI-Dateianfragen an.
+  Diese Freigabe erfasst auch STOP. Bei Versionsabweichung zeigt das GUI
+  „Veraltet“ mit Reload. Der frühere Text-WebSocket liefert alten Webapps die
+  Prüfsumme für ihre Reload-Anzeige.
+- Der Status beginnt mit einem vollständigen 132-Byte-Festblock. Das Layout
+  in `p4_hmi_layout.def` definiert Offsets und Reihenfolge der Freigaben für C
+  und für das beim Build erzeugte JavaScript-Layout. Position und Arbeitsnull
+  nutzen je Achse signierte 64-Bit-Inkremente. Ein Maskenwort und 31
+  numerische Sperrgründe übertragen die Freigaben. Der Block enthält
+  Referenzbits, Spindel, Kühlung, CORE-Schritt, Programmfortschritt, eine
+  Tippmaske und eine Richtungsmaske. Die Tippmaske enthält je ein Bit für
+  X, Y und Z einschließlich bremsender Achsen. Die Bits 0 bis 5 der
+  Richtungsmaske stehen für X−, X+, Y−, Y+, Z− und Z+.
+  Die Maske verwendet bestätigte Grenzwerte und gemessene Encoderpositionen.
+  Bei POS-Grenzen zählt der bereits im CORE verwendete Bremsvorhalt von einem
+  Encoderinkrement als erreichter Anschlag. Z− berücksichtigt den XY-Safespace.
+  MAN sperrt die betroffene Taste. TOUCH verwirft Bewegungen in diese Richtung
+  und beendet dort den Auslauf. Die Gegenrichtung bleibt am Anschlag frei,
+  sofern ihr eigener Grenzwert Fahrt zulässt. Weitere Statusfelder und
+  bestellte Ansichten folgen als binäre Nutzdaten.
+- Ein Bedienbefehl trägt Aktion, Befehls-ID und die von der Aktion benötigten
+  Felder. Die bestehenden Befehlsprüfungen binden den Auftrag an Sitzung,
+  Epoch, Bedienhoheit und Maschinenzustand. Die Antwort trägt dieselbe ID.
+- Das Handrad sendet `touch_delta` für eine Achse als 72-Byte-Frame inklusive Header.
+  Controller-Epoch und Befehls-ID verwenden je 64 Bit, die Kontaktsequenz
+  32 Bit. Darauf folgen das Eingabealter als binary64 in Millisekunden,
+  je 16 Byte für Kontakt und Ticket sowie die Sollgeschwindigkeit als binary64.
+  XY verwendet eine eigene Telegrammart mit 80 Byte und je einem
+  binary64 für die Sollgeschwindigkeiten von X und Y.
+  Herzschläge nennen die beiden aktiven Kontakte als `touch_tokens`
+  in der Reihenfolge Kugel und Z-Schiene. Ein Herzschlag erneuert
+  die Bedienhoheit, während frische Messwerte die Sollgeschwindigkeiten
+  je Touchfläche erneuern. Der Status meldet beide Kontakte unter
+  `touch.pads`.
+  Der Browser berechnet Kugelwinkel und Auslauf. `touch_release` kann aus
+  einem frischen Kontakt ein einmaliges Auslauffenster bis 1500 ms öffnen.
+  Auslaufproben können die ausgegebene Geschwindigkeit nur senken. Ohne
+  frische Probe oder am Ende des Fensters bremst der ESP32.
+- Programmstart und Datenanfragen tragen die Anfrage-ID, Aktion und Epoch.
+  Größere Transfers laufen binär über `POST /api/ui-request` mit einem
+  Ticket der aktuellen Sitzung. G-Code-Quellen sind darin UTF-8-Felder mit
+  Längenangabe. Pause, Fortsetzen, Abbruch und Override laufen über den
+  WebSocket. Das Ergebnis trägt die ID der Anfrage.
 - Die direkte Wartungsschnittstelle verwendet Admin-Authentifizierung.
   `POST /api/owner` nimmt `name` an und liefert `token` und die numerische
   `epoch`. `/api/control` verlangt `token`, `epoch`, `sequence` und `mode`.

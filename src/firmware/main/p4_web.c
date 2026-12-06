@@ -357,6 +357,18 @@ static esp_err_t status_handler(httpd_req_t *req) {
     RT_TIME(bus_last_us);RT_TIME(bus_max_us);RT_TIME(control_last_us);RT_TIME(control_max_us);
     RT_TIME(publication_last_us);RT_TIME(publication_max_us);RT_TIME(total_last_us);RT_TIME(total_max_us);
 #undef RT_TIME
+    if(s.control_overrun.at_us){
+        const P4ControlOverrun *sample=&s.control_overrun;
+        cJSON *overrun=cJSON_AddObjectToObject(rt,"last_control_overrun");if(!overrun)goto bad;
+#define OVERRUN_TIME(field) add_u64(overrun,#field,sample->field)
+        OVERRUN_TIME(at_us);OVERRUN_TIME(elapsed_us);OVERRUN_TIME(bus_us);OVERRUN_TIME(prefix_us);
+        OVERRUN_TIME(control_step_us);OVERRUN_TIME(postbus_other_us);OVERRUN_TIME(program_id);
+#undef OVERRUN_TIME
+        cJSON_AddNumberToObject(overrun,"control_mode",sample->control_mode);
+        cJSON_AddNumberToObject(overrun,"program_source_line",sample->program_source_line);
+        cJSON_AddNumberToObject(overrun,"program_source_index",sample->program_source_index);
+        cJSON_AddNumberToObject(overrun,"program_curve_kind",sample->program_curve_kind);
+    }
     cJSON *shadow_timing=cJSON_AddObjectToObject(j,"shadow_timing");
     const char *shadow_phases[]={"input","control","plant","admission"};
     for(unsigned i=0;i<4;i++){
@@ -376,6 +388,9 @@ static esp_err_t status_handler(httpd_req_t *req) {
     add_u64(network,"last_disconnect_us",s.wifi_last_disconnect_us);add_u64(network,"last_got_ip_us",s.wifi_last_got_ip_us);
     cJSON_AddNumberToObject(network,"connect_attempts",s.wifi_connect_attempts);
     cJSON_AddNumberToObject(network,"last_connect_result",s.wifi_last_connect_result);
+    cJSON_AddNumberToObject(network,"link_checks",s.wifi_link_checks);
+    cJSON_AddNumberToObject(network,"last_link_check_result",s.wifi_last_link_check_result);
+    cJSON_AddNumberToObject(network,"station_restart_attempts",s.wifi_station_restart_attempts);
     cJSON_AddNumberToObject(network,"transport_failures",s.wifi_transport_failures);
     add_u64(network,"last_transport_failure_us",s.wifi_last_transport_failure_us);
     cJSON_AddStringToObject(network,"source",s.network_source);cJSON_AddBoolToObject(network,"admin_configured",s.admin_configured);
@@ -775,7 +790,7 @@ static esp_err_t long_api(httpd_req_t *req){
         if(owner_field(j,&token)&&epoch_field(j,&s)){
             if(!strcmp(path,"/api/program")){const char *source=string_field(j,"source",P4_FILES_SOURCE_MAX),*name=string_field(j,"name",95);double percent;
                 if(keys(j,"token,epoch,name,source,override_percent")&&source&&name&&number_field(j,"override_percent",1,100,&percent))ok=p4_runtime_prepare_program(token,source,name,percent,&error);
-            }else if(!strcmp(path,"/api/override")){uint64_t id;double percent;if(keys(j,"token,epoch,id,percent")&&uint_field(j,"id",UINT64_C(9007199254740991),&id)&&id==s.program_id&&number_field(j,"percent",1,100,&percent))ok=p4_runtime_override(token,percent,&error);}
+            }else if(!strcmp(path,"/api/override")){uint64_t id;double percent;if(keys(j,"token,epoch,id,percent")&&uint_field(j,"id",UINT64_C(9007199254740991),&id)&&number_field(j,"percent",1,100,&percent))ok=p4_runtime_override(token,s.controller_epoch,id,percent,&error);}
             else if(keys(j,"token,epoch"))ok=p4_runtime_clear_program(token,&error);
         }
         cJSON_Delete(j);return ok?accepted(req):error_response(req,"409 Conflict",diagnostic_or(error,PIPNC_DIAG_WEB_22010));

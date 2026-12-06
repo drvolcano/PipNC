@@ -1,7 +1,7 @@
 /* Approved shared XY sphere and direct Z rail. No local machine simulation. */
 .touch-page{align-self:stretch;display:flex;min-height:0}
 .pip-app[data-view="touch"]{grid-template-rows:auto auto minmax(min-content,1fr)}
-.touch-layout{flex:1;min-width:0;min-height:0;display:grid;grid-template-columns:minmax(0,min(var(--readout-span),calc(100% - 372px))) minmax(0,1fr);gap:14px;align-items:stretch;grid-template-rows:minmax(min-content,1fr) auto;container-type:inline-size}
+.touch-layout{flex:1;min-width:0;min-height:0;display:grid;grid-template-columns:minmax(0,var(--readout-width));gap:14px;align-items:stretch;grid-template-rows:minmax(min-content,1fr) auto}
 .touch-surfaces{min-height:0;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px;margin:0 14px}
 .touch-surface{--ink:var(--dim);position:relative;min-height:260px;min-width:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:move;overflow:hidden;background:var(--bg)}
 .touch-surface:before,.touch-surface:after{position:absolute;content:"";left:2px;right:2px;height:9px;border-left:1px solid var(--faint);border-right:1px solid var(--faint);pointer-events:none;z-index:2}
@@ -29,17 +29,8 @@
 .touch-surface.gain-adjusting #touch-gain-value {fill:var(--amber);stroke:none}
 
 .touch-toolbar {grid-column:1;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 16px;margin:0 14px}
-#touch-regulator {grid-area:1/2;place-self:center start;display:grid;grid-template-columns:repeat(2,auto);gap:32px;gap:clamp(32px,4cqw,46px)}
-.touch-dial {--dial-ink:var(--green);position:relative;isolation:isolate;display:grid;place-items:center;width:96px;width:clamp(90px,13cqw,150px);aspect-ratio:1;border-radius:50%;color:var(--dial-ink);background:conic-gradient(var(--dial-ink) var(--dial-fill,0deg),var(--dim) 0);touch-action:none;cursor:grab}
-.touch-dial::before {content:"";position:absolute;inset:3px;border-radius:inherit;background:var(--bg);z-index:-1}
-.touch-dial::after {content:"";position:absolute;inset:-11px -8px}
-.touch-dial-name {position:absolute;top:13%;font-size:13px;color:var(--dim);line-height:1}
-.touch-dial-value {font-size:clamp(20px,4.5cqw,28px);font-variant-numeric:tabular-nums}
-.touch-dial.turning {--dial-ink:var(--amber);cursor:grabbing}
-.touch-dial:focus-visible {outline:2px solid var(--amber);outline-offset:2px}
-.touch-dial[aria-disabled="true"] {cursor:default;opacity:.55}
+.touch-xy-option {font-size:13px}
 #touch-axis-speed-limits {text-align:center}
 @media(max-width:720px){
-  .touch-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(min-content,1fr) auto auto}
-  #touch-regulator{grid-area:2/1;place-self:center}
+  .touch-layout{grid-template-columns:minmax(0,1fr)}
 }

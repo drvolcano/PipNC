@@ -177,6 +177,11 @@ static void test_ws_handshake(void){
  r=request();r.uri="/ws?observe=1";r.host="espnc.local";r.origin="http://espnc.local";CHECK(p4_ui_ws_pre_handshake(&r)==ESP_OK);
  r=request();r.uri="/ws?observe=1";r.host="espnc.local";CHECK(p4_ui_ws_pre_handshake(&r)==ESP_FAIL);CHECK(!strcmp(r.status,"403 Forbidden")&&handshake_error.id==PIPNC_DIAG_UI_TRANSPORT_22219);
  CHECK(handshake_errors==3);
+ const char *hmi[]={"/ws?hmi=1","/ws?hmi=1&observe=1"};
+ for(unsigned i=0;i<2;i++){
+  r=request();r.uri=hmi[i];r.host="espnc.local";r.origin="http://espnc.local";CHECK(p4_ui_ws_pre_handshake(&r)==ESP_OK);
+  r.origin="http://evil.invalid";CHECK(p4_ui_ws_pre_handshake(&r)==ESP_FAIL);
+ }
  r=request();r.uri="/ws?observe=10";r.host="espnc.local";r.origin="http://espnc.local";r.authorization=auth;CHECK(p4_ui_ws_pre_handshake(&r)==ESP_FAIL);
 }
 static void test_encoding(void){
@@ -283,7 +288,8 @@ class UiHttpTests(unittest.TestCase):
             (directory / 'freertos' / header).write_text(RTOS_HEADER)
         (directory / 'test_mbedtls_config.h').write_text('#define MBEDTLS_BASE64_C\n')
         ui_source = (ROOT / 'src/firmware/main/p4_ui.c').read_text()
-        handshake = extract_function(ui_source, 'same') + '\n' + extract_function(ui_source, 'p4_ui_ws_pre_handshake')
+        handshake = '\n'.join(extract_function(ui_source, name)
+                              for name in ('same', 'hmi_uri', 'p4_ui_ws_pre_handshake'))
         (directory / 'harness.c').write_text(HARNESS.replace('@ROOT@', str(ROOT)).replace('@WS_HANDSHAKE@', handshake))
         mbedtls = ROOT / '.local/esp-idf/components/mbedtls/mbedtls'
         if not (mbedtls / 'library/base64.c').is_file():

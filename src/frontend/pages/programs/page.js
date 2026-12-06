@@ -184,7 +184,7 @@ window.PipNcPrograms = (() => {
   let executionPaintAt=-Infinity,executionPaintKey='',executionPaintPreview=null;
   let executionOwnerRun=null,executionReadPending=false,executionReadNeeded=true,executionRevision=-1;
   let executionSourceLine=0,executionFeedback='',executionOperation=0,executionConnection=0;
-  let executionTempoPending=null;
+  let executionTempoPending=null,pendingStartRun=null;
   let programDetailsReady=true,executionRetainDisplay=false,executionPositionInvalid=false;
   let executionDetailIdentity='';
   const codeDetailFields=new Set(['origin','position','target','motion_fraction','instruction_index','native_motion_index','native_motion_source_line','elapsed_plan_seconds','elapsed_active_seconds','total_plan_seconds','total_plan_known','rolling','buffered_seconds','total_blocks','motion_blocks','event_blocks','loaded_blocks','dwell_remaining_seconds']);
@@ -245,14 +245,15 @@ window.PipNcPrograms = (() => {
     const lock=executionLocksCode(matches),permission=programModel.permissions({online:executionOnline,supported:executionSupported,canStart:programCanStart,canControl:own,canPause:execution?.can_pause!==false,canResume:execution?.can_resume!==false,limitsReady:executionLimitsReady,readOnly:programReadOnly||!executionDisplayFresh,switching:controllerSwitching,pending:executionBusy,page:currentPage,status:execution?.status,matches,prepared:Boolean(matches||(!active&&compiled?.preview.document_key&&programModel.sameSource(compiled.source,byId('gcode-source').value))),editing:codeBusy||detailBusy,manualBusy});
     const {available,resume}=permission,onCode=currentPage==='gcode';
     const allowed=key=>!executionP4||executionPermissions?.[key]?.allowed===true;
-    start.disabled=!permission.start||!programDetailsReady||executionMotionLocked||!allowed(resume?'program_resume':'program_start');
+    start.disabled=!permission.start||!programDetailsReady||executionMotionLocked||!allowed(resume?'program_resume':'program_start')||
+      (!resume&&byId('program-start-rejection')?.open===true);
     const reason=machineText(execution?.reason)||machineText(controllerProgramReason);
     start.setAttribute('aria-label',resume?'Programm fortsetzen':'Programm starten');start.title=onCode?(executionSupported?'Programm auf '+controllerLabel+(resume?' fortsetzen':' starten'):(reason||'Adapter unterstützt keinen Programmlauf.')):'Start und Weiter sind auf CODE verfügbar.';
     patchText(byId('program-start-caption'),resume?'Weiter':'Start');
     byId('program-pause').disabled=!permission.pause||!allowed('program_pause');
-    byId('program-override').disabled=!available||!programDetailsReady||(active&&(!own||!allowed('program_override')))||((active||!executionP4)&&execution?.can_override===false);
+    byId('program-override').disabled=!available||!programDetailsReady||(active&&(executionMotionLocked||!own||!allowed('program_override')))||((active||!executionP4)&&execution?.can_override===false);
     const tempo=byId('program-override'),minimum=execution?.override_min??100,maximum=execution?.override_max??100;
-    tempo.title=maximum<=100?'Angeforderter Vorschub × Prozent, innerhalb der Achsgrenzen. Änderung vor Start oder in bestätigter Bewegungspause; G0 bleibt unverändert.':'Tempo der virtuellen Simulationsuhr.';
+    tempo.title=maximum<=100?'Abspieltempo der gesamten Bahn einschließlich Eilgang. Änderungen werden gerampt.':'Tempo der virtuellen Simulationsuhr.';
     if(!active&&(!Number.isFinite(Number(tempo.value))||Number(tempo.value)<minimum||Number(tempo.value)>maximum)){
       const value=String(Math.min(maximum,Math.max(minimum,100)));
       if(![...tempo.options].some(option=>option.value===value))tempo.add(new Option(value+' %',value));
@@ -274,10 +275,15 @@ window.PipNcPrograms = (() => {
     const pendingTempo=pendingProgramTempo(),nativeOverride=execution?.override_preparing===true;
     const preparing=execution?.status==='running'&&[12,28,'loading','preparing'].includes(execution.native_phase);
     const loadingTempo=preparing&&Number.isFinite(execution?.override_requested_percent)&&execution.override_requested_percent!==execution.override_percent;
-    const overridePreparing=Boolean(pendingTempo||nativeOverride||loadingTempo),requestedTempo=pendingTempo?.percent??execution?.override_requested_percent;
-    const choice=byId('program-override'),value=String((overridePreparing?requestedTempo:execution?.override_percent)??choice.value);
-    if((active||pendingTempo)&&(overridePreparing||document.activeElement!==choice)){if(![...choice.options].some(o=>o.value===value))choice.add(new Option(value+' %',value));choice.value=value;}
-    let note=executionFeedback||(executionP4?(machineText(execution?.validation_error)||machineText(execution?.override_validation_error)||machineText(execution?.message)||machineText(execution?.override_error)):'');
+    const ramping=executionP4&&execution?.override_revision>execution?.override_applied_revision;
+    const tempoChanging=Boolean(pendingTempo||nativeOverride||loadingTempo||ramping),requestedTempo=pendingTempo?.percent??execution?.override_requested_percent;
+    const choice=byId('program-override'),value=String((tempoChanging?requestedTempo:execution?.override_percent)??choice.value);
+    if((active||pendingTempo)&&(tempoChanging||document.activeElement!==choice)){if(![...choice.options].some(o=>o.value===value))choice.add(new Option(value+' %',value));choice.value=value;}
+    const startRejected=executionP4&&execution?.native_phase===32;
+    const otherRun=execution?.run_id&&!matches&&!startRejected;
+    const programNotice=executionP4&&!startRejected?
+      machineText(execution?.validation_error)||machineText(execution?.override_validation_error)||machineText(execution?.message)||machineText(execution?.override_error):'';
+    let note=executionFeedback||programNotice;
     if(!note){
       if(!executionOnline)note='Verbindung getrennt · Laufstatus nicht aktuell.';
       else if(!executionDisplayFresh)note='Anzeige wird synchronisiert · Positionsbild nicht aktuell.';
@@ -288,16 +294,39 @@ window.PipNcPrograms = (() => {
       else if(active&&!own)note='Lauf in einem anderen Fenster gestartet · hier nur beobachten.';
       else if(execution?.wait_reason==='m0')note='Programmhalt M0 · aktuellen Haltepunkt mit Weiter bestätigen.';
       else if(execution?.status==='waiting_tool')note=`Werkzeugwechsel${execution.pending_tool_number?' auf T'+execution.pending_tool_number:''} · mit Weiter bestätigen.`;
-      else if(execution?.run_id&&!matches)note='Lauf verwendet einen anderen eingefrorenen Code-/Werkzeugstand. Mit Lauf anzeigen laden.';
+      else if(otherRun)note='Lauf verwendet einen anderen eingefrorenen Code-/Werkzeugstand. Mit Lauf anzeigen laden.';
       else note='';
     }
-    onStatus?.(note||pendingTempo?{text:note,submittedTempo:pendingTempo,warning:Boolean(executionFeedback||executionP4&&(execution?.validation_error||execution?.override_validation_error||execution?.message||execution?.override_error)||active&&!own||execution?.status==='waiting_tool'||execution?.run_id&&!matches)}:null);
+    onStatus?.(note||pendingTempo?{text:note,submittedTempo:pendingTempo,warning:Boolean(executionFeedback||programNotice||active&&!own||execution?.status==='waiting_tool'||otherRun)}:null);
+  }
+  function showProgramStartRejection(reason) {
+    let dialog=byId('program-start-rejection');
+    if(!dialog){
+      dialog=document.createElement('dialog');
+      dialog.id='program-start-rejection';
+      dialog.className='program-start-rejection';
+      dialog.setAttribute('aria-labelledby','program-start-rejection-title');
+      dialog.setAttribute('aria-describedby','program-start-rejection-reason');
+      dialog.innerHTML='<h2 id="program-start-rejection-title">Programmstart abgelehnt</h2><p id="program-start-rejection-reason"></p><button type="button" autofocus>OK</button>';
+      dialog.querySelector('button').onclick=()=>{dialog.close();executionControls();};
+      dialog.addEventListener('cancel',event=>event.preventDefault());
+      document.body.append(dialog);
+    }
+    byId('program-start-rejection-reason').textContent=reason;
+    if(!dialog.open)dialog.show();
+  }
+  function settleProgramStart(snapshot) {
+    if(!pendingStartRun||snapshot?.run_id!==pendingStartRun||!['aborted','error','completed'].includes(snapshot.status))return;
+    pendingStartRun=null;
+    if(snapshot.status==='aborted'&&snapshot.native_phase===32)
+      showProgramStartRejection(machineText(snapshot.validation_error)||machineText(snapshot.message)||'Programm konnte nicht gestartet werden.');
   }
   function acceptProgram(snapshot,{details=true}={}) {
     if(!snapshot||typeof snapshot!=='object')return;
     const revision=Number(snapshot.revision);
     if(Number.isFinite(revision)&&revision<executionRevision)return;
     if(Number.isFinite(revision))executionRevision=revision;
+    settleProgramStart(snapshot);
     if(snapshot.run_id!==execution?.run_id&&programModel.active(snapshot.status)){executionFollow=true;followedLine=0;}
     execution=details?snapshot:Object.fromEntries(Object.entries(snapshot).filter(([key])=>!codeDetailFields.has(key)));scheduleProgram();
   }
@@ -307,11 +336,11 @@ window.PipNcPrograms = (() => {
   }
   function updateState(next,{details=true}={}) {
     programDetailsReady=details;
-    if(!next){cancelBrowserPreview();executionOnline=false;executionSessionOwned=false;executionReadNeeded=true;executionReadPending=false;executionOwnerRun=null;executionRevision=-1;executionBusy=false;executionTempoPending=null;executionOperation++;executionConnection++;scheduleProgram();return;}
+    if(!next){cancelBrowserPreview();executionOnline=false;executionSessionOwned=false;executionReadNeeded=true;executionReadPending=false;executionOwnerRun=null;executionRevision=-1;executionBusy=false;executionTempoPending=null;pendingStartRun=null;executionOperation++;executionConnection++;scheduleProgram();return;}
     const epoch=next.controller?.epoch??null,changed=controllerEpoch!==null&&controllerEpoch!==epoch;
     if(controllerEpoch!==epoch){
       controllerEpoch=epoch;executionConnection++;executionOperation++;executionReadPending=false;executionReadNeeded=true;
-      execution=null;executionOwnerRun=null;executionRevision=-1;executionSourceLine=0;executionBusy=false;executionTempoPending=null;executionFeedback='';followedLine=0;
+      execution=null;executionOwnerRun=null;executionRevision=-1;executionSourceLine=0;executionBusy=false;executionTempoPending=null;pendingStartRun=null;executionFeedback='';followedLine=0;
       if(changed){
         generation++;
         if(!documentToolContextExact&&documentToolContext.tool_number)documentToolContext={};programToolNumber=null;toolRevision=null;toolSelectionTouched=false;
@@ -360,19 +389,35 @@ window.PipNcPrograms = (() => {
     if(byId('program-start').disabled)return;
     const current=compilation,source=byId('gcode-source').value,key=compiled.preview.document_key,override=programModel.override(byId('program-override').value,execution?.override_min??100,execution?.override_max??100);
     const operation=++executionOperation,connection=executionConnection,previousRun=execution?.run_id??null;
+    pendingStartRun=null;
     executionTempoPending={operation,connection,run:previousRun,percent:override};executionBusy=true;executionFeedback='';executionControls();
     try {
       const result=await request('program_start',{source,...previewToolContext(),document_key:key,client_token:clientToken(),override_percent:override});
-      if(operation!==executionOperation||connection!==executionConnection||((execution?.run_id??null)!==previousRun&&execution?.run_id!==result.program?.run_id))return;
-      executionOwnerRun=result.can_control?result.program?.run_id:null;
-      sessionValue('pipnc.program.run',executionOwnerRun);acceptProgram(result.program);
+      const runId=result.program?.run_id,currentRun=execution?.run_id??null;
+      if(operation!==executionOperation||connection!==executionConnection||(currentRun!==previousRun&&currentRun!==runId))return;
+      const trackStart=executionP4&&runId&&runId!==previousRun;
+      const alreadySeen=trackStart&&currentRun===runId;
+      if(trackStart){
+        pendingStartRun=runId;
+        // The cyclic result may overtake the bulk Start reply.
+        settleProgramStart(alreadySeen?execution:result.program);
+      }
+      executionOwnerRun=result.can_control?runId:null;
+      sessionValue('pipnc.program.run',executionOwnerRun);
+      if(!alreadySeen)acceptProgram(result.program);
       if(current===compilation&&byId('gcode-source').value===source&&result.preview_result){compiled=result.preview_result;renderPreview('gcode',compiled);queueBrowserPreview(compiled);}
-    }catch(error){if(operation===executionOperation&&connection===executionConnection&&(execution?.run_id??null)===previousRun){executionFeedback=error.message||'Programm konnte nicht gestartet werden.';byId('program-override').value=String(execution?.override_percent??100);}}
+    }catch(error){
+      if(operation===executionOperation&&connection===executionConnection&&(execution?.run_id??null)===previousRun){
+        const reason=error.message||'Programm konnte nicht gestartet werden.';
+        if(executionP4)showProgramStartRejection(reason);else executionFeedback=reason;
+        byId('program-override').value=String(execution?.override_percent??100);
+      }
+    }
     finally{if(executionTempoPending?.operation===operation)executionTempoPending=null;if(operation===executionOperation){executionBusy=false;renderProgram();lineEditorControls();}}
   }
   async function controlProgram(action,extra={}) {
     if(executionP4&&executionPermissions?.[action]?.allowed!==true)return;
-    if(action==='program_resume'&&executionMotionLocked)return;
+    if((action==='program_resume'||action==='program_override')&&executionMotionLocked)return;
     if(!executionOnline||programReadOnly||executionBusy||!executionOwns()||!programModel.active(execution?.status))return;
     let wait={};
     if(action==='program_resume'&&execution.wait_reason==='m0') {
@@ -929,7 +974,7 @@ window.PipNcPrograms = (() => {
       <section>${head('Bearbeitung')}<div class="program-mode" role="group" aria-label="Bearbeitungsart"><button type="button" data-cut-mode="clear" class="selected" aria-pressed="true">Ausräumen</button><button type="button" data-cut-mode="contour" aria-pressed="false">Innenkontur</button></div><div class="program-fields"><label>Werkzeug<select id="cycle-tool-choice" aria-label="Werkzeug für Programm"><option value="">Manuell</option></select></label>${field('cycle-tool','Wirksamer Ø · mm',4)}${field('cycle-depth','Tiefe · mm',5)}${field('cycle-stepdown','Zustellung Z · mm',1)}${field('cycle-stepover','Seitlich · mm',1)}${field('cycle-feed','Vorschub · mm/min',300)}${field('cycle-entry','Eintauchen · mm/min',80)}${field('cycle-safe','Freifahrhöhe Z · mm',5)}</div></section>
       <section>${head('Wiederholung')}<div class="program-fields">${field('cycle-nx','Anzahl X',1,'1','min="1" max="100"')}${field('cycle-ny','Anzahl Y',1,'1','min="1" max="100"')}${field('cycle-dx','Abstand X · mm',30)}${field('cycle-dy','Abstand Y · mm',30)}</div><figure class="cycle-contour"><figcaption>Kontur</figcaption><div id="cycle-sketch"></div></figure></section>
       <div class="cycle-actions"><button id="cycle-generate" type="submit">G-Code erzeugen</button><p id="cycle-notice" class="program-notice" role="status"></p></div></form></div>`;
-    byId('gcode-view').innerHTML=`<div class="program-page-heading"><span id="gcode-document-label" class="minor">Lupus-Demo · Vorschau · noch kein Maschinenlauf</span></div>${executionMarkup()}<div class="gcode-layout"><section>${head('Datei')}<div class="gcode-file-tools"><button id="gcode-import">Importieren</button><button id="gcode-download">Exportieren</button><button id="gcode-compile">Bahn prüfen</button><input type="file" id="gcode-file" accept=".nc,.tap,.gcode,.txt" hidden></div><div id="gcode-code-pane"><label class="gcode-editor-label"><span class="sr-only">G-Code bearbeiten</span><div id="gcode-editor" class="gcode-editor"><div id="gcode-gutter" class="gcode-gutter" aria-hidden="true"></div><pre id="gcode-highlight" class="gcode-highlight" aria-hidden="true"><code id="gcode-highlight-code"></code></pre><textarea id="gcode-source" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="G-Code eingeben oder Datei öffnen."></textarea></div></label></div><details id="gcode-line-details" class="gcode-line-details"><summary><span id="gcode-line-summary">Zeile bearbeiten</span></summary><form id="gcode-line-form" novalidate><h3 id="gcode-line-title"></h3><fieldset id="gcode-line-fields" class="gcode-line-fields"></fieldset><p class="program-help">Einheit und Absolut/Relativ gelten wie im Code. Ein leeres Feld entfernt das Wort.</p><output id="gcode-line-candidate" class="gcode-line-candidate" aria-label="Geänderte Codezeile"></output><div class="gcode-line-actions"><button id="gcode-line-apply" type="submit" disabled>Übernehmen</button><button id="gcode-line-discard" type="button" disabled>Verwerfen</button></div><p id="gcode-line-feedback" class="program-notice" role="status"></p></form></details><p class="program-help">Vorschau-Start: Werkstück 0 / 0 / 0. G0/G1, Kreise/Helices in XY, ZX und YZ mit I/J/K, G61/G64 P, M98/M99 und G52 XYZ.</p></section><section>${head('Werkzeugbahn')}<div id="gcode-line-hint" class="gcode-line-hint" aria-label="Ausgewählte Codezeile"></div>${previewMarkup('gcode')}<p id="gcode-notice" class="program-notice" role="status">G-Code öffnen, eingeben oder aus GEN übernehmen.</p></section></div>`;
+    byId('gcode-view').innerHTML=`<div class="program-page-heading"><span id="gcode-document-label" class="minor">Lupus-Demo · Vorschau · noch kein Maschinenlauf</span></div>${executionMarkup()}<div class="gcode-layout"><section>${head('Datei')}<div class="gcode-file-tools"><button id="gcode-import">Importieren</button><button id="gcode-download">Exportieren</button><input type="file" id="gcode-file" accept=".nc,.tap,.gcode,.txt" hidden></div><div id="gcode-code-pane"><label class="gcode-editor-label"><span class="sr-only">G-Code bearbeiten</span><div id="gcode-editor" class="gcode-editor"><div id="gcode-gutter" class="gcode-gutter" aria-hidden="true"></div><pre id="gcode-highlight" class="gcode-highlight" aria-hidden="true"><code id="gcode-highlight-code"></code></pre><textarea id="gcode-source" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="G-Code eingeben oder Datei öffnen."></textarea></div></label></div><details id="gcode-line-details" class="gcode-line-details"><summary><span id="gcode-line-summary">Zeile bearbeiten</span></summary><form id="gcode-line-form" novalidate><h3 id="gcode-line-title"></h3><fieldset id="gcode-line-fields" class="gcode-line-fields"></fieldset><p class="program-help">Einheit und Absolut/Relativ gelten wie im Code. Ein leeres Feld entfernt das Wort.</p><output id="gcode-line-candidate" class="gcode-line-candidate" aria-label="Geänderte Codezeile"></output><div class="gcode-line-actions"><button id="gcode-line-apply" type="submit" disabled>Übernehmen</button><button id="gcode-line-discard" type="button" disabled>Verwerfen</button></div><p id="gcode-line-feedback" class="program-notice" role="status"></p></form></details><p class="program-help">Vorschau-Start: Werkstück 0 / 0 / 0. G0/G1, Kreise/Helices in XY, ZX und YZ mit I/J/K, G61/G64 P, M98/M99 und G52 XYZ.</p></section><section>${head('Werkzeugbahn')}<div id="gcode-line-hint" class="gcode-line-hint" aria-label="Ausgewählte Codezeile"></div><div class="program-preview-tools"><button id="gcode-compile">Bahn prüfen</button></div>${previewMarkup('gcode')}<p id="gcode-notice" class="program-notice" role="status">G-Code öffnen, eingeben oder aus GEN übernehmen.</p></section></div>`;
     byId('cycle-form').addEventListener('input',editCycle);
     byId('cycle-tool-choice').onchange=()=>{toolSelectionTouched=true;programToolNumber=Number(byId('cycle-tool-choice').value)||null;syncProgramTools();editCycle();};
     byId('cycle-tool').addEventListener('input',()=>{toolSelectionTouched=true;});

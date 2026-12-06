@@ -93,8 +93,10 @@ static P4ControlRequest active_request,pending_request,event_ack_request;
 static bool have_request,request_pending,event_ack_pending,reconfigure_pending;
 static bool touch_input_limited;
 static uint64_t touch_input_until_us;
+static uint64_t touch_jog_until_us[3];
 static bool override_begin_pending;
 static uint64_t override_revision,override_epoch,override_id,override_generation;static double override_percent;
+static char override_owner[sizeof(owner_token)];
 static atomic_uint stop_requested;
 static P4WifiRetry wifi_retry;
 static TaskHandle_t wifi_retry_worker;
@@ -106,14 +108,35 @@ static void preparation_yield(void);
 
 /* Latch the cause before STOP/master cleanup can replace its evidence. STOP
  * itself is not a fault. The first cause wins until a new non-FAULT attempt. */
-static void runtime_fault(P4Message reason) {
+static void runtime_fault_with_overrun(P4Message reason,const P4ControlOverrun *overrun) {
     if(!p4_message_present(reason))reason=p4_message(P4_MSG_RUNTIME_FAULT);
     portENTER_CRITICAL(&state_lock);
-    if(state.mode!=P4_FAULT||!p4_message_present(state.runtime_error))state.runtime_error=reason;
+    if(state.mode!=P4_FAULT||!p4_message_present(state.runtime_error)){
+        state.runtime_error=reason;
+        if(overrun)state.control_overrun=*overrun;
+    }
     state.mode=P4_FAULT;boot_autostart_pending=false;
     if(nc_configuration.pending){nc_configuration.pending=false;reconfigure_pending=true;state.control_configured=false;}
     bus_service.armed=false;bus_service.automatic_cleanup=false;if(bus_service.revision<UINT64_MAX)++bus_service.revision;
     portEXIT_CRITICAL(&state_lock);
+}
+static void runtime_fault(P4Message reason){runtime_fault_with_overrun(reason,NULL);}
+
+static void capture_control_overrun(P4ControlOverrun *overrun,int64_t at,uint64_t elapsed,uint64_t bus,uint64_t prefix,uint64_t step){
+    *overrun=(P4ControlOverrun){.at_us=(uint64_t)at,.elapsed_us=elapsed,.bus_us=bus,.prefix_us=prefix,
+        .control_step_us=step,.postbus_other_us=elapsed-bus-prefix-step,.control_mode=controller.mode};
+    if(controller.events){
+        const ProgramEventsState *events=controller.events;
+        overrun->program_id=events->id;
+        if(events->event_started&&events->index<events->count){
+            overrun->program_source_line=events->events[events->index].source_line;
+            overrun->program_source_index=events->events[events->index].instruction_index;
+        }else if(controller.stream){
+            overrun->program_source_line=controller.stream_state.source_line;
+            overrun->program_source_index=controller.stream_state.source_index;
+            overrun->program_curve_kind=controller.stream_state.kind;
+        }
+    }
 }
 static void runtime_timing_value(uint32_t *last,uint32_t *maximum,uint64_t elapsed) {
     *last=elapsed>UINT32_MAX?UINT32_MAX:(uint32_t)elapsed;
@@ -181,6 +204,19 @@ static bool service_owner_allowed_locked(uint64_t now){
         !state.program_ready&&!state.program_preparing&&!program_producer_active&&!program.handed_off&&!program_claim.active&&
         (!owner_token[0]||(state.maintenance_owner&&now<owner_until));
 }
+static bool manual_velocity_request(const P4ControlRequest *request){
+    return request->mode==P4_CONTROL_VELOCITY||request->mode==P4_CONTROL_JOG;
+}
+static bool manual_request_driving(const P4ControlRequest *request){
+    if(request->mode==P4_CONTROL_JOG)
+        return request->jog_velocity_mm_s[0]!=0.||request->jog_velocity_mm_s[1]!=0.||request->jog_velocity_mm_s[2]!=0.;
+    return request->mode==P4_CONTROL_VELOCITY&&(request->velocity_mm_s!=0.||p4_wheel_armed(request));
+}
+/* A popped vector can already belong to CPU1 before its snapshot is published. */
+static bool jog_in_progress_locked(void){
+    return state.control.mode==P4_CONTROL_JOG||
+        (have_request&&active_request.mode==P4_CONTROL_JOG&&active_request.id>state.control.command_id);
+}
 static bool maintenance_available_locked(uint64_t now){
     bool automatic=automatic_service_pending_locked();
     bool mode=(state.mode==P4_IDLE||state.mode==P4_RUNNING||state.mode==P4_FAULT)&&!state.shadow_active;
@@ -188,17 +224,24 @@ static bool maintenance_available_locked(uint64_t now){
         !state.control.enable_mask&&!state.control.output.aux_mask&&!program.handed_off&&!program_claim.active;
     const unsigned stop=atomic_load(&stop_requested);
     const bool stop_allows=!stop||(automatic&&stop==(STOP_MASTER|STOP_SERVICE_CLEANUP));
-    const bool manual=have_request&&active_request.mode==P4_CONTROL_VELOCITY&&
-        (request_pending||state.control.mode==P4_CONTROL_VELOCITY);
+    const bool manual=jog_in_progress_locked()||(have_request&&active_request.mode==P4_CONTROL_VELOCITY&&
+        (request_pending||state.control.mode==P4_CONTROL_VELOCITY));
     return state.boot_verified&&mode&&stop_allows&&!state.files_saving&&!state.nc_config_saving&&!reconfigure_pending&&
         !state.benchmark_active&&!manual&&(!owner_token[0]||now>=owner_until);
 }
 void p4_runtime_snapshot(P4RuntimeSnapshot *out) {
+    portENTER_CRITICAL(&state_lock);
+    /* A CORE sample can be published while obtaining the lock. */
     const uint64_t now=(uint64_t)esp_timer_get_time();
-    portENTER_CRITICAL(&state_lock);*out=state;
+    *out=state;
     out->owner_active=owner_token[0]&&now<owner_until;
     out->maintenance_owner=out->owner_active&&state.maintenance_owner;
     out->maintenance_available=maintenance_available_locked(now);
+    if(override_begin_pending&&out->owner_active&&!strcmp(owner_token,override_owner)&&
+       override_epoch==controller_epoch&&override_id==out->control.program_id&&override_generation==program_generation){
+        out->control.override_revision=override_revision;
+        out->control.override_requested_percent=override_percent;
+    }
     out->core_status_bits=core_status_bits_locked(now);out->core_ack_required_bits=0;
     for(unsigned i=0;i<P4_CORE_EVENT_SLOTS;i++)if(state.core_events[i].pending&&state.core_events[i].requires_ack)out->core_ack_required_bits|=core_event_bit(state.core_events[i].kind);
     out->core_state=(out->core_status_bits&P4_CORE_MOTION_INHIBIT_MASK)?P4_CORE_STOP:P4_CORE_RUN;
@@ -208,8 +251,9 @@ void p4_runtime_snapshot(P4RuntimeSnapshot *out) {
 }
 bool p4_runtime_ack_event(const char *token,uint64_t epoch,uint64_t id,PipNcDiagnostic *error){
     pipnc_diagnostic_clear(error);
-    bool ok=false;const uint64_t now=(uint64_t)esp_timer_get_time();
+    bool ok=false;
     portENTER_CRITICAL(&state_lock);
+    const uint64_t now=(uint64_t)esp_timer_get_time();
     if(token&&owner_token[0]&&!strcmp(token,owner_token)&&now<owner_until&&epoch==controller_epoch&&id&&core_bus_healthy_locked(now)){
         for(unsigned i=0;i<P4_CORE_EVENT_SLOTS;i++)if(state.core_events[i].id==id&&state.core_events[i].pending&&state.core_events[i].requires_ack&&!state.core_events[i].recovering){state.core_events[i].pending=false;ok=true;break;}
     }
@@ -225,21 +269,43 @@ static void program_invalidate_locked(void){
     pipnc_diagnostic_clear(&state.program_override_error);state.program_override_message=p4_message(P4_MSG_NONE);
     if(published_stream)p4_stream_cancel(published_stream);
 }
-static void brake_manual_locked(uint64_t now){
-    if(!have_request||active_request.mode!=P4_CONTROL_VELOCITY||
-       (!p4_wheel_armed(&active_request)&&active_request.velocity_mm_s==0.))return;
+static void clear_touch_input_locked(void){
+    touch_input_limited=false;touch_input_until_us=0;
+    memset(touch_jog_until_us,0,sizeof(touch_jog_until_us));
+}
+static void brake_manual_locked(uint64_t now,unsigned axes){
+    if(!have_request||!manual_request_driving(&active_request))return;
     P4ControlRequest next=active_request;
+    if(next.mode==P4_CONTROL_JOG){
+        for(unsigned a=0;a<3;a++)if(axes&(1U<<a)){
+            next.jog_velocity_mm_s[a]=0.;touch_jog_until_us[a]=0;
+        }
+        next.id=++command_id; /* A changed vector, including a watchdog brake, has a new ID. */
+    }
     if(p4_wheel_armed(&next))next.wheel_action=P4_WHEEL_BRAKE;
     next.velocity_mm_s=0.;next.sequence=++request_sequence;
     next.deadline_us=now+P4_CONTROL_LEASE_US-UINT64_C(10000);
     active_request=pending_request=next;request_pending=true;
-    touch_input_limited=false;touch_input_until_us=0;
+    if(!manual_request_driving(&next))clear_touch_input_locked();
+}
+/* Check freshness while holding the same lock as submission or mailbox pop. */
+static void expire_manual_locked(uint64_t now){
+    if(!have_request||!manual_request_driving(&active_request))return;
+    if(active_request.mode==P4_CONTROL_JOG&&active_request.jog_touch&&!touch_input_limited){
+        unsigned expired=0;
+        for(unsigned a=0;a<3;a++)
+            if(active_request.jog_velocity_mm_s[a]!=0.&&touch_jog_until_us[a]<=now)expired|=1U<<a;
+        if(expired)brake_manual_locked(now,expired);
+        return;
+    }
+    const uint64_t deadline=touch_input_limited?touch_input_until_us:active_request.deadline_us;
+    if(deadline<=now||(!touch_input_limited&&deadline-now<=30000U))brake_manual_locked(now,7);
 }
 /* Admission ends with the session. Already accepted native commands retain
  * their binding; only continuous hand input and unsubmitted preparation end. */
 static void detach_owner_locked(uint64_t now){
     owner_token[0]=0;owner_until=0;state.owner_active=false;state.maintenance_owner=false;state.owner_name[0]=0;
-    brake_manual_locked(now);
+    brake_manual_locked(now,7);
     if((state.program_preparing||state.program_ready)&&!program.handed_off&&!program_claim.active&&
        !(have_request&&active_request.mode==P4_CONTROL_PROGRAM))program_invalidate_locked();
 }
@@ -249,7 +315,7 @@ static bool operator_stop_can_hold_locked(uint64_t now){
     if(!core_bus_healthy_locked(now)||(state.master.digital_inputs&3U)!=3U||
        c->mode!=P4_CONTROL_HOLD||c->reference_mask!=7||c->enable_mask!=7||
        c->program_active||c->program_attached||c->recovery_active||
-       request_pending||event_ack_pending||state.program_preparing||state.program_ready||
+       request_pending||jog_in_progress_locked()||event_ack_pending||state.program_preparing||state.program_ready||
        program.handed_off||program_claim.active||state.files_saving||state.shadow_active)return false;
     for(unsigned a=0;a<3;a++)
         if(c->planned_velocity[a]!=0.||c->output_velocity[a]!=0.||
@@ -269,7 +335,7 @@ static void request_stop_with_maintenance_locked(bool preserve_owner,bool allow_
     const unsigned stop=keep_hold?STOP_IDLE_HOLD:keep_bus?STOP_NC:STOP_MASTER;
     atomic_fetch_or_explicit(&stop_requested,stop,memory_order_release);
     if(!preserve_owner){owner_token[0]=0;owner_until=0;state.owner_active=false;state.maintenance_owner=false;state.owner_name[0]=0;}
-    have_request=request_pending=event_ack_pending=false;touch_input_limited=false;touch_input_until_us=0;program_invalidate_locked();
+    have_request=request_pending=event_ack_pending=false;clear_touch_input_locked();program_invalidate_locked();
     if(state.mode!=P4_UPDATING&&state.mode!=P4_CONFIGURING&&state.mode!=P4_BOOTCHECK)state.mode=P4_STOPPING;
 }
 static void request_stop_locked(void){bus_service.automatic_cleanup=false;request_stop_with_maintenance_locked(false,false);}
@@ -279,7 +345,7 @@ static void new_controller_epoch_locked(void){
     lifecycle.message.revision=0;
     ++controller_epoch;state.controller_epoch=controller_epoch;
     owner_token[0]=0;owner_until=0;state.owner_active=false;state.maintenance_owner=false;state.owner_name[0]=0;
-    have_request=request_pending=event_ack_pending=false;touch_input_limited=false;touch_input_until_us=0;
+    have_request=request_pending=event_ack_pending=false;clear_touch_input_locked();
     terminal_result_valid=false;program_invalidate_locked();
 }
 /* Caller holds state_lock. A queue publication is only a wakeup: its exact
@@ -437,12 +503,51 @@ void p4_runtime_release(const char *token){
     if(token_matches(token))detach_owner_locked((uint64_t)esp_timer_get_time());
     portEXIT_CRITICAL(&state_lock);
 }
-static bool runtime_control_input(const char *token,uint64_t sequence,const P4ControlRequest *choice,bool renew,bool release,bool touch,uint64_t input_until,uint64_t *assigned_id,PipNcDiagnostic *error){
+static bool jog_request_allowed_locked(const P4ControlRequest *request){
+    const P4ControlSnapshot *c=&state.control;
+    if(request->axis!=-1||request->id||request->aux_mask!=c->output.aux_mask||
+       (c->mode!=P4_CONTROL_HOLD&&c->mode!=P4_CONTROL_JOG)||c->fault||c->recovery_active||
+       c->reference_mask!=7||c->enable_mask!=7||c->limits_revision!=state.stored_limits_revision||
+       state.workspace_pending||state.program_preparing||state.program_ready||c->program_active||c->program_attached||
+       (request_pending&&pending_request.mode!=P4_CONTROL_JOG&&pending_request.mode!=P4_CONTROL_HOLD))return false;
+    const bool continuing=have_request&&active_request.mode==P4_CONTROL_JOG&&
+        active_request.epoch==request->epoch&&active_request.jog_touch==request->jog_touch;
+    if((jog_in_progress_locked()&&!continuing)||(c->mode==P4_CONTROL_JOG&&c->jog_touch!=request->jog_touch))return false;
+    for(unsigned a=0;a<3;a++){
+        const double velocity=request->jog_velocity_mm_s[a];
+        if(!isfinite(velocity)||fabs(velocity)>machine.axis[a].max_speed)return false;
+        if(!velocity||(continuing&&(active_request.jog_velocity_mm_s[a]!=0.||
+            (request->jog_touch&&(c->jog_mask&(1U<<a))))))continue;
+        /* A separate axis can join the vector once that axis is in confirmed
+         * PDO HOLD. A live TOUCH contact can resume an axis at its HOLD edge. */
+        const uint8_t *pdo=state.master.outputs+1+8*a;
+        const bool reversing_touch=continuing&&request->jog_touch&&
+            (c->jog_touch_hold_pending&(1U<<a))&&pdo[4]==1;
+        if((c->jog_mask&(1U<<a))||c->output.control[a]!=5||c->output.velocity[a]||
+           c->planned_velocity[a]!=0.||c->output_velocity[a]!=0.||
+           (pdo[4]!=5&&!reversing_touch)||pdo[5]||pdo[6]||pdo[7])return false;
+    }
+    return true;
+}
+static bool runtime_control_input(const char *token,uint64_t sequence,const P4ControlRequest *choice,bool renew,bool release,bool touch,uint64_t input_until,const uint64_t jog_until[3],uint64_t *assigned_id,PipNcDiagnostic *error){
     const uint64_t now=(uint64_t)esp_timer_get_time();bool accepted=false;
+    P4ControlRequest bounded_jog;
+    bool valid_jog=true;
+    if(jog_until){
+        bounded_jog=*choice;choice=&bounded_jog;
+        for(unsigned a=0;a<3;a++)if(bounded_jog.jog_velocity_mm_s[a]!=0.){
+            const uint64_t until=jog_until[a];
+            if(!isfinite(bounded_jog.jog_velocity_mm_s[a])||!until||(until>now&&until-now>100000U))valid_jog=false;
+            else if(until<=now)bounded_jog.jog_velocity_mm_s[a]=0.;
+        }
+    }
     portENTER_CRITICAL(&state_lock);
     if(!token_matches(token)||now>=owner_until||!sequence||sequence<=client_sequence){
         pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21132);
-    }else if(touch&&(!choice||choice->mode!=P4_CONTROL_VELOCITY||renew||release||input_until<=now||input_until-now>100000U)){
+    }else if(touch&&(!choice||(choice->mode!=P4_CONTROL_VELOCITY&&choice->mode!=P4_CONTROL_JOG)||
+                    renew||release||!valid_jog||(!jog_until&&(input_until<=now||input_until-now>100000U)))){
+        pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21131);
+    }else if(choice&&choice->mode==P4_CONTROL_JOG&&choice->jog_touch!=touch){
         pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21131);
     }else if(choice&&choice->wheel_action!=P4_WHEEL_NONE&&(!touch||!p4_wheel_armed(choice))){
         pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21131);
@@ -453,7 +558,7 @@ static bool runtime_control_input(const char *token,uint64_t sequence,const P4Co
         pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21130);
     }else if(!renew&&!release&&choice&&(core_status_bits_locked(now)&P4_CORE_MOTION_INHIBIT_MASK)&&
         (choice->mode==P4_CONTROL_HOME||choice->mode==P4_CONTROL_ABSOLUTE||
-         (choice->mode==P4_CONTROL_VELOCITY&&(choice->velocity_mm_s!=0.||p4_wheel_armed(choice)))||
+         manual_request_driving(choice)||
          (choice->mode==P4_CONTROL_PROGRAM&&!choice->pause)||choice->mode==P4_CONTROL_EVENT_ACK||choice->aux_mask)){
         pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21129);
     }else if(choice&&choice->epoch!=controller_epoch){
@@ -462,15 +567,19 @@ static bool runtime_control_input(const char *token,uint64_t sequence,const P4Co
         pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21127);
     }else{
         client_sequence=sequence;owner_until=now+UINT64_C(2000000);
-        if(renew&&(!have_request||active_request.mode!=P4_CONTROL_VELOCITY||
-           (!p4_wheel_armed(&active_request)&&active_request.velocity_mm_s==0.)||
+        if(renew)expire_manual_locked(now);
+        if(renew&&(!have_request||!manual_request_driving(&active_request)||
            (p4_wheel_armed(&active_request)&&!request_pending&&state.control.mode==P4_CONTROL_HOLD&&
             state.control.command_id==active_request.id))){accepted=true;}
         else if(!renew&&(!state.control_configured||state.program_preparing)){
             pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21126);
         }else if(!renew&&(!state.control.sample_us||now<state.control.sample_us||now-state.control.sample_us>10000||!state.control.limits_revision)){
             pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21125);
-        }else if(release&&(!have_request||active_request.mode!=P4_CONTROL_VELOCITY)){
+        }else if(!renew&&!release&&choice&&choice->mode==P4_CONTROL_JOG&&!jog_request_allowed_locked(choice)){
+            pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21123);
+        }else if(!renew&&!release&&choice&&choice->mode!=P4_CONTROL_JOG&&jog_in_progress_locked()){
+            pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21123);
+        }else if(release&&(!have_request||!manual_velocity_request(&active_request))){
             pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21124);
         }else if(!renew&&!release&&choice&&choice->mode==P4_CONTROL_VELOCITY&&choice->id&&
             (!have_request||active_request.mode!=P4_CONTROL_VELOCITY||choice->id!=active_request.id||choice->axis!=active_request.axis||
@@ -494,18 +603,22 @@ static bool runtime_control_input(const char *token,uint64_t sequence,const P4Co
             }
             if(release){
                 next.velocity_mm_s=0.;
+                if(next.mode==P4_CONTROL_JOG){
+                    memset(next.jog_velocity_mm_s,0,sizeof(next.jog_velocity_mm_s));
+                    next.id=++command_id;
+                }
                 if(p4_wheel_armed(&next))next.wheel_action=P4_WHEEL_BRAKE;
             }
-            if(touch&&p4_wheel_armed(&next)){
+            if(!renew)clear_touch_input_locked();
+            if(jog_until){
+                for(unsigned a=0;a<3;a++)if(next.jog_velocity_mm_s[a]!=0.)touch_jog_until_us[a]=jog_until[a];
+            }else if(touch&&p4_wheel_armed(&next)){
                 next.wheel_update=request_sequence+1;
                 if(next.wheel_action==P4_WHEEL_TRACK)next.wheel_input_until_us=input_until;
                 else if(next.wheel_input_until_us<=now)next.wheel_input_until_us=0;
-                touch_input_limited=false;touch_input_until_us=0;
-            }else if(touch||(renew&&touch_input_limited)){
-                const uint64_t until=touch?input_until:touch_input_until_us;
-                if(until<=now||next.velocity_mm_s==0.){next.velocity_mm_s=0.;touch_input_limited=false;touch_input_until_us=0;}
-                else{touch_input_limited=true;touch_input_until_us=until;}
-            }else if(!renew){touch_input_limited=false;touch_input_until_us=0;}
+            }else if(touch&&manual_request_driving(&next)){
+                touch_input_limited=true;touch_input_until_us=input_until;
+            }
             next.epoch=controller_epoch;next.sequence=++request_sequence;next.deadline_us=now+P4_CONTROL_LEASE_US-UINT64_C(10000);
             if(next.mode==P4_CONTROL_EVENT_ACK){
                 event_ack_request=next;event_ack_pending=true;
@@ -515,7 +628,7 @@ static bool runtime_control_input(const char *token,uint64_t sequence,const P4Co
             }
             if(assigned_id)*assigned_id=next.id;
             if(!renew&&!release&&choice&&(choice->mode==P4_CONTROL_HOME||choice->mode==P4_CONTROL_ABSOLUTE||
-                (choice->mode==P4_CONTROL_VELOCITY&&(choice->velocity_mm_s!=0.||p4_wheel_armed(choice)))||
+                manual_request_driving(choice)||
                 (choice->mode==P4_CONTROL_PROGRAM&&!choice->pause)||choice->mode==P4_CONTROL_EVENT_ACK||choice->aux_mask))state.maintenance_owner=false;
             accepted=true;
         }else pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21120);
@@ -524,11 +637,26 @@ static bool runtime_control_input(const char *token,uint64_t sequence,const P4Co
 }
 bool p4_runtime_control(const char *token,uint64_t sequence,const P4ControlRequest *request,bool renew,bool release,PipNcDiagnostic *error){
     pipnc_diagnostic_clear(error);
-    return runtime_control_input(token,sequence,request,renew,release,false,0,NULL,error);
+    return runtime_control_input(token,sequence,request,renew,release,false,0,NULL,NULL,error);
+}
+bool p4_runtime_jog_control(const char *token,uint64_t sequence,const P4ControlRequest *request,uint64_t *assigned_id,PipNcDiagnostic *error){
+    pipnc_diagnostic_clear(error);
+    if(!request||request->mode!=P4_CONTROL_JOG||request->jog_touch)
+        return pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21131);
+    return runtime_control_input(token,sequence,request,false,false,false,0,NULL,assigned_id,error);
 }
 bool p4_runtime_touch_control(const char *token,uint64_t sequence,const P4ControlRequest *request,uint64_t input_until,uint64_t *assigned_id,PipNcDiagnostic *error){
     pipnc_diagnostic_clear(error);
-    return runtime_control_input(token,sequence,request,false,false,true,input_until,assigned_id,error);
+    if(request&&request->mode==P4_CONTROL_JOG&&request->jog_velocity_mm_s[2]!=0.)
+        return pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21131);
+    return runtime_control_input(token,sequence,request,false,false,true,input_until,NULL,assigned_id,error);
+}
+bool p4_runtime_touch_jog_control(const char *token,uint64_t sequence,const P4ControlRequest *request,
+    const uint64_t input_until[3],uint64_t *assigned_id,PipNcDiagnostic *error){
+    pipnc_diagnostic_clear(error);
+    if(!input_until||!request||request->mode!=P4_CONTROL_JOG||!request->jog_touch||request->wheel_action!=P4_WHEEL_NONE)
+        return pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21131);
+    return runtime_control_input(token,sequence,request,false,false,true,0,input_until,assigned_id,error);
 }
 bool p4_runtime_machine(P4MachineSettings *out){if(!out)return false;portENTER_CRITICAL(&state_lock);*out=machine;portEXIT_CRITICAL(&state_lock);return true;}
 /* Caller holds state_lock. Reads and writes share the existing owner/epoch
@@ -540,13 +668,15 @@ static bool nc_request_quiet_locked(const P4ControlSnapshot *c,bool off,bool hol
         ((hold&&a->mode==P4_CONTROL_HOLD&&!a->id&&a->axis==-1)||
          (off&&(a->mode==P4_CONTROL_STOP||a->mode==P4_CONTROL_AUX)&&!a->id&&a->axis==-1)||
          (hold&&a->id&&a->id==c->command_id&&
-          (a->mode==P4_CONTROL_ABSOLUTE||a->mode==P4_CONTROL_HOME||(a->mode==P4_CONTROL_VELOCITY&&a->velocity_mm_s==0.))));
+          (a->mode==P4_CONTROL_ABSOLUTE||a->mode==P4_CONTROL_HOME||(a->mode==P4_CONTROL_VELOCITY&&a->velocity_mm_s==0.)||
+           (a->mode==P4_CONTROL_JOG&&!manual_request_driving(a)))));
     /* A queued heartbeat may differ only in sequence/deadline. In particular,
      * never retire a new ID or a changed goal merely because the last PDO held. */
     return quiet&&(!request_pending||
         (p->epoch==a->epoch&&p->id==a->id&&p->mode==a->mode&&p->axis==a->axis&&p->target_count==a->target_count&&
          p->velocity_mm_s==a->velocity_mm_s&&p->speed_mm_s==a->speed_mm_s&&p->acceleration==a->acceleration&&
          p->deceleration==a->deceleration&&p->aux_mask==a->aux_mask&&p->pause==a->pause&&
+         p->jog_touch==a->jog_touch&&!memcmp(p->jog_velocity_mm_s,a->jog_velocity_mm_s,sizeof(a->jog_velocity_mm_s))&&
          p->event_index==a->event_index&&p->event_nonce==a->event_nonce));
 }
 static bool nc_config_quiet_locked(const char *token,uint64_t epoch,uint64_t now,bool reserved){
@@ -609,7 +739,7 @@ bool p4_runtime_save_nc_config_checked_result(const char *token,uint64_t epoch,c
                     .mode=P4_CONTROL_HOLD,.axis=-1};
                 pending_request=active_request;have_request=request_pending=true;
             }else have_request=request_pending=false;
-            touch_input_limited=false;touch_input_until_us=0;
+            clear_touch_input_locked();
         }
     }
     portEXIT_CRITICAL(&state_lock);
@@ -658,9 +788,10 @@ static bool files_quiet_locked(const char *token,uint64_t epoch,bool checked,boo
     const P4ControlSnapshot *c=&state.control;
     const bool off=!c->enable_mask&&(c->mode==P4_CONTROL_STOP||c->mode==P4_CONTROL_AUX);
     const bool hold=c->mode==P4_CONTROL_HOLD&&c->finished&&!c->fault&&c->reference_mask==7&&c->enable_mask==7;
+    const bool current_epoch=(!checked&&!epoch)||epoch==controller_epoch;
     bool ok=state.boot_verified&&(state.mode==P4_IDLE||state.mode==P4_RUNNING||state.mode==P4_FAULT)&&
         (reserved||!state.files_saving)&&!state.nc_config_saving&&!reconfigure_pending&&!nc_configuration.pending&&
-        !atomic_load(&stop_requested)&&(!checked||(token_matches(token)&&now<owner_until&&epoch==controller_epoch))&&
+        !atomic_load(&stop_requested)&&current_epoch&&(!checked||(token_matches(token)&&now<owner_until))&&
         (off||hold)&&(!hold||request_sequence<UINT64_MAX)&&!c->output.aux_mask&&!state.shadow_active&&!state.benchmark_active&&!state.program_preparing&&!state.program_ready&&
         !program_producer_active&&!program.handed_off&&!program_claim.active&&!c->program_attached&&!c->program_active&&!c->recovery_active&&
         !event_ack_pending&&nc_request_quiet_locked(c,off,hold)&&!state.master.recovery_active&&
@@ -731,7 +862,7 @@ static bool files_begin(const char *token,uint64_t epoch,bool checked,bool mutat
                     .deadline_us=(uint64_t)esp_timer_get_time()+P4_CONTROL_LEASE_US-UINT64_C(10000),.mode=P4_CONTROL_HOLD,.axis=-1};
                 pending_request=active_request;have_request=request_pending=true;
             }else have_request=request_pending=false;
-            touch_input_limited=false;touch_input_until_us=0;
+            clear_touch_input_locked();
         }
         portEXIT_CRITICAL(&state_lock);
         if(!allowed){pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21115);return false;}
@@ -756,6 +887,11 @@ bool p4_runtime_files_try_read(PipNcDiagnostic *error){
 bool p4_runtime_files_begin_checked(const char *token,uint64_t epoch,bool mutating,PipNcDiagnostic *error){
     pipnc_diagnostic_clear(error);
     return files_begin(token,epoch,true,mutating,false,error);
+}
+bool p4_runtime_program_file_write_begin(uint64_t epoch,PipNcDiagnostic *error){
+    pipnc_diagnostic_clear(error);
+    if(!epoch)return pipnc_diagnostic_fail(error,PIPNC_DIAG_RUNTIME_21115);
+    return files_begin(NULL,epoch,false,true,false,error);
 }
 void p4_runtime_files_end(bool mutating){
     xSemaphoreGive(files_lock);
@@ -852,6 +988,16 @@ typedef struct {
     bool admit;
 } ProgramPreparation;
 static uint64_t last_preparation_id;
+void p4_runtime_cancel_program_preparation(const char *token,uint64_t epoch,uint64_t id){
+    portENTER_CRITICAL(&state_lock);
+    const bool preparing=state.program_preparing&&program_preparation_generation==preparation_generation;
+    const bool ready=state.program_ready&&state.program_id==id&&program_generation==preparation_generation;
+    if(token_matches(token)&&epoch==controller_epoch&&id&&id==last_preparation_id&&
+       (preparing||ready)&&!program.handed_off&&!program_claim.active&&
+       !(have_request&&active_request.mode==P4_CONTROL_PROGRAM&&active_request.id==id))
+        program_invalidate_locked();
+    portEXIT_CRITICAL(&state_lock);
+}
 bool p4_runtime_abort_program(const char *token,uint64_t epoch,uint64_t id,PipNcDiagnostic *error){
     pipnc_diagnostic_clear(error);
     const uint64_t now=(uint64_t)esp_timer_get_time();
@@ -923,7 +1069,7 @@ static void program_prepare_task(void *arg){
         published_stream=program.stream;
         program_generation=input->generation;
         if(success&&program.ready&&program.stream){producer=program;program_producer_active=true;state.program_producer_active=true;}
-        state.program_id=program.id;state.program_ready=success&&program.ready;state.program_motion_count=program.motion_count;state.program_event_count=program.event_count;state.program_estimated_seconds=program.estimated_seconds;
+        state.program_id=input->id;state.program_ready=success&&program.ready;state.program_motion_count=program.motion_count;state.program_event_count=program.event_count;state.program_estimated_seconds=program.estimated_seconds;
         memcpy(state.program_offset_count,program.offset_count,sizeof(state.program_offset_count));
         snprintf(state.program_name,sizeof(state.program_name),"%s",program.name);snprintf(state.program_key,sizeof(state.program_key),"%s",program.key);
         state.program_error=program.error;state.program_message=program.message;
@@ -960,7 +1106,8 @@ bool p4_runtime_prepare_program_snapshot(const char *token,const char *source,co
     bool allowed=false;const uint64_t now=(uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&state_lock);
     if(token_matches(token)&&now<owner_until&&!(core_status_bits_locked(now)&P4_CORE_MOTION_INHIBIT_MASK)&&!state.files_saving&&!state.program_preparing&&!state.benchmark_active&&!state.shadow_active&&!program.handed_off&&!program_claim.active&&!program_producer_active&&!request_pending&&
-       (state.mode==P4_IDLE||state.mode==P4_RUNNING)&&!state.control.program_active&&!state.control.recovery_active){
+       (state.mode==P4_IDLE||state.mode==P4_RUNNING)&&
+       !jog_in_progress_locked()&&!state.control.program_active&&!state.control.recovery_active){
         bool stationary=true;for(unsigned a=0;a<3;a++)if(state.control.output_velocity[a]!=0.||state.control.planned_velocity[a]!=0.)stationary=false;
         if(stationary){input->machine=machine;input->config=controller_config;input->snapshot=state.control;input->snapshot.epoch=controller_epoch;
             input->admit=state.mode==P4_RUNNING&&state.control.reference_mask==7&&!state.control.fault;
@@ -973,17 +1120,29 @@ bool p4_runtime_prepare_program_snapshot(const char *token,const char *source,co
     }
     return true;
 }
-/* Override changes future immutable windows through the existing producer.
- * The CPU1 mailbox is revision-bound; it never allocates or clones a plan. */
-bool p4_runtime_override(const char *token,double percent,PipNcDiagnostic *error){
+/* Caller holds state_lock. The producer may have filled the entire remainder
+ * of a short program before an override arrives. CPU1 owns the playback rate. */
+static bool program_override_current_locked(const char *token,uint64_t epoch,uint64_t id,uint64_t now){
+    return token_matches(token)&&now<owner_until&&epoch==controller_epoch&&id&&
+        id==state.program_id&&id==state.control.program_id&&state.control.program_active&&
+        !atomic_load(&stop_requested)&&!(core_status_bits_locked(now)&P4_CORE_MOTION_INHIBIT_MASK)&&
+        !state.program_preparing&&program.handed_off&&program_generation==preparation_generation;
+}
+bool p4_runtime_override(const char *token,uint64_t epoch,uint64_t id,double percent,PipNcDiagnostic *error){
     pipnc_diagnostic_clear(error);
     bool allowed=false;const uint64_t now=(uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&state_lock);
-    if(token_matches(token)&&now<owner_until&&state.mode==P4_RUNNING&&state.control.can_override&&!state.program_preparing&&!override_begin_pending&&
-       program.handed_off&&program_producer_active&&program_generation==preparation_generation&&isfinite(percent)&&percent>=1.&&percent<=100.){
-        override_percent=percent;override_revision=state.control.override_revision+1;
-        override_epoch=controller_epoch;override_id=state.program_id;override_generation=program_generation;
-        override_begin_pending=true;pipnc_diagnostic_clear(&state.program_override_error);state.program_override_message=p4_message(P4_MSG_NONE);allowed=true;
+    if(isfinite(percent)&&percent>=1.&&percent<=100.&&state.control.can_override&&program_override_current_locked(token,epoch,id,now)){
+        uint64_t latest=state.control.override_revision;
+        /* Admission can race a consumed request whose cyclic snapshot is
+         * still unpublished. Revisions also order mailbox replacements. */
+        if(override_epoch==epoch&&override_id==id&&override_generation==program_generation&&override_revision>latest)latest=override_revision;
+        if(latest<TRAJECTORY_MAX_OVERRIDE_REVISION){
+            override_percent=percent;override_revision=latest+1;
+            override_epoch=epoch;override_id=id;override_generation=program_generation;
+            memcpy(override_owner,owner_token,sizeof(override_owner));
+            override_begin_pending=true;pipnc_diagnostic_clear(&state.program_override_error);state.program_override_message=p4_message(P4_MSG_NONE);allowed=true;
+        }
     }
     portEXIT_CRITICAL(&state_lock);
     if(allowed)return true;
@@ -1065,7 +1224,7 @@ static void configure_controller(void) {
     (void)p4_master_configure(&copy);
     portENTER_CRITICAL(&state_lock);
     state.controller_epoch=controller_epoch;state.control_configured=ready;
-    state.shadow_passed=false;have_request=request_pending=event_ack_pending=false;touch_input_limited=false;touch_input_until_us=0;reconfigure_pending=false;
+    state.shadow_passed=false;have_request=request_pending=event_ack_pending=false;clear_touch_input_locked();reconfigure_pending=false;
     state.stored_limits_revision=1;state.workspace_pending=ready;pipnc_diagnostic_clear(&state.workspace_error);state.workspace_message=p4_message(P4_MSG_NONE);
     state.program_ready=false;portEXIT_CRITICAL(&state_lock);publish_control();
 }
@@ -1170,6 +1329,7 @@ static bool program_claim_current_locked(void){
 }
 static bool take_request(P4ControlRequest *request){
     portENTER_CRITICAL(&state_lock);
+    expire_manual_locked((uint64_t)esp_timer_get_time());
     bool pending=event_ack_pending||request_pending;
     if(event_ack_pending&&(!request_pending||event_ack_request.sequence<pending_request.sequence)){*request=event_ack_request;event_ack_pending=false;}
     else if(request_pending){*request=pending_request;request_pending=false;}
@@ -1202,37 +1362,23 @@ static bool program_binding(void){
     P4ControlSnapshot c;p4_control_snapshot(&controller,&c);
     return p4_program_binding_matches(&program,&c);
 }
-/* CPU1 rechecks the exact pause and binding after the asynchronous request. */
+/* CPU1 rechecks the live binding after the asynchronous request. */
 static void override_commands(void){
     portENTER_CRITICAL(&state_lock);
-    bool begin=override_begin_pending;override_begin_pending=false;
-    uint64_t epoch=override_epoch,id=override_id,revision=override_revision;
+    if(!override_begin_pending){portEXIT_CRITICAL(&state_lock);return;}
+    override_begin_pending=false;
+    const uint64_t epoch=override_epoch,id=override_id,revision=override_revision,generation=override_generation;
     double percent=override_percent;
-    bool current=state.mode==P4_RUNNING&&!atomic_load(&stop_requested)&&program_generation==override_generation&&
-        preparation_generation==override_generation&&program_producer_active&&program.handed_off&&
-        epoch==controller_epoch;
+    bool current=program_generation==generation&&program_override_current_locked(override_owner,epoch,id,(uint64_t)esp_timer_get_time());
     portEXIT_CRITICAL(&state_lock);
-    if(begin){
-        bool valid=current&&p4_control_override_begin(&controller,epoch,id,revision,percent)==0;
+    if(!current||p4_control_override_begin(&controller,epoch,id,revision,percent)<0){
         portENTER_CRITICAL(&state_lock);
-        if(!valid&&program_generation==override_generation&&controller_epoch==epoch)
+        if(program_generation==generation&&controller_epoch==epoch&&override_revision==revision)
             state.program_override_message=p4_message(P4_MSG_RUNTIME_OVERRIDE_STALE);
         portEXIT_CRITICAL(&state_lock);
     }
 }
-/* Input validity is independent of both WebSocket scheduling and the longer
- * owner/operation lease. A stale raw sample can only brake the current ID. */
-static void touch_input_brake(void){
-    const uint64_t now=(uint64_t)esp_timer_get_time();
-    portENTER_CRITICAL(&state_lock);
-    if(have_request&&active_request.mode==P4_CONTROL_VELOCITY){
-        const uint64_t deadline=touch_input_limited?touch_input_until_us:active_request.deadline_us;
-        if(deadline<=now||(!touch_input_limited&&deadline-now<=30000U))brake_manual_locked(now);
-    }
-    portEXIT_CRITICAL(&state_lock);
-}
 static void owner_commands(void){
-    touch_input_brake();
     for(unsigned pending=0;pending<2;pending++){
     P4ControlRequest request;
     if(!take_request(&request))return;
@@ -1254,7 +1400,7 @@ static void owner_commands(void){
     }
 }
 static void terminal_program(void){
-    if(!program.handed_off||controller.override_pending||controller.mode!=P4_CONTROL_HOLD||!controller.finished||
+    if(!program.handed_off||controller.mode!=P4_CONTROL_HOLD||!controller.finished||
        !controller.events||!controller.events->finished||controller.events->active||
        (controller.stream&&!controller.stream_state.finished))return;
     P4ControlRequest hold={.epoch=controller.epoch,.mode=P4_CONTROL_HOLD,.axis=-1};
@@ -1355,7 +1501,7 @@ static bool apply_workspace(bool running){
 }
 static void runtime_stopped(P4Message reason){
     p4_control_abort(&controller,reason);(void)p4_master_motion_permission(false);p4_master_stop();
-    portENTER_CRITICAL(&state_lock);have_request=request_pending=event_ack_pending=false;touch_input_limited=false;touch_input_until_us=0;program.handed_off=false;terminal_result_valid=false;program_invalidate_locked();portEXIT_CRITICAL(&state_lock);
+    portENTER_CRITICAL(&state_lock);have_request=request_pending=event_ack_pending=false;clear_touch_input_locked();program.handed_off=false;terminal_result_valid=false;program_invalidate_locked();portEXIT_CRITICAL(&state_lock);
     publish_master();publish_control();
 }
 static bool bus_fault_retryable(const P4MasterSnapshot *m){
@@ -1424,7 +1570,7 @@ static bool runtime_nc_stopped(void){
         if(p4_control_request(&controller,&stop)<0)return false;
     }
     portENTER_CRITICAL(&state_lock);
-    have_request=request_pending=event_ack_pending=false;touch_input_limited=false;touch_input_until_us=0;
+    have_request=request_pending=event_ack_pending=false;clear_touch_input_locked();
     program.handed_off=false;terminal_result_valid=false;program_invalidate_locked();
     portEXIT_CRITICAL(&state_lock);return true;
 }
@@ -1447,8 +1593,8 @@ static void renew_core_deadline(const P4ControlInput *input){
     const uint64_t now=input->sample_us;
     if(input->fresh&&input->operational&&controller.sample_us&&now>controller.sample_us&&
        now-controller.sample_us<=10000U&&controller.deadline_us>now&&now<=UINT64_MAX-P4_CONTROL_LEASE_US&&
-       (controller.mode!=P4_CONTROL_VELOCITY||
-        (controller.request.velocity_mm_s==0.&&!p4_wheel_armed(&controller.request))))
+       ((controller.mode!=P4_CONTROL_VELOCITY&&controller.mode!=P4_CONTROL_JOG)||
+        !manual_request_driving(&controller.request)))
         controller.deadline_us=now+P4_CONTROL_LEASE_US;
 }
 /* CPU1 consumes only actual fresh EL1018 data. A high level clears the input
@@ -1691,9 +1837,15 @@ static void realtime_worker(void *arg) {
             }
         }else if(controller.configured){
             P4ControlInput input;controller_input(&current,&input);P4ControlOutput output={0};
+            uint64_t step_us=0;
             control_failed=!apply_nc_configuration(true);
             if(control_failed)control_error=p4_message(P4_MSG_RUNTIME_NC_CONFIGURATION_REJECTED);
-            if(!control_failed){renew_core_deadline(&input);control_failed=p4_control_step(&controller,&input,&output)<0;}
+            if(!control_failed){
+                renew_core_deadline(&input);
+                const int64_t step_begin=esp_timer_get_time();
+                control_failed=p4_control_step(&controller,&input,&output)<0;
+                step_us=(uint64_t)(esp_timer_get_time()-step_begin);
+            }
             if(!control_failed&&!controller.limits_revision){
                 P4ControlLimits limits={.z_guard=controller_config.work_enabled&&controller_config.work.z_guard};
                 portENTER_CRITICAL(&state_lock);limits.revision=state.stored_limits_revision;portEXIT_CRITICAL(&state_lock);
@@ -1707,9 +1859,16 @@ static void realtime_worker(void *arg) {
             if(!control_failed){control_failed=!apply_workspace(true);if(control_failed)control_error=p4_message(P4_MSG_RUNTIME_WORKSPACE_LIMITS_REJECTED);}
             if(!control_failed)terminal_program();
             if(atomic_load(&stop_requested)&&!controller.fault)continue;
-            const uint64_t elapsed=(uint64_t)(esp_timer_get_time()-begin);
+            const int64_t at=esp_timer_get_time();
+            const uint64_t elapsed=(uint64_t)(at-begin);
+            P4ControlOverrun overrun;
+            const P4ControlOverrun *overrun_report=NULL;
             if(elapsed>1000){
-                if(!control_failed)control_error=p4_message(P4_MSG_RUNTIME_BUS_PLUS_CONTROL_EXCEEDED_1MS);
+                if(!control_failed){
+                    control_error=p4_message(P4_MSG_RUNTIME_BUS_PLUS_CONTROL_EXCEEDED_1MS);
+                    capture_control_overrun(&overrun,at,elapsed,bus_us,control_prefix_us,step_us);
+                    overrun_report=&overrun;
+                }
                 control_failed=true;p4_control_abort(&controller,p4_message(P4_MSG_RUNTIME_BUS_PLUS_CONTROL_EXCEEDED_1MS));
             }
             if(!control_failed){
@@ -1724,7 +1883,7 @@ static void realtime_worker(void *arg) {
             }
             if(control_failed){
                 runtime_timing_record(begin,bus_us,control_prefix_us+(uint64_t)(esp_timer_get_time()-bus_end),0);
-                runtime_fault(p4_message_present(control_error)?control_error:p4_message_present(controller.error)?controller.error:p4_message(P4_MSG_RUNTIME_CONTROLLER_FAULT));
+                runtime_fault_with_overrun(p4_message_present(control_error)?control_error:p4_message_present(controller.error)?controller.error:p4_message(P4_MSG_RUNTIME_CONTROLLER_FAULT),overrun_report);
                 ESP_ERROR_CHECK(gptimer_stop(timer));running=false;runtime_stopped(p4_message(P4_MSG_RUNTIME_CONTROLLER_FAULT));continue;
             }
         }
@@ -1751,6 +1910,7 @@ static void wifi_work(void *arg){
         const P4WifiAction action=p4_wifi_retry_action(&wifi_retry,now);
         const uint32_t wait_ms=p4_wifi_retry_wait_ms(&wifi_retry,now);
         if(action==P4_WIFI_CONNECT&&state.wifi_connect_attempts<UINT32_MAX)++state.wifi_connect_attempts;
+        if(action==P4_WIFI_START_STATION&&state.wifi_station_restart_attempts<UINT32_MAX)++state.wifi_station_restart_attempts;
         portEXIT_CRITICAL(&state_lock);
         if(action==P4_WIFI_NO_ACTION){
             TickType_t wait_ticks=wait_ms==UINT32_MAX?portMAX_DELAY:pdMS_TO_TICKS(wait_ms);
@@ -1759,15 +1919,44 @@ static void wifi_work(void *arg){
         }
         /* Hosted RPC can wait for the C6. Keep it out of the SDK event loop
          * and out of the motion worker. No CORE action follows a WLAN fact. */
-        const esp_err_t result=action==P4_WIFI_CONNECT?esp_wifi_connect():esp_wifi_disconnect();
-        if(action==P4_WIFI_CONNECT){
+        if(action==P4_WIFI_CHECK_LINK){
+            wifi_ap_record_t ap;
+            const esp_err_t result=esp_wifi_sta_get_ap_info(&ap);
+            const uint64_t finished=(uint64_t)esp_timer_get_time();
+            portENTER_CRITICAL(&state_lock);
+            const bool result_changed=result!=state.wifi_last_link_check_result;
+            if(state.wifi_link_checks<UINT32_MAX)++state.wifi_link_checks;
+            state.wifi_last_link_check_result=result;
+            /* An unsupported or unresponsive RPC gives no association result. */
+            const bool lost=(result==ESP_ERR_WIFI_NOT_CONNECT||result==ESP_ERR_WIFI_NOT_STARTED)&&
+                p4_wifi_retry_link_failed(&wifi_retry,now,finished,result==ESP_ERR_WIFI_NOT_STARTED);
+            if(lost){state.wifi_connected=false;state.wifi_ip[0]=0;}
+            portEXIT_CRITICAL(&state_lock);
+            if(lost)ESP_LOGW(TAG,"WLAN-Statusabfrage: %s, neuer Verbindungsversuch",esp_err_to_name(result));
+            else if(result!=ESP_OK&&result_changed)
+                ESP_LOGW(TAG,"WLAN-Statusabfrage: %s",esp_err_to_name(result));
+        }else if(action==P4_WIFI_START_STATION){
+            const esp_err_t result=esp_wifi_start();
+            const uint64_t finished=(uint64_t)esp_timer_get_time();
+            portENTER_CRITICAL(&state_lock);
+            if(wifi_retry.phase==P4_WIFI_STARTING){
+                if(result==ESP_OK)p4_wifi_retry_start(&wifi_retry,finished);
+                else p4_wifi_retry_station_stopped(&wifi_retry,finished);
+            }
+            portEXIT_CRITICAL(&state_lock);
+            if(result!=ESP_OK)ESP_LOGW(TAG,"WLAN-Station starten: %s",esp_err_to_name(result));
+        }else if(action==P4_WIFI_CONNECT){
+            const esp_err_t result=esp_wifi_connect();
             const uint64_t finished=(uint64_t)esp_timer_get_time();
             portENTER_CRITICAL(&state_lock);
             state.wifi_last_connect_result=result;
-            if(result!=ESP_OK&&wifi_retry.phase==P4_WIFI_CONNECTING)p4_wifi_retry_later(&wifi_retry,finished);
+            if(result!=ESP_OK&&wifi_retry.phase==P4_WIFI_CONNECTING){
+                if(result==ESP_ERR_WIFI_NOT_STARTED)p4_wifi_retry_station_stopped(&wifi_retry,finished);
+                else p4_wifi_retry_later(&wifi_retry,finished);
+            }
             portEXIT_CRITICAL(&state_lock);
             if(result!=ESP_OK)ESP_LOGW(TAG,"WLAN connect: %s",esp_err_to_name(result));
-        }
+        }else (void)esp_wifi_disconnect();
     }
 }
 static void wifi_event(void *arg,esp_event_base_t base,int32_t id,void *data){
@@ -1775,6 +1964,7 @@ static void wifi_event(void *arg,esp_event_base_t base,int32_t id,void *data){
     const uint64_t now=(uint64_t)esp_timer_get_time();
     char ip[16]={0};bool online=false;
     const bool disconnected=base==WIFI_EVENT&&id==WIFI_EVENT_STA_DISCONNECTED;
+    const bool station_stopped=base==WIFI_EVENT&&id==WIFI_EVENT_STA_STOP;
     const unsigned reason=disconnected?((const wifi_event_sta_disconnected_t*)data)->reason:0;
     if(base==IP_EVENT&&id==IP_EVENT_STA_GOT_IP){
         const ip_event_got_ip_t *event=data;
@@ -1783,8 +1973,8 @@ static void wifi_event(void *arg,esp_event_base_t base,int32_t id,void *data){
     portENTER_CRITICAL(&state_lock);
     const P4WifiPhase previous=wifi_retry.phase;
     if(base==WIFI_EVENT&&id==WIFI_EVENT_STA_START)p4_wifi_retry_start(&wifi_retry,now);
-    else if(base==WIFI_EVENT&&id==WIFI_EVENT_STA_STOP){
-        wifi_retry=(P4WifiRetry){0};
+    else if(station_stopped){
+        if(wifi_retry_worker)p4_wifi_retry_station_stopped(&wifi_retry,now);
         state.wifi_connected=false;state.wifi_ip[0]=0;
     }else if(base==WIFI_EVENT&&id==WIFI_EVENT_STA_CONNECTED)p4_wifi_retry_associated(&wifi_retry,now);
     else if(disconnected){
@@ -1793,7 +1983,7 @@ static void wifi_event(void *arg,esp_event_base_t base,int32_t id,void *data){
         state.wifi_last_disconnect_reason=reason;state.wifi_last_disconnect_us=now;
         p4_wifi_retry_later(&wifi_retry,now);
     }else if(base==IP_EVENT&&id==IP_EVENT_STA_GOT_IP){
-        online=p4_wifi_retry_got_ip(&wifi_retry);
+        online=p4_wifi_retry_got_ip(&wifi_retry,now);
         if(online){
             state.wifi_connected=true;memcpy(state.wifi_ip,ip,sizeof(ip));state.wifi_last_got_ip_us=now;
         }
@@ -1813,6 +2003,7 @@ static void wifi_event(void *arg,esp_event_base_t base,int32_t id,void *data){
     const bool changed=previous!=wifi_retry.phase;
     portEXIT_CRITICAL(&state_lock);
     if(changed&&wifi_retry_worker)xTaskNotifyGive(wifi_retry_worker);
+    if(station_stopped&&changed)ESP_LOGW(TAG,"WLAN-Station gestoppt, erneuter Start geplant");
     if(disconnected)ESP_LOGW(TAG,"WLAN getrennt (Grund %u)",reason);
     if(online)ESP_LOGI(TAG,"WLAN verbunden: http://%s/  http://%s.local/",ip,network.hostname);
 }

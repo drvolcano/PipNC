@@ -22,7 +22,7 @@ function harness(){
     state:{can_control:true,hardware_connected:true,controller:{switching:false},busy:false,operation:null,
       referenced:{X:true,Y:true,Z:true},capabilities:{axes:['X','Y','Z'],home:true,park:true,probe:true,outputs:true},
       spindle:false,coolant:false,ethercat:{do:0},program:{status:'idle'},touch:{active:false},mode:'simulation'},
-    activeJog:null,activePage:'touch',driveMode:'endless',observerOnly:false,
+    socket:null,uiReloadRequired:false,activeJogs:new Map(),pending:new Map(),activePage:'touch',driveMode:'endless',observerOnly:false,
     usbResetSlider:{update(options){context.reset=options;}},
     isFresh:()=>fresh,isConnected:()=>fresh,stateDisplay:{syncing:()=>false},$:id=>{if(!nodes.has(id))nodes.set(id,button());return nodes.get(id);},
     all:selector=>selector==='[data-drive]'?drives:[],controlGestureGuard(){},diagnosticViewMatches:()=>false,
@@ -44,6 +44,28 @@ test('MEM editing depends on ownership and idle state',()=>{
   assert.equal(h.context.memory.idle,true);
   h.state({can_control:false});h.run();assert.equal(h.context.memory.idle,false);
   h.state({can_control:true,busy:true});h.run();assert.equal(h.context.memory.idle,false);
+});
+test('native drive controls disable only blocked directions for hold and distance',()=>{
+  const h=harness();
+  const drives=['X','Y','Z'].flatMap(axis=>[-1,1].map(sign=>({dataset:{axis,sign},disabled:false})));
+  h.context.all=selector=>selector==='[data-drive]'?drives:[];
+  h.state({direction_block_mask:(1<<1)|(1<<4),
+    controller:{runtime:'esp32-p4',ui_version:12,permissions:{jog:{allowed:true},move:{allowed:true}}}});
+  for(const driveMode of ['endless','distance']){
+    h.context.driveMode=driveMode;h.run();
+    assert.deepEqual(drives.map(button=>button.disabled),[false,true,false,false,true,false]);
+  }
+  h.state({direction_block_mask:0});h.run();
+  assert.ok(drives.every(button=>!button.disabled));
+});
+test('a held native MAN axis leaves buttons on the other axes enabled',()=>{
+  const h=harness();
+  const drives=['X','Y','Z'].flatMap(axis=>[-1,1].map(sign=>({dataset:{axis,sign},disabled:false})));
+  h.context.all=selector=>selector==='[data-drive]'?drives:[];
+  h.state({busy:true,jog_mask:1,controller:{runtime:'esp32-p4',ui_version:12,permissions:{jog:{allowed:true}}}});
+  h.context.activeJogs.set('X',{axis:'X',button:drives[1]});
+  h.run();
+  assert.deepEqual(drives.map(button=>button.disabled),[true,false,false,false,false,false]);
 });
 test('removing generic diagnostics cancels and retires its slider before real controls can update detached DOM',()=>{
   for(const cleanup of ['mountDiagnostics','renderDiagnostics']){
@@ -129,6 +151,15 @@ test('native Quittieren waits for the event ID even if CAT recovery is permitted
   controller.core_ack_id=42;controller.permissions.event_ack.allowed=true;h.run();
   assert.equal(h.context.$('recover').disabled,false);
 });
+test('the first granted frame enables Quittieren and an outstanding click disables it',()=>{
+  const h=harness();let busy=true;
+  h.context.window.PipNcControlGate={busy:()=>busy,update:view=>{if(view.can_control)busy=false;}};
+  const controller={runtime:'esp32-p4',ui_version:12,core_ack_id:42,permissions:{event_ack:{allowed:true}}};
+  h.state({controller,can_control:true});h.run();
+  const button=h.context.$('recover');assert.equal(button.disabled,false);
+  h.context.pending.set(7,{coreAckId:42});h.run();assert.equal(button.disabled,true);assert.equal(button.textContent,'Quittieren …');
+  h.context.pending.delete(7);controller.core_ack_id=43;h.run();assert.equal(button.disabled,false);assert.equal(button.textContent,'Quittieren');
+});
 test('outputs require fresh ownership; ordinary motion allows OFF while HOME and reset lock both',()=>{const h=harness();h.state({controller:{id:'ethercat'},referenced:{X:false,Y:false,Z:false}});h.run();assert.equal(h.context.$('spindle').disabled,false);assert.equal(h.context.$('coolant').disabled,false);h.state({busy:true,operation:'jog',spindle:true,coolant:false});h.run();assert.equal(h.context.$('spindle').disabled,false);assert.equal(h.context.$('coolant').disabled,true);for(const operation of ['home','recover','path','program']){h.state({operation});h.run();assert.equal(h.context.$('spindle').disabled,true);assert.equal(h.context.$('coolant').disabled,true);}h.state({busy:false,operation:null,can_control:false});h.run();assert.equal(h.context.$('spindle').disabled,true);h.state({can_control:true});h.fresh(false);h.run();assert.equal(h.context.$('spindle').disabled,true);});
 test('REF waits for actual zero DO instead of only desired output flags',()=>{const h=harness();h.state({controller:{id:'ethercat'},spindle:false,coolant:false,ethercat:{do:1}});h.run();assert.equal(h.context.$('home').disabled,true);h.state({ethercat:{do:0}});h.run();assert.equal(h.context.$('home').disabled,false);});
 test('ESP REF permits physical Alive only and still blocks actual actuator bits or unknown raw output data',()=>{
@@ -146,6 +177,14 @@ test('resynchronization disables new manual/REF/output/MEM actions and claim whi
   assert.equal(h.context.memory.fresh,false);assert.equal(h.context.touch.fresh,false);assert.equal(h.context.cat.fresh,false);
   assert.equal(h.context.gate.observerOnly,true);
   h.fresh(false);h.run();assert.equal(h.context.$('stop').disabled,false);
+});
+test('binary STOP waits for the version handshake and disables on version mismatch',()=>{
+  const h=harness();h.context.socket={hmi:true};
+  h.run();assert.equal(h.context.$('stop').disabled,true);
+  h.context.socket.hmiEpoch='p4-0000000000000001';
+  h.run();assert.equal(h.context.$('stop').disabled,false);
+  h.context.uiReloadRequired=true;
+  h.run();assert.equal(h.context.$('stop').disabled,true);
 });
 test('pending native limits block motion and output ON without blocking REF, STOP or POS correction',()=>{
   const h=harness();h.context.activePage='memory';h.state({motion_limits_ready:false});h.run();

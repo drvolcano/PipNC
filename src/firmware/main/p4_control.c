@@ -21,10 +21,19 @@ static bool actual_hold(const P4Control *c){
     for(unsigned a=0;a<3;a++)if(c->input.actual_control[a]!=5||c->input.actual_velocity[a])return false;
     return true;
 }
+static int sole_jog_axis(uint8_t mask){
+    switch(mask){
+        case 1:return 0;
+        case 2:return 1;
+        case 4:return 2;
+        default:return -1;
+    }
+}
 static unsigned active_axes(const P4Control *c){
-    if(c->mode==P4_CONTROL_PROGRAM&&c->stream&&c->stream_state.active&&!c->override_pending&&
+    if(c->mode==P4_CONTROL_PROGRAM&&c->stream&&c->stream_state.active&&
        !c->stream_state.paused&&!c->stream_state.boundary_ready)return 7;
     if(c->home.active)return 1U<<c->home.axis;
+    if(c->mode==P4_CONTROL_JOG)return c->jog_mask;
     return c->axis>=0&&(c->mode==P4_CONTROL_VELOCITY||c->mode==P4_CONTROL_ABSOLUTE)?1U<<c->axis:0;
 }
 static void off(P4Control *c,P4Message reason){
@@ -38,9 +47,10 @@ static void off(P4Control *c,P4Message reason){
     }
     if(c->stream)p4_stream_abort(c->stream,reason);
     if(c->events)program_events_abort(c->events,"external-stop");
-    c->stream=NULL;memset(&c->stream_state,0,sizeof(c->stream_state));c->events=NULL;c->override_pending=false;
+    c->stream=NULL;memset(&c->stream_state,0,sizeof(c->stream_state));c->events=NULL;
     if(c->recovery_active){c->recovery_phase=P4_RECOVERY_ABORTED;c->recovery_error=reason;}
     c->recovery_active=false;c->mode=P4_CONTROL_STOP;c->axis=-1;c->enable_mask=0;c->deadline_us=0;
+    c->jog_mask=c->jog_touch_hold_pending=0;
     c->wheel=(P4Wheel){0};
     c->finished=false;c->stop_confirmed=false;c->stop_seen=false;
     memset(c->output.control,0,sizeof(c->output.control));memset(c->output.velocity,0,sizeof(c->output.velocity));
@@ -114,7 +124,7 @@ int p4_control_reconfigure(P4Control *c,uint64_t expected_epoch,uint64_t next_ep
                          const P4ControlConfig *p,bool preserve_reference){
     if(!c||!c->configured||!expected_epoch||expected_epoch!=c->epoch||!next_epoch||
        !p4_control_config_valid(p)||c->fault||!stationary(c)||c->home.active||c->recovery_active||
-       c->override_pending||c->stream||c->events||c->output.aux_mask||c->input.actual_aux_mask)return -1;
+       c->stream||c->events||c->output.aux_mask||c->input.actual_aux_mask)return -1;
     bool held=c->mode==P4_CONTROL_HOLD&&usable(c)&&actual_hold(c);
     bool disabled=(c->mode==P4_CONTROL_STOP||c->mode==P4_CONTROL_AUX)&&
         !c->enable_mask&&!c->home.reference_mask&&actual_off(c);
@@ -253,6 +263,65 @@ static bool program_start_position(const P4Control *c,const P4Stream *p){
         fabs(start[a]-machine_mm(c,a))*c->config.counts_per_mm[a]>2.+1e-8)return false;
     return true;
 }
+static int jog_request(P4Control *c,const P4ControlRequest *r){
+    if(r->axis!=-1||!r->id||r->id<c->command_id||r->wheel_action!=P4_WHEEL_NONE||
+       c->home.reference_mask!=7||c->enable_mask!=7||r->aux_mask!=c->output.aux_mask)
+        return trip(c,p4_message(P4_MSG_CONTROL_MOTION_INVALID),-1);
+    if((c->mode==P4_CONTROL_JOG||r->id==c->command_id)&&r->jog_touch!=c->request.jog_touch)
+        return trip(c,p4_message(P4_MSG_CONTROL_MOTION_ID),-1);
+    uint8_t requested=0;
+    for(unsigned a=0;a<3;a++){
+        const double velocity=r->jog_velocity_mm_s[a];
+        if(!isfinite(velocity)||fabs(velocity)>c->config.motion[a].max_speed)
+            return trip(c,p4_message(P4_MSG_CONTROL_MOTION_INVALID),(int)a);
+        if(velocity!=0.)requested|=1U<<a;
+    }
+    if(r->id==c->command_id){
+        if(c->request.mode!=P4_CONTROL_JOG||
+           (c->mode!=P4_CONTROL_JOG&&!(c->mode==P4_CONTROL_HOLD&&c->finished&&!requested)))
+            return trip(c,p4_message(P4_MSG_CONTROL_MOTION_ID),-1);
+        for(unsigned a=0;a<3;a++)if(r->jog_velocity_mm_s[a]!=c->request.jog_velocity_mm_s[a])
+            return trip(c,p4_message(P4_MSG_CONTROL_MOTION_ID),(int)a);
+        return 0;
+    }
+    if(c->mode!=P4_CONTROL_JOG&&(c->mode!=P4_CONTROL_HOLD||!stationary(c)))
+        return trip(c,p4_message(P4_MSG_CONTROL_MOTION_BUSY),-1);
+    for(unsigned a=0;a<3;a++)if(requested&(1U<<a)){
+        if(c->jog_mask&(1U<<a)){
+            /* A held TOUCH gesture may steer a braking component again. A new
+             * MAN contact still needs this axis to reach confirmed HOLD. */
+            if(!r->jog_touch&&c->motion[a].target_velocity==0.)
+                return trip(c,p4_message(P4_MSG_CONTROL_MOTION_BUSY),(int)a);
+        }else{
+            /* A continuous TOUCH input can arrive just after this axis settled
+             * and requested HOLD, one PDO before that HOLD is confirmed. */
+            const bool touch_hold_pending=r->jog_touch&&c->request.mode==P4_CONTROL_JOG&&c->request.jog_touch&&
+                (c->jog_touch_hold_pending&(1U<<a))&&c->input.actual_control[a]==1;
+            if(c->output.control[a]!=5||c->input.actual_velocity[a]||
+               (c->input.actual_control[a]!=5&&!touch_hold_pending))
+                return trip(c,p4_message(P4_MSG_CONTROL_MOTION_BUSY),(int)a);
+        }
+    }
+    bind_limits(c);
+    for(unsigned a=0;a<3;a++){
+        const unsigned bit=1U<<a;
+        if(!((requested|c->jog_mask)&bit))continue;
+        MotionAxis *m=&c->motion[a];
+        const bool active=(c->jog_mask&bit)!=0;
+        const double velocity=r->jog_velocity_mm_s[a];
+        if(active&&velocity==m->target_velocity)continue;
+        const double acceleration=r->jog_touch?c->config.acceleration_cap[a]:c->config.motion[a].acceleration;
+        const double deceleration=r->jog_touch?c->config.deceleration_cap[a]:c->config.motion[a].deceleration;
+        if(motion_velocity(m,active?m->command_id:r->id,velocity,raw_mm(c,a),acceleration,deceleration)<0)
+            return trip(c,p4_message(P4_MSG_CONTROL_MOTION_INVALID),(int)a);
+    }
+    c->jog_mask|=requested;
+    c->jog_touch_hold_pending&=~requested;
+    c->command_id=r->id;c->axis=sole_jog_axis(c->jog_mask);
+    c->mode=c->jog_mask?P4_CONTROL_JOG:P4_CONTROL_HOLD;c->finished=!c->jog_mask;
+    c->manual_step=requested?P4_PHASE_MANUAL_DRIVING:P4_PHASE_MANUAL_BRAKING;
+    return 0;
+}
 int p4_control_request(P4Control *c,const P4ControlRequest *r){
     if(!c||!c->configured||!r)return -1;
     if(r->epoch!=c->epoch||!r->sequence||r->sequence<=c->sequence)return -1;
@@ -270,6 +339,7 @@ int p4_control_request(P4Control *c,const P4ControlRequest *r){
     if(c->recovery_active&&r->mode!=P4_CONTROL_RECOVER)return trip(c,p4_message(P4_MSG_CONTROL_RECOVERY_BUSY),-1);
     if(c->home.active&&r->mode!=P4_CONTROL_HOME)return trip(c,p4_message(P4_MSG_CONTROL_HOME_BUSY),-1);
     if(c->mode==P4_CONTROL_PROGRAM&&r->mode!=P4_CONTROL_PROGRAM&&r->mode!=P4_CONTROL_EVENT_ACK)return trip(c,p4_message(P4_MSG_CONTROL_PROGRAM_BUSY),-1);
+    if(c->mode==P4_CONTROL_JOG&&r->mode!=P4_CONTROL_JOG)return trip(c,p4_message(P4_MSG_CONTROL_MOTION_BUSY),-1);
     if(r->mode==P4_CONTROL_RECOVER){
         if(!r->id||r->axis!=-1||r->aux_mask)return trip(c,p4_message(P4_MSG_CONTROL_RECOVERY_INVALID),-1);
         if(r->id==c->recovery_id){
@@ -301,6 +371,8 @@ int p4_control_request(P4Control *c,const P4ControlRequest *r){
         if(r->id||r->axis!=-1||!c->stop_confirmed||c->home.reference_mask||c->enable_mask||!stationary(c))return trip(c,p4_message(P4_MSG_CONTROL_AUX_INVALID),-1);
         for(unsigned a=0;a<3;a++)if(c->input.actual_control[a]||c->input.actual_velocity[a])return trip(c,p4_message(P4_MSG_CONTROL_AUX_OFF),-1);
         c->mode=P4_CONTROL_AUX;c->axis=-1;
+    }else if(r->mode==P4_CONTROL_JOG){
+        if(jog_request(c,r)<0)return -1;
     }else if(r->mode==P4_CONTROL_VELOCITY||r->mode==P4_CONTROL_ABSOLUTE){
         if(!rates(c,r)||!r->id||r->id<c->command_id||c->home.reference_mask!=7||c->enable_mask!=7)return trip(c,p4_message(P4_MSG_CONTROL_MOTION_INVALID),r->axis);
         if(r->id!=c->command_id&&!stationary(c))return trip(c,p4_message(P4_MSG_CONTROL_MOTION_BUSY),r->axis);
@@ -337,13 +409,13 @@ int p4_control_request(P4Control *c,const P4ControlRequest *r){
             if(program_events_ack(c->events,r->id,r->event_index,r->event_nonce)<0)return -1;
             if(current)c->program_pause=false;
         }else{
-            if(c->override_pending&&!r->pause)return -1;
             if(c->events->ready){if(!actual_hold(c)||!program_start_position(c,c->stream)||program_events_start(c->events,r->id,true,c->input.actual_aux_mask)<0)return trip(c,p4_message(P4_MSG_CONTROL_PROGRAM_START),-1);}
             else if(!c->events->active){if(c->events->finished){c->deadline_us=r->deadline_us;return 0;}return -1;}
             c->program_pause=r->pause;
         }
         c->command_id=r->id;c->mode=P4_CONTROL_PROGRAM;c->axis=-1;
     }else return trip(c,p4_message(P4_MSG_CONTROL_MOTION_INVALID),-1);
+    if(r->mode!=P4_CONTROL_JOG)c->jog_touch_hold_pending=0;
     c->deadline_us=r->deadline_us;c->request=*r;return 0;
 }
 
@@ -372,18 +444,6 @@ static void program_tick(P4Control *c,double dt,const bool ready[3]){
     if(p){
         p4_stream_snapshot(p,&c->stream_state);
         if(program_stream_failed(c))return;
-        if(c->override_pending){
-            double actual[3];for(unsigned a=0;a<3;a++)actual[a]=machine_mm(c,a);
-            p4_stream_request_pause(p,true);
-            const int result=p4_stream_step(p,actual,dt,ready[0]&&ready[1]&&ready[2]);
-            p4_stream_snapshot(p,&c->stream_state);
-            if(program_stream_failed(c))return;
-            if(result<0){trip(c,c->stream_state.error,c->stream_state.fault_axis);return;}
-            for(unsigned a=0;a<3;a++)if(c->stream_state.ff[a]!=0.||c->stream_state.output[a]!=0.){trip(c,p4_message(P4_MSG_CONTROL_OVERRIDE_MOVING),(int)a);return;}
-            if(c->stream_state.override_preparing)return;
-            if(c->stream_state.override_applied_revision!=c->override_revision||c->stream_state.override_percent!=c->override_requested_percent){trip(c,p4_message(P4_MSG_CONTROL_OVERRIDE_BINDING),-1);return;}
-            c->override_pending=false;
-        }
     }
     const unsigned b=boundary(c);const bool at=!p||!c->stream_state.ever_started||c->stream_state.at_boundary||c->stream_state.finished;
     const bool settled=actual_hold(c)&&(at||(p&&c->stream_state.paused));
@@ -428,10 +488,45 @@ static void recovery_tick(P4Control *c){
     if(next){c->recovery_since=c->sample_us;c->recovery_cycles=0;}
 }
 
+static bool axis_step(P4Control *c,unsigned axis,double dt,bool ready){
+    MotionAxis *m=&c->motion[axis];
+    motion_step(m,raw_mm(c,axis),dt,ready);
+    if(!m->fault)return true;
+    trip(c,m->fault_kind==MOTION_FAULT_FOLLOWING?p4_message(P4_MSG_CONTROL_FOLLOWING_ERROR):
+           m->fault_kind==MOTION_FAULT_CYCLE?p4_message(P4_MSG_CONTROL_CYCLE_GAP):
+           p4_message(P4_MSG_CONTROL_MOTION_INVALID),(int)axis);
+    return false;
+}
+static bool jog_step(P4Control *c,double dt,const bool ready[3]){
+    bool driving=false,braking=false;
+    for(unsigned a=0;a<3;a++){
+        const unsigned bit=1U<<a;
+        if(!(c->jog_mask&bit))continue;
+        MotionAxis *m=&c->motion[a];
+        const double previous_speed=fabs(m->ramp_velocity);
+        if(!axis_step(c,a,dt,ready[a]))return false;
+        if(m->finished&&!c->input.actual_velocity[a]){
+            /* Keep this axis driven until its deceleration and the returned
+             * zero PDO are complete. The output stage can then assert HOLD. */
+            c->jog_mask&=~bit;
+            if(c->request.jog_touch&&c->input.actual_control[a]==1)c->jog_touch_hold_pending|=bit;
+        }else if(m->target_velocity==0.||fabs(m->ramp_velocity)<previous_speed){
+            braking=true;
+        }else if(!m->limited||m->ramp_velocity!=0.||m->output_velocity!=0.){
+            driving=true;
+        }
+    }
+    c->axis=sole_jog_axis(c->jog_mask);
+    if(!c->jog_mask){c->mode=P4_CONTROL_HOLD;c->finished=true;}
+    c->manual_step=driving?P4_PHASE_MANUAL_DRIVING:braking?P4_PHASE_MANUAL_BRAKING:P4_PHASE_MANUAL_LIMIT;
+    return true;
+}
+
 int p4_control_step(P4Control *c,const P4ControlInput *in,P4ControlOutput *out){
     if(!c||!in||!out||!c->configured){if(out)memset(out,0,sizeof(*out));return -1;}
     const uint64_t previous=c->sample_us;double dt=previous?(double)(in->sample_us-previous)/1e6:.001;
     c->input=*in;c->sample_us=in->sample_us;
+    c->jog_touch_hold_pending=0;
     if(!in->fresh||!in->operational||!in->sample_us){trip(c,p4_message(P4_MSG_CONTROL_BUS_LOSS),-1);goto output;}
     if(previous&&(in->sample_us<=previous||in->sample_us-previous>10000U)){trip(c,p4_message(P4_MSG_CONTROL_CYCLE_GAP),-1);goto output;}
     const unsigned active=active_axes(c);unsigned pressed=0;
@@ -475,13 +570,14 @@ int p4_control_step(P4Control *c,const P4ControlInput *in,P4ControlOutput *out){
         if(!c->home.active){c->mode=P4_CONTROL_HOLD;c->finished=true;}
     }
     if(c->mode==P4_CONTROL_PROGRAM)program_tick(c,dt,ready);
-    else{
+    else if(c->mode==P4_CONTROL_JOG){
+        if(!jog_step(c,dt,ready))goto output;
+    }else{
         int axis=c->home.active?c->home.axis:c->axis;
         if(axis>=0&&(c->enable_mask&(1U<<axis))){
             MotionAxis *m=&c->motion[axis];const double previous_speed=fabs(m->ramp_velocity);
             if(m->mode==MOTION_HANDWHEEL)wheel_sample(c,m,previous);
-            motion_step(m,raw_mm(c,(unsigned)axis),dt,ready[axis]);
-            if(m->fault){trip(c,m->fault_kind==MOTION_FAULT_FOLLOWING?p4_message(P4_MSG_CONTROL_FOLLOWING_ERROR):m->fault_kind==MOTION_FAULT_CYCLE?p4_message(P4_MSG_CONTROL_CYCLE_GAP):p4_message(P4_MSG_CONTROL_MOTION_INVALID),axis);goto output;}
+            if(!axis_step(c,(unsigned)axis,dt,ready[axis]))goto output;
             if(!c->home.active){
                 const bool limited=m->limited&&m->ramp_velocity==0.&&m->output_velocity==0.;
                 const bool braking=(m->mode==MOTION_VELOCITY&&m->target_velocity==0.)||fabs(m->ramp_velocity)<previous_speed;
@@ -544,21 +640,21 @@ int p4_control_attach_program(P4Control *c,P4Stream *p,ProgramEventsState *e){
         if(!p||!p4_stream_binding_matches(p,e->id,c->epoch,c->limits_revision,&expected))return -1;
         p4_stream_snapshot(p,&c->stream_state);
         if(!c->stream_state.ready||!c->stream_state.preflight_complete||c->stream_state.active||c->stream_state.fault||c->stream_state.cancelled||
-           c->stream_state.motion_count!=e->motion_count||c->stream_state.override_preparing||
+           c->stream_state.motion_count!=e->motion_count||
            trajectory_config_valid(&expected,c->stream_state.accel,c->stream_state.decel)||!program_start_position(c,p))return -1;
     }else if(p)return -1;
     c->stream=p;if(!p)memset(&c->stream_state,0,sizeof(c->stream_state));c->events=e;c->program_pause=false;return 0;
 }
 bool p4_control_detach_program(P4Control *c){
     if(!c||!usable(c)||c->fault||c->mode!=P4_CONTROL_HOLD||!actual_hold(c)||c->input.actual_aux_mask||c->output.aux_mask||
-       c->home.active||c->recovery_active||c->override_pending)return false;
+       c->home.active||c->recovery_active)return false;
     if(c->events&&(c->events->loading||c->events->ready||c->events->active||!c->events->finished))return false;
-    if(c->stream&&(c->stream_state.override_preparing||c->stream_state.active||!c->stream_state.finished))return false;
+    if(c->stream&&(c->stream_state.active||!c->stream_state.finished))return false;
     c->stream=NULL;memset(&c->stream_state,0,sizeof(c->stream_state));c->events=NULL;c->program_pause=false;return true;
 }
 int p4_control_set_limits(P4Control *c,uint64_t epoch,const P4ControlLimits *l){
     if(!c||!l||epoch!=c->epoch||!usable(c)||!l->revision||l->revision<c->limits_revision||!stationary(c)||
-       c->input.actual_aux_mask||c->output.aux_mask||c->home.active||c->recovery_active||c->override_pending||
+       c->input.actual_aux_mask||c->output.aux_mask||c->home.active||c->recovery_active||
        (c->events&&(c->events->loading||c->events->ready||c->events->active))||
        (c->stream&&!c->stream_state.finished))return -1;
     if(l->revision==c->limits_revision){
@@ -575,17 +671,18 @@ int p4_control_set_limits(P4Control *c,uint64_t epoch,const P4ControlLimits *l){
     bind_limits(c);return 0;
 }
 bool p4_control_override_ready(const P4Control *c){
-    if(!c||!usable(c)||c->fault||c->override_pending||!c->stream||!c->events||!actual_hold(c)||c->events->event_started||c->events->waiting||
-       !c->stream_state.can_override||c->stream_state.boundary_ready||(c->stream_state.boundary_wait&&c->stream_state.boundary_hold))return false;
-    return (c->events->ready&&c->stream_state.ready&&!c->stream_state.ever_started)||
-        (c->events->active&&c->stream_state.active&&c->stream_state.paused&&c->program_pause&&c->stream_state.quiet>=5);
+    if(!c||!usable(c)||c->fault||c->home.reference_mask!=7||c->enable_mask!=7||!c->stream||!c->events||
+       c->events->event_started||c->events->waiting||!c->stream_state.can_override||
+       (c->stream_state.boundary_wait&&c->stream_state.boundary_hold))return false;
+    return (c->mode==P4_CONTROL_HOLD&&c->events->ready&&c->stream_state.ready&&!c->stream_state.ever_started&&actual_hold(c))||
+        (c->mode==P4_CONTROL_PROGRAM&&c->events->active&&c->stream_state.active);
 }
 int p4_control_override_begin(P4Control *c,uint64_t epoch,uint64_t id,uint64_t revision,double percent){
     if(!c||epoch!=c->epoch||!p4_control_override_ready(c)||id!=c->stream_state.id||!revision||revision<=c->stream_state.override_revision||
        revision>TRAJECTORY_MAX_OVERRIDE_REVISION||!isfinite(percent)||percent<1.||percent>100.)return -1;
     if(p4_stream_override(c->stream,id,epoch,c->limits_revision,revision,percent)<0)return -1;
     p4_stream_snapshot(c->stream,&c->stream_state);
-    c->override_pending=true;c->override_revision=revision;c->override_requested_percent=percent;return 0;
+    return 0;
 }
 static P4Phase homing_phase(int phase){
     switch(phase){case HOME_PREPARE:return P4_PHASE_PREPARE;case HOME_SEEK:return P4_PHASE_SEEK;
@@ -613,7 +710,9 @@ void p4_control_snapshot(const P4Control *c,P4ControlSnapshot *s){
     s->homing_phase=homing_phase(c->home.phase);s->homing_error=c->homing_error;s->recovery_error=c->recovery_error;
     if(c->fault)s->status_step=P4_PHASE_FAULT;
     else if(c->home.active)s->status_step=s->homing_phase;
-    else if(c->mode==P4_CONTROL_VELOCITY||c->mode==P4_CONTROL_ABSOLUTE)s->status_step=c->manual_step;
+    else if(c->mode==P4_CONTROL_VELOCITY||c->mode==P4_CONTROL_ABSOLUTE||c->mode==P4_CONTROL_JOG)s->status_step=c->manual_step;
+    s->jog_mask=c->jog_mask;s->jog_touch_hold_pending=c->jog_touch_hold_pending;
+    s->jog_touch=c->mode==P4_CONTROL_JOG&&c->request.jog_touch;
     s->reference_mask=c->home.reference_mask;s->enable_mask=c->enable_mask;s->reference_inputs=c->reference_inputs;s->output=c->output;s->limits_revision=c->limits_revision;
     if(c->wheel.action&&c->axis>=0&&c->axis<3){
         s->wheel_target_mm=c->wheel.target_mm-(double)c->origin_count[c->axis]/c->config.counts_per_mm[c->axis];
@@ -632,22 +731,27 @@ void p4_control_snapshot(const P4Control *c,P4ControlSnapshot *s){
         s->target_count[a]=isfinite(target)&&fabs(target)<=COUNT_LIMIT?(int64_t)llround(target):s->position_count[a];
         s->planned_velocity[a]=c->motion[a].ramp_velocity;s->output_velocity[a]=c->motion[a].output_velocity;s->following_error_mm[a]=c->motion[a].error_mm;
     }
+    const double dwell_elapsed=c->events?c->events->dwell_elapsed_seconds:0.;
+    const double dwell_total=c->events?c->events->total_dwell_seconds:0.;
+    double nominal_elapsed=dwell_elapsed,nominal_total=dwell_total;
     if(c->events){s->program_id=c->events->id;s->program_active=c->events->active;s->program_paused=c->events->paused||c->events->waiting||(c->stream&&c->stream_state.paused);
         s->program_finished=c->events->finished&&(!c->stream||c->stream_state.finished);s->program_boundary=boundary(c);s->event_index=c->events->index;s->event_nonce=c->events->wait_nonce;
         s->program_error=p4_message_from_portable(c->events->error);s->program_phase=program_phase(c->events);
-        s->program_elapsed_seconds=c->events->dwell_elapsed_seconds;s->program_total_seconds=c->events->total_dwell_seconds;s->program_total_known=true;}
-    s->override_preparing=c->override_pending;s->can_override=p4_control_override_ready(c);
+        s->program_elapsed_seconds=dwell_elapsed;s->program_total_seconds=dwell_total;s->program_total_known=true;}
+    s->can_override=p4_control_override_ready(c);
     if(c->stream){const P4StreamSnapshot *p=&c->stream_state;s->program_streaming=true;s->program_total_known=p->total_known;
         s->program_buffered_seconds=p->buffered_seconds;s->program_window_generation=p->generation;
         s->program_published_generation=p->published_generation;s->program_acknowledged_generation=p->acknowledged_generation;
-        s->override_revision=c->override_pending?c->override_revision:p->override_revision;
-        s->override_requested_percent=c->override_pending?c->override_requested_percent:p->override_requested_percent;
+        s->override_revision=p->override_revision;s->override_requested_percent=p->override_requested_percent;
         s->override_applied_revision=p->override_applied_revision;s->override_percent=p->override_percent;
         s->program_source_line=p->source_line;s->program_source_index=p->source_index;s->program_piece_index=p->piece_index;
-        s->program_elapsed_seconds=p->elapsed+(c->events?c->events->dwell_elapsed_seconds:0.);
-        s->program_total_seconds=p->total_known?p->total+(c->events?c->events->total_dwell_seconds:0.):NAN;
+        s->program_elapsed_seconds=p->elapsed+dwell_elapsed;
+        s->program_total_seconds=p->total_known?p->total+dwell_total:NAN;
+        nominal_elapsed+=p->nominal_elapsed;nominal_total+=p->nominal_total;
         s->program_progress_mm=p->progress;s->program_piece_progress_mm=p->piece_s;
         if(p->fault)s->program_error=p->error;}
+    s->program_progress_fraction=s->program_total_known&&isfinite(nominal_elapsed)&&isfinite(nominal_total)&&nominal_total>0.?
+        fmin(1.,fmax(0.,nominal_elapsed/nominal_total)):NAN;
     if(!s->status_step&&s->program_active)
         s->status_step=s->program_paused&&s->program_phase!=P4_PHASE_M0?P4_PHASE_PAUSED:s->program_phase;
 }

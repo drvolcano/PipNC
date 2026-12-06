@@ -40,8 +40,8 @@ static unsigned checks;
 static int state_lock,lock_depth;
 static int64_t mock_now=1000000,lock_exit_cost;
 static void esp_fill_random(void *out,size_t size){memset(out,0x5a,size);}
-static unsigned lock_exit_countdown;static void (*unlock_hook)(void);
-#define portENTER_CRITICAL(p) do{(void)(p);CHECK(!lock_depth);lock_depth++;}while(0)
+static unsigned lock_exit_countdown;static void (*lock_enter_hook)(void),(*unlock_hook)(void);
+#define portENTER_CRITICAL(p) do{(void)(p);CHECK(!lock_depth);if(lock_enter_hook){void(*hook)(void)=lock_enter_hook;lock_enter_hook=NULL;hook();}lock_depth++;}while(0)
 #define portEXIT_CRITICAL(p) do{(void)(p);CHECK(lock_depth==1);lock_depth--;if(lock_exit_countdown&&!--lock_exit_countdown)mock_now+=lock_exit_cost;if(unlock_hook){void(*hook)(void)=unlock_hook;unlock_hook=NULL;hook();}}while(0)
 #define pdTRUE 1
 #define pdFALSE 0
@@ -92,10 +92,11 @@ struct P4Stream {bool done,cancelled;unsigned produced;};
 static struct P4Stream fake_stream;
 static void *program_lock=(void*)1,*files_lock=(void*)2,*commands=(void*)3,*realtime_task;
 static char owner_token[33];
+static char override_owner[sizeof(owner_token)];
 static uint64_t owner_until,client_sequence,request_sequence,command_id,controller_epoch,preparation_generation,last_preparation_id;
 static P4ControlRequest active_request,pending_request,event_ack_request;
 static bool have_request,request_pending,event_ack_pending,reconfigure_pending;
-static bool touch_input_limited;static uint64_t touch_input_until_us;
+static bool touch_input_limited;static uint64_t touch_input_until_us,touch_jog_until_us[3];
 static atomic_uint stop_requested;
 static atomic_uint alarm_max_lateness;
 static jmp_buf worker_exit;
@@ -106,6 +107,7 @@ static bool hold_stage_valid;
 static unsigned storage_saves,storage_pos_saves,storage_machine_saves,storage_recovers,command_sends,master_starts;
 static bool storage_save_success,storage_recover_success,last_restore;
 static int files_depth;
+static bool files_epoch_changes;
 static P4MachineSettings disk_machine;
 static uint64_t received_sequence[4];static bool received_pause[4];
 static void *created_argument;
@@ -122,6 +124,7 @@ static bool context_oom,task_create_fail;static unsigned context_live,context_co
 static bool prepare_with_stream,producer_failure,producer_stop_race;static unsigned producer_calls,program_actor_delays;
 static bool override_accept;static unsigned override_calls;
 enum {RESTART=1,RECOVER_RESTART,START_FAIL,MISSED_TICK,BOOT_STOP,OWNER_EXPIRY,PUBLICATION_COST,INITIAL_LIMITS,PERSISTENCE_STOP,STALE_SHADOW_START,VALID_SHADOW_START,TIMING_LOCK_COST,CONTROL_FAIL,CONTROL_BUDGET,SHADOW_BUDGET,BUS_FAIL,REINIT_FAIL,SHADOW_BEGIN_FAIL,TIMING_SUCCESS,CONTROL_FAIL_BUDGET,SHADOW_FAIL_BUDGET,LATE_START_NEW,EXPIRED_START,STOP_DURING_START,STALE_SHADOW_NEW,EXPIRE_DURING_START,OLD_EPOCH_START,OLD_OWNER_START,BOOT_AUTO,BOOT_AUTO_FAIL,BOOT_AUTO_BUS_FAIL,BOOT_AUTO_STOP_START,DIRECT_BOOT_RUNNING,DIRECT_BOOT_MAINT,DIRECT_BOOT_DI2_LOW,NC_SERVICE_STOP,NC_SERVICE_RELEASE,NC_SERVICE_IDLE_HOLD,NC_SERVICE_OFFLINE_CONFIG,MASTER_SERVICE_STOP,FULL_DURING_NC,BUS_RECONNECT,OP_DRIVE_RECOVER,OP_DRIVE_TIMEOUT,OP_DRIVE_CANCEL};
+static ProgramEventsState timing_events={.id=42};
 static void shadow_prepare_task(void*);
 static void realtime_worker(void*);
 static bool shadow_cleanup(uint32_t);
@@ -169,6 +172,7 @@ static int p4_raw_init(void){return 0;}
 static uint32_t p4_raw_drops(void){return 0;}
 static uint32_t ulTaskNotifyTake(int clear,unsigned timeout){
     CHECK(clear==pdTRUE);if(!timeout)return 0;CHECK(timeout==100);notify_calls++;
+    if(scene==CONTROL_BUDGET){lock_exit_countdown=1;lock_exit_cost=40;}
     if(scene==DIRECT_BOOT_RUNNING||scene==DIRECT_BOOT_MAINT||scene==DIRECT_BOOT_DI2_LOW)mock_now+=1000;
     if(scene==NC_SERVICE_RELEASE||scene==NC_SERVICE_IDLE_HOLD||scene==OWNER_EXPIRY)mock_now+=1000;
     if(scene==NC_SERVICE_RELEASE&&notify_calls==2){CHECK(master_cycles==1&&controller.enable_mask==7);p4_runtime_release(owner_token);}
@@ -252,7 +256,13 @@ bool p4_config_control(const P4MachineSettings *m,P4ControlConfig *out){CHECK(m=
 bool p4_control_init(P4Control *c,uint64_t epoch,const P4ControlConfig *cfg){
     uint64_t high=c->output_sequence;memset(c,0,sizeof(*c));c->configured=true;c->epoch=epoch;c->config=*cfg;c->output_sequence=high;init_calls++;return !(scene==REINIT_FAIL&&init_calls==2);
 }
-void p4_control_abort(P4Control *c,P4Message reason){CHECK(p4_message_present(reason));abort_calls++;c->enable_mask=0;c->home.reference_mask=0;c->events=NULL;c->stream=NULL;}
+void p4_control_abort(P4Control *c,P4Message reason){
+    CHECK(p4_message_present(reason));abort_calls++;c->enable_mask=0;c->home.reference_mask=0;c->events=NULL;c->stream=NULL;
+    if(scene==CONTROL_BUDGET){
+        c->mode=P4_CONTROL_STOP;memset(&c->stream_state,0,sizeof(c->stream_state));
+        if(reason.id==P4_MSG_RUNTIME_BUS_PLUS_CONTROL_EXCEEDED_1MS)mock_now+=7;
+    }
+}
 void p4_control_snapshot(const P4Control *c,P4ControlSnapshot *out){
     *out=native_snapshot;out->configured=c->configured;out->finished=c->finished;out->epoch=c->epoch;out->sample_us=c->sample_us;out->fault=c->fault;out->enable_mask=c->enable_mask;out->limits_revision=c->limits_revision;
     out->output=c->output;out->reference_mask=c->home.reference_mask;out->mode=c->mode;
@@ -304,6 +314,7 @@ void p4_master_cycle(void){
 }
 void p4_master_snapshot(P4MasterSnapshot *out){
     memset(out,0,sizeof(*out));out->state=master_opened?P4_MASTER_OPERATIONAL:P4_MASTER_STOPPED;out->opened=out->mapped=out->link_up=master_opened;out->last_wkc=P4_MASTER_EXPECTED_WKC;out->aggregate_al_state=8;out->discovered_slaves=P4_MASTER_SLAVES;out->actuators_off=true;out->all_outputs_zero=!master_opened;out->outputs[0]=master_opened?P4_MASTER_ALIVE_MASK:0;out->di_valid=true;out->digital_inputs=3;out->inputs_valid=true;out->sample_time_us=(uint64_t)mock_now;
+    if(scene==CONTROL_BUDGET&&timer_running&&master_cycles==1&&!stepped){lock_exit_countdown=1;lock_exit_cost=20;}
     if(scene==DIRECT_BOOT_DI2_LOW)out->digital_inputs=1;
     if((scene==START_FAIL||scene==BOOT_AUTO_FAIL)&&master_starts&&!master_stops)out->fault_reason=p4_message(P4_MSG_MASTER_COMMISSION_LINK);
     if(scene==BUS_RECONNECT&&timer_running&&master_cycles==1&&!bus_interrupted){bus_interrupted=true;out->state=P4_MASTER_FAULT;out->fault=P4_MASTER_FAULT_WKC;out->fault_reason=p4_message(P4_MSG_MASTER_LINK_LOST);}
@@ -313,7 +324,11 @@ bool p4_master_stage(const P4MasterOutputFrame *frame,uint64_t until){(void)fram
 int p4_control_step(P4Control *c,const P4ControlInput *input,P4ControlOutput *output){
     CHECK(input->fresh&&input->operational);memset(output,0,sizeof(*output));stepped=true;
     if(scene==PUBLICATION_COST||scene==TIMING_LOCK_COST||scene==CONTROL_FAIL||scene==TIMING_SUCCESS)mock_now+=300;
-    if(scene==CONTROL_BUDGET||scene==CONTROL_FAIL_BUDGET)mock_now+=801;
+    if(scene==CONTROL_BUDGET){
+        mock_now+=741;c->mode=P4_CONTROL_PROGRAM;c->events=&timing_events;c->stream=&fake_stream;
+        c->stream_state.source_line=17;c->stream_state.source_index=14;c->stream_state.kind=3;
+    }
+    if(scene==CONTROL_FAIL_BUDGET)mock_now+=801;
     if(scene==CONTROL_FAIL||scene==CONTROL_FAIL_BUDGET){c->error=p4_message(P4_MSG_CONTROL_FOLLOWING_ERROR);c->fault=true;return -1;}
     if(scene==RESTART||scene==RECOVER_RESTART||scene==LATE_START_NEW){
         CHECK(init_calls==2&&c->epoch==2&&!c->have_sample&&c->sample_us==0&&!c->finished);
@@ -402,8 +417,9 @@ bool p4_control_detach_program(P4Control *c){CHECK(c->mode==P4_CONTROL_HOLD&&c->
 int p4_control_set_limits(P4Control *c,uint64_t epoch,const P4ControlLimits *limits){limit_calls++;CHECK(epoch==c->epoch);if(c->fault)return -1;c->limits_revision=limits->revision;return 0;}
 bool p4_program_binding_matches(const P4Program *p,const P4ControlSnapshot *s){(void)p;(void)s;return true;}
 int p4_control_override_begin(P4Control *c,uint64_t epoch,uint64_t id,uint64_t revision,double percent){
-    CHECK(c==&controller&&epoch==7&&id==77&&revision==1&&percent==50.);override_calls++;
-    if(!override_accept)return -1;c->override_pending=true;return 0;
+    CHECK(c==&controller&&epoch==7&&id==77&&revision==override_revision&&percent==override_percent);override_calls++;
+    if(!override_accept)return -1;
+    c->stream_state.override_revision=revision;c->stream_state.override_requested_percent=percent;return 0;
 }
 void p4_shadow_dispose(P4Shadow *s){
     CHECK(s==&shadow&&!shadow_producer_active);if(s->program.stream)CHECK(s->program.stream->done);dispose_calls++;
@@ -437,6 +453,7 @@ static int xSemaphoreTake(void *lock,unsigned timeout){
     if(lock==files_lock){
         if(files_depth&&timeout==0)return 0;
         CHECK(!files_depth);files_depth++;
+        if(files_epoch_changes)state.controller_epoch=++controller_epoch;
     }
     if(lock==program_lock&&lock_cancels_prepare)preparation_generation++;
     return pdTRUE;
@@ -540,16 +557,19 @@ bool p4_plan_benchmark_run(P4PlanBenchmarkResult *out,const char *source,const P
 CASES = r'''
 static void reset(void){
     hold_stage_valid=false;
+    lock_enter_hook=NULL;
     worker_ready_signals=0;timer_initialized=false;CHECK(!context_live);drive_reset_calls=0;drive_reset_result=0;memset(&di_service,0,sizeof(di_service));service_stop_injected=bus_interrupted=old_recovery_stage=false;master_cycles=0;bus_service=(BusService){.armed=false,.revision=1,.next_event_id=2};memset(&nc_configuration,0,sizeof(nc_configuration));nc_applies=caps_prepares=caps_applies=master_configures=0;nc_apply_ok=caps_apply_ok=true;nc_storage_hook=nc_apply_hook=NULL;boot_autostart_pending=boot_queue_fail=false;unlock_hook=NULL;context_copies=0;context_oom=task_create_fail=false;prepared_context_value=0;prepare_with_stream=producer_failure=producer_stop_race=false;producer_calls=program_actor_delays=0;override_accept=true;override_calls=0;
     memset(&state,0,sizeof(state));state.master.all_outputs_zero=state.master.actuators_off=true;state.mode=P4_IDLE;state.boot_verified=true;state.network_config_valid=true;state.ethernet_ready=true;state.machine_config_valid=true;state.control_configured=true;state.shadow_passed=true;
     memset(&controller,0,sizeof(controller));memset(&controller_config,0,sizeof(controller_config));memset(&program,0,sizeof(program));
     memset(&active_request,0,sizeof(active_request));memset(&pending_request,0,sizeof(pending_request));memset(&event_ack_request,0,sizeof(event_ack_request));
     controller_epoch=preparation_generation=program_generation=program_preparation_generation=0;program_producer_active=override_begin_pending=false;published_stream=NULL;fake_stream=(struct P4Stream){0};delay_hook=NULL;memset(&program_claim,0,sizeof(program_claim));program_document=NULL;
+    override_epoch=override_id=override_generation=override_revision=0;override_owner[0]=0;override_percent=0.;
     memset(&lifecycle,0,sizeof(lifecycle));boot_autostart_pending=false;lifecycle_highwater=shadow_revision=shadow_cleanup_revision=shadow_worker_revision=shadow_detached_revision=0;shadow_producer_active=false;shadow_preparing=stop_during_shadow_dispose=false;last_queued=(LifecycleCommand){0};prepare_shadow_success=false;shadow_prepares=shadow_publication_race=0;
     benchmark_keep_mode=benchmark_missing=benchmark_invalid=benchmark_stop_read=false;benchmark_file_reads=plan_calls=0;
     terminal_result_valid=false;memset(&terminal_result,0,sizeof(terminal_result));memset(&native_snapshot,0,sizeof(native_snapshot));created_argument=NULL;created_function=NULL;shadow_begins=shadow_aborts=0;shadow_abort_reason=p4_message(P4_MSG_NONE);
     owner_token[0]=0;owner_until=0;request_sequence=client_sequence=command_id=0;have_request=request_pending=event_ack_pending=reconfigure_pending=false;
-    storage_saves=storage_pos_saves=storage_machine_saves=storage_recovers=command_sends=master_starts=0;storage_save_success=storage_recover_success=false;files_depth=0;memset(&machine,0,sizeof(machine));memset(&disk_machine,0,sizeof(disk_machine));
+    clear_touch_input_locked();
+    storage_saves=storage_pos_saves=storage_machine_saves=storage_recovers=command_sends=master_starts=0;storage_save_success=storage_recover_success=false;files_depth=0;files_epoch_changes=false;memset(&machine,0,sizeof(machine));memset(&disk_machine,0,sizeof(disk_machine));
     workspace_pending=false;workspace_epoch=0;mock_now=1000000;lock_exit_cost=0;lock_exit_countdown=0;stepped=false;atomic_store(&stop_requested,false);queue_calls=init_calls=abort_calls=master_stops=permission_off=0;
     memset(&shadow,0,sizeof(shadow));
     request_calls=detach_calls=dispose_calls=task_calls=notify_calls=limit_calls=0;attach_calls=0;stop_during_program_attach=stop_during_program_request=false;timer_running=master_opened=false;lock_cancels_prepare=prepare_cancels=prepare_epoch_changes=false;CHECK(lock_depth==0);
@@ -759,8 +779,8 @@ static void terminal_case(void){
     controller.events=&events;controller.stream=&path;events.finished=true;program.handed_off=true;controller.deadline_us=1234567;
     controller.mode=P4_CONTROL_PROGRAM;controller.finished=false;controller.stream_state.finished=false;terminal_program();CHECK(!request_calls&&!detach_calls&&program.handed_off);
     controller.mode=P4_CONTROL_HOLD;controller.finished=true;terminal_program();CHECK(!request_calls&&!detach_calls&&program.handed_off);
-    controller.stream_state.finished=true;controller.override_pending=true;terminal_program();CHECK(!request_calls);
-    controller.override_pending=false;terminal_program();CHECK(request_calls==1&&detach_calls==1&&!program.handed_off&&have_request&&!state.program_ready);
+    controller.stream_state.finished=true;controller.stream_state.override_revision=2;controller.stream_state.override_applied_revision=1;
+    terminal_program();CHECK(request_calls==1&&detach_calls==1&&!program.handed_off&&have_request&&!state.program_ready);
     CHECK(active_request.mode==P4_CONTROL_HOLD&&active_request.id==0&&active_request.deadline_us==1234567);
 }
 static void prepare_basis(void){
@@ -808,6 +828,25 @@ static void claim_fixture(void){
     static ProgramEventsState events;memset(&events,0,sizeof(events));program.events=&events;
     pending_request=(P4ControlRequest){.mode=P4_CONTROL_PROGRAM,.epoch=7,.id=77,.sequence=11};request_pending=true;
 }
+static void expired_vector_pop_case(void){
+    reset();
+    command_id=17;request_sequence=8;have_request=request_pending=true;
+    touch_input_limited=true;touch_input_until_us=(uint64_t)mock_now;
+    active_request=pending_request=(P4ControlRequest){.mode=P4_CONTROL_JOG,.axis=-1,.epoch=7,.id=17,.sequence=8,
+        .jog_touch=true,.jog_velocity_mm_s={4.,-5.,0.},.deadline_us=(uint64_t)mock_now+220000};
+    P4ControlRequest result;
+    CHECK(take_request(&result)&&!request_pending&&!touch_input_limited);
+    CHECK(result.mode==P4_CONTROL_JOG&&result.jog_touch&&result.id==18&&result.sequence==9);
+    CHECK(!manual_request_driving(&result)&&!manual_request_driving(&active_request));
+
+    active_request=pending_request=result;
+    active_request.jog_velocity_mm_s[0]=4.;active_request.jog_velocity_mm_s[2]=-2.;
+    pending_request=active_request;request_pending=true;
+    touch_jog_until_us[0]=(uint64_t)mock_now;
+    touch_jog_until_us[2]=(uint64_t)mock_now+30000;
+    CHECK(take_request(&result)&&!request_pending&&result.id==19&&result.sequence==10);
+    CHECK(!result.jog_velocity_mm_s[0]&&result.jog_velocity_mm_s[2]==-2.&&touch_jog_until_us[2]==(uint64_t)mock_now+30000);
+}
 static void program_claim_case(void){
     PipNcDiagnostic error={0};P4ControlRequest r;
     for(unsigned invalidation=0;invalidation<4;invalidation++){
@@ -838,15 +877,24 @@ static void program_actor_hook(void){
         if(program_actor_delays==3){program.handed_off=false;program.ready=false;delay_hook=NULL;}
     }else if(producer_scenario==1){
         program.handed_off=true;CHECK(p4_runtime_command(P4_STOP,&(PipNcDiagnostic){0}));delay_hook=NULL;
+    }else if(producer_scenario==5){
+        const uint64_t id=state.program_id,epoch=controller_epoch;
+        p4_runtime_cancel_program_preparation("foreign",epoch,id);
+        p4_runtime_cancel_program_preparation(owner_token,epoch+1,id);
+        p4_runtime_cancel_program_preparation(owner_token,epoch,id+1);
+        CHECK(state.program_ready&&!fake_stream.cancelled);
+        p4_runtime_cancel_program_preparation(owner_token,epoch,id);
+        CHECK(!state.program_ready&&fake_stream.cancelled&&p4_runtime_owned(owner_token)&&!atomic_load(&stop_requested));
+        delay_hook=NULL;
     }else{
         portENTER_CRITICAL(&state_lock);program_invalidate_locked();strcpy(owner_token,"new-owner");portEXIT_CRITICAL(&state_lock);delay_hook=NULL;
     }
 }
 static void program_producer_case(void){
-    for(unsigned scenario=0;scenario<5;scenario++){
+    for(unsigned scenario=0;scenario<6;scenario++){
         reset();state.mode=P4_RUNNING;controller_epoch=7;prepare_basis();strcpy(owner_token,"synthetic-owner");owner_until=2000000;
         prepare_with_stream=true;producer_scenario=scenario;producer_failure=scenario==3;producer_stop_race=scenario==4;
-        if(scenario<3)delay_hook=program_actor_hook;
+        if(scenario<3||scenario==5)delay_hook=program_actor_hook;
         CHECK(p4_runtime_prepare_program(owner_token,"G1 X1","stream",100.,&(PipNcDiagnostic){0}));
         CHECK(created_argument&&created_function==program_prepare_task);
         created_function(created_argument);
@@ -864,23 +912,32 @@ static void program_producer_case(void){
     }
 }
 static void override_mailbox_case(void){
-    for(unsigned changed=0;changed<6;changed++){
-        claim_fixture();request_pending=false;program.handed_off=true;program_producer_active=true;state.control.can_override=true;state.control.reference_mask=7;
+    for(unsigned changed=0;changed<7;changed++){
+        claim_fixture();prepare_basis();request_pending=false;program.handed_off=true;
+        state.control.program_id=77;state.control.program_active=true;state.control.can_override=true;state.control.reference_mask=7;
         state.program_error=pipnc_diagnostic(PIPNC_DIAG_UNKNOWN);state.program_override_error=pipnc_diagnostic(PIPNC_DIAG_UNKNOWN);
-        PipNcDiagnostic error={0};CHECK(!p4_runtime_override("wrong-owner",50.,&error)&&!override_calls);
-        CHECK(!p4_runtime_override(owner_token,0.,&error)&&!p4_runtime_override(owner_token,NAN,&error));
-        CHECK(p4_runtime_override(owner_token,50.,&error)&&override_begin_pending&&!state.program_override_error.id);
-        CHECK(!p4_runtime_override(owner_token,50.,&error)&&!override_calls);
+        PipNcDiagnostic error={0};CHECK(!p4_runtime_override("wrong-owner",7,77,50.,&error)&&!override_calls);
+        CHECK(!p4_runtime_override(owner_token,8,77,50.,&error)&&!p4_runtime_override(owner_token,7,78,50.,&error));
+        CHECK(!p4_runtime_override(owner_token,7,77,0.,&error)&&!p4_runtime_override(owner_token,7,77,NAN,&error));
+        CHECK(p4_runtime_override(owner_token,7,77,50.,&error)&&override_begin_pending&&!state.program_override_error.id);
+        CHECK(p4_runtime_override(owner_token,7,77,75.,&error)&&override_begin_pending&&!override_calls);
+        P4RuntimeSnapshot accepted;p4_runtime_snapshot(&accepted);
+        CHECK(accepted.control.override_revision==2&&accepted.control.override_requested_percent==75.&&accepted.control.override_applied_revision==0);
         if(changed==1){portENTER_CRITICAL(&state_lock);request_stop_locked();portEXIT_CRITICAL(&state_lock);}
         if(changed==2){portENTER_CRITICAL(&state_lock);new_controller_epoch_locked();portEXIT_CRITICAL(&state_lock);}
         if(changed==3)owner_until=(uint64_t)mock_now;
-        if(changed==4){portENTER_CRITICAL(&state_lock);program_invalidate_locked();strcpy(owner_token,"replacement-owner");portEXIT_CRITICAL(&state_lock);}
+        if(changed==4)strcpy(owner_token,"replacement-owner");
         if(changed==5)override_accept=false; /* M0/pose changes after the UI snapshot. */
+        if(changed==6)state.core_events[0]=(P4CoreEvent){.kind=P4_CORE_EVENT_DI1,.pending=true};
         override_commands();
-        CHECK(!override_begin_pending&&override_calls==((changed==0||changed==3||changed==5)?1U:0U));
+        CHECK(!override_begin_pending&&override_calls==((changed==0||changed==5)?1U:0U));
         CHECK(state.program_error.id==PIPNC_DIAG_UNKNOWN&&!request_calls&&!abort_calls);
-        if(changed==0||changed==3)CHECK(controller.override_pending&&state.control.reference_mask==7);
-        if(changed==5)CHECK(!controller.override_pending&&state.program_override_message.id==P4_MSG_RUNTIME_OVERRIDE_STALE&&state.control.reference_mask==7);
+        if(changed==0){
+            CHECK(controller.stream_state.override_revision==2&&controller.stream_state.override_requested_percent==75.&&state.control.reference_mask==7);
+            CHECK(p4_runtime_override(owner_token,7,77,60.,&error)&&override_revision==3&&state.control.override_revision==0);
+            override_commands();CHECK(override_calls==2&&controller.stream_state.override_revision==3&&controller.stream_state.override_requested_percent==60.);
+        }
+        if(changed>=3)CHECK(!controller.stream_state.override_revision&&state.program_override_message.id==P4_MSG_RUNTIME_OVERRIDE_STALE&&state.control.reference_mask==7);
     }
 }
 static void context_preparation_case(void){
@@ -1317,13 +1374,23 @@ static void fault_persistence_case(void){
 }
 static void diagnostic_case(int selected){
     worker_case(selected);P4CycleTiming timing=state.timing;
+    P4ControlOverrun overrun=state.control_overrun;
+    CHECK((overrun.at_us!=0)==(selected==CONTROL_BUDGET));
     if(selected==TIMING_SUCCESS){
         CHECK(timer_running&&state.mode==P4_RUNNING&&!state.runtime_error.id&&!controller.fault);
         CHECK(timing.bus_last_us==200&&timing.control_last_us==300&&timing.publication_last_us==40&&timing.total_last_us==540);
     }else{
         CHECK(state.mode==P4_FAULT&&!timer_running&&state.runtime_error.id);
         if(selected==CONTROL_FAIL)CHECK(state.runtime_error.id==P4_MSG_CONTROL_FOLLOWING_ERROR&&timing.bus_last_us==200&&timing.control_last_us==300&&timing.total_last_us==500&&!timing.publication_last_us);
-        if(selected==CONTROL_BUDGET)CHECK(state.runtime_error.id==P4_MSG_RUNTIME_BUS_PLUS_CONTROL_EXCEEDED_1MS&&!controller.fault&&timing.control_last_us==801&&timing.total_last_us==1001&&!timing.publication_last_us);
+        if(selected==CONTROL_BUDGET){
+            CHECK(state.runtime_error.id==P4_MSG_RUNTIME_BUS_PLUS_CONTROL_EXCEEDED_1MS&&!controller.fault);
+            CHECK(timing.control_last_us==808&&timing.total_last_us==1008&&!timing.publication_last_us);
+            CHECK(overrun.elapsed_us==1001&&overrun.bus_us==200&&overrun.prefix_us==40&&overrun.control_step_us==741&&overrun.postbus_other_us==20);
+            CHECK(overrun.control_mode==P4_CONTROL_PROGRAM&&overrun.program_id==42&&overrun.program_source_line==17&&overrun.program_source_index==14);
+            CHECK(overrun.program_curve_kind==3);
+            CHECK(!controller.stream&&!controller.events&&controller.mode==P4_CONTROL_STOP);
+            CHECK(master_stops==1&&permission_off==1&&!timer_running);
+        }
         if(selected==CONTROL_FAIL_BUDGET)CHECK(state.runtime_error.id==P4_MSG_CONTROL_FOLLOWING_ERROR&&timing.total_last_us==1001);
         if(selected==SHADOW_FAIL_BUDGET)CHECK(state.runtime_error.id==P4_MSG_CONTROL_COUNTER_JUMP&&timing.total_last_us==1018);
         if(selected==PUBLICATION_COST)CHECK(state.runtime_error.id==P4_MSG_RUNTIME_PUBLICATION_EXCEEDED_1MS&&!controller.fault&&timing.bus_last_us==200&&timing.control_last_us==300&&timing.publication_last_us==1001&&timing.total_last_us==1501);
@@ -1340,6 +1407,7 @@ static void diagnostic_case(int selected){
         }
     }
     runtime_stopped(p4_message(P4_MSG_RUNTIME_OPERATOR_STOP));CHECK(!memcmp(&timing,&state.timing,sizeof(timing)));
+    CHECK(state.control_overrun.at_us==overrun.at_us&&state.control_overrun.program_source_line==overrun.program_source_line);
     if(selected!=TIMING_SUCCESS)CHECK(state.runtime_error.id);
 }
 static void timing_history_case(void){
@@ -1523,10 +1591,16 @@ static void maintenance_retry_case(void){
  have_request=false;p4_runtime_release(token);CHECK(!owner_token[0]&&!state.maintenance_owner&&!atomic_load(&stop_requested));
 }
 
+/* Model CPU1 publishing both samples while the UI waits on state_lock. */
+static void publish_core_during_lock_wait(void){
+ mock_now+=100;
+ state.master.sample_time_us=state.control.sample_us=(uint64_t)mock_now;
+}
 static void core_events_case(void){
  nc_fixture(true,false);state.shadow_passed=false;prepare_basis();PipNcDiagnostic error={0};P4RuntimeSnapshot view;
  state.core_events[0]=(P4CoreEvent){.id=1,.kind=P4_CORE_EVENT_BOOT,.pending=true,.requires_ack=true};
  state.core_events[1]=(P4CoreEvent){.id=2,.kind=P4_CORE_EVENT_BUS,.pending=true,.requires_ack=true};
+ lock_enter_hook=publish_core_during_lock_wait;
  p4_runtime_snapshot(&view);CHECK(view.core_state==P4_CORE_STOP&&view.core_status_bits==3&&view.core_ack_required_bits==3);
  CHECK(!p4_runtime_ack_event("old-owner",7,1,&error)&&!p4_runtime_ack_event(owner_token,6,1,&error));
  CHECK(!p4_runtime_ack_event(owner_token,7,99,&error)&&state.core_events[0].pending);
@@ -1534,6 +1608,7 @@ static void core_events_case(void){
  state.core_events[1].recovering=true;CHECK(!p4_runtime_ack_event(owner_token,7,2,&error));state.core_events[1].recovering=false;
  state.master.sample_time_us=(uint64_t)mock_now-10001;CHECK(!p4_runtime_ack_event(owner_token,7,1,&error));prepare_basis();
  state.control.configured=false;CHECK(!p4_runtime_ack_event(owner_token,7,1,&error));prepare_basis();
+ lock_enter_hook=publish_core_during_lock_wait;
  CHECK(p4_runtime_ack_event(owner_token,7,1,&error));p4_runtime_snapshot(&view);CHECK(view.core_state==P4_CORE_STOP&&view.core_status_bits==2&&view.core_ack_required_bits==2);
  CHECK(p4_runtime_ack_event(owner_token,7,2,&error));p4_runtime_snapshot(&view);CHECK(view.core_state==P4_CORE_RUN&&!view.core_status_bits&&!view.core_ack_required_bits);
  CHECK(view.owner_active&&view.controller_epoch==7);
@@ -1577,6 +1652,13 @@ static void files_live_case(void){
   p4_master_cycle();CHECK(master_cycles==1&&state.master.state==P4_MASTER_OPERATIONAL&&state.master.outputs[0]==P4_MASTER_ALIVE_MASK);
   p4_runtime_files_end(true);CHECK(!state.files_saving&&state.mode==P4_RUNNING&&controller_epoch==epoch&&state.stored_limits_revision==revision);
   CHECK(!memcmp(&physical,&state.master,sizeof(physical))&&!master_stops&&!master_starts&&!attach_calls);
+  p4_runtime_release(token);
+  CHECK(!owner_token[0]&&p4_runtime_program_file_write_begin(epoch,&error)&&state.files_saving&&files_depth==1);
+  CHECK(!p4_runtime_program_file_write_begin(epoch,&error)&&!p4_runtime_files_try_read(&error)&&state.files_saving&&files_depth==1);
+  CHECK(!p4_runtime_acquire_checked("during-file-save",epoch,(char[33]){0},&error)&&!owner_token[0]);
+  p4_runtime_files_end(true);
+  CHECK(!state.files_saving&&!files_depth&&!owner_token[0]&&state.mode==P4_RUNNING&&controller_epoch==epoch);
+  CHECK(!memcmp(&physical,&state.master,sizeof(physical))&&!memcmp(&control,&state.control,sizeof(control))&&!master_stops);
  }
  /* Inputs/PDO facts, not Core notices or WLAN, decide actual stationarity. */
  for(unsigned bad=0;bad<10;bad++){
@@ -1588,8 +1670,16 @@ static void files_live_case(void){
    case 8:request_pending=true;pending_request=(P4ControlRequest){.id=99,.mode=P4_CONTROL_HOME};break;
    case 9:state.control.output.aux_mask=1;break;}
   CHECK(!p4_runtime_files_begin_checked(owner_token,controller_epoch,true,&error)&&!state.files_saving&&!files_depth);
+  CHECK(!p4_runtime_program_file_write_begin(controller_epoch,&error)&&!state.files_saving&&!files_depth);
   CHECK(!master_starts&&!master_stops&&!request_calls&&!task_calls);
  }
+ nc_fixture(false,false);PipNcDiagnostic epoch_error={0};
+ CHECK(!p4_runtime_program_file_write_begin(0,&epoch_error)&&epoch_error.id==PIPNC_DIAG_RUNTIME_21115&&!state.files_saving&&!files_depth);
+ CHECK(!p4_runtime_program_file_write_begin(6,&epoch_error)&&epoch_error.id==PIPNC_DIAG_RUNTIME_21115&&!state.files_saving&&!files_depth);
+ files_epoch_changes=true;
+ CHECK(!p4_runtime_program_file_write_begin(7,&epoch_error)&&epoch_error.id==PIPNC_DIAG_RUNTIME_21114&&controller_epoch==8&&!state.files_saving&&!files_depth);
+ files_epoch_changes=false;
+ CHECK(p4_runtime_program_file_write_begin(8,&epoch_error));p4_runtime_files_end(true);
  nc_fixture(true,false);char token[33];PipNcDiagnostic error={0};strcpy(token,owner_token);
  CHECK(p4_runtime_files_begin_checked(token,7,true,&error));
  CHECK(p4_runtime_command(P4_STOP,&error)&&atomic_load(&stop_requested)==STOP_NC&&!owner_token[0]);
@@ -1723,6 +1813,7 @@ int main(int argc,char **argv){
     else if(!strcmp(argv[1],"boot-worker"))boot_autostart_worker_case(BOOT_AUTO);else if(!strcmp(argv[1],"boot-start-failure"))boot_autostart_worker_case(BOOT_AUTO_FAIL);
     else if(!strcmp(argv[1],"boot-bus-failure"))boot_autostart_worker_case(BOOT_AUTO_BUS_FAIL);else if(!strcmp(argv[1],"boot-start-stop"))boot_autostart_worker_case(BOOT_AUTO_STOP_START);
     else if(!strcmp(argv[1],"boot"))boot_case();else if(!strcmp(argv[1],"async"))async_case();else if(!strcmp(argv[1],"plan-benchmark"))plan_benchmark_case();else if(!strcmp(argv[1],"ordering"))ordering_case();
+    else if(!strcmp(argv[1],"expired-vector-pop"))expired_vector_pop_case();
     else if(!strcmp(argv[1],"terminal"))terminal_case();else if(!strcmp(argv[1],"terminal-facts"))terminal_facts_case();else if(!strcmp(argv[1],"compile"))compile_case();else if(!strcmp(argv[1],"program-claim"))program_claim_case();else if(!strcmp(argv[1],"program-producer"))program_producer_case();else if(!strcmp(argv[1],"override-mailbox"))override_mailbox_case();else if(!strcmp(argv[1],"files"))files_case();
     else if(!strcmp(argv[1],"workspace"))workspace_case();else if(!strcmp(argv[1],"workspace-no-pending"))workspace_no_pending_case();else if(!strcmp(argv[1],"restart"))worker_case(RESTART);else if(!strcmp(argv[1],"recover"))worker_case(RECOVER_RESTART);
     else if(!strcmp(argv[1],"start-fail"))worker_case(START_FAIL);else if(!strcmp(argv[1],"missed-tick"))worker_case(MISSED_TICK);
@@ -1774,12 +1865,13 @@ class RuntimeLifecycle(unittest.TestCase):
         end = source.index("} ProgramPreparation;", begin) + len("} ProgramPreparation;")
         preparation_type = source[begin:end]
         names = (
-            "token_matches", "program_invalidate_locked", "brake_manual_locked", "detach_owner_locked", "runtime_fault", "runtime_timing_value", "runtime_timing_record", "runtime_timing_fault_total", "operator_stop_can_hold_locked", "request_stop_with_maintenance_locked", "request_stop_locked", "new_controller_epoch_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_stop", "p4_runtime_command", "p4_runtime_owned_command", "boot_autostart", "boot_health_complete", "runtime_acquire", "p4_runtime_acquire_checked", "p4_runtime_release", "p4_runtime_begin_update", "p4_runtime_end_update",
+            "manual_velocity_request", "manual_request_driving", "jog_in_progress_locked", "jog_request_allowed_locked",
+            "token_matches", "program_invalidate_locked", "clear_touch_input_locked", "brake_manual_locked", "expire_manual_locked", "detach_owner_locked", "runtime_fault_with_overrun", "runtime_fault", "capture_control_overrun", "runtime_timing_value", "runtime_timing_record", "runtime_timing_fault_total", "operator_stop_can_hold_locked", "request_stop_with_maintenance_locked", "request_stop_locked", "new_controller_epoch_locked", "lifecycle_current_locked", "op_recovery_quiet_locked", "lifecycle_withdraw_locked", "lifecycle_command", "p4_runtime_stop", "p4_runtime_command", "p4_runtime_owned_command", "boot_autostart", "boot_health_complete", "runtime_acquire", "p4_runtime_acquire_checked", "p4_runtime_release", "p4_runtime_begin_update", "p4_runtime_end_update",
             "master_drive_error", "core_bus_healthy_locked", "core_event_bit", "core_status_bits_locked", "automatic_service_pending_locked", "service_owner_allowed_locked", "maintenance_available_locked", "p4_runtime_snapshot", "p4_runtime_ack_event", "p4_runtime_owned", "runtime_control_input", "p4_runtime_control", "nc_request_quiet_locked", "nc_config_quiet_locked", "p4_runtime_save_nc_config_checked_result", "p4_runtime_save_nc_config_checked", "p4_runtime_save_machine_result", "p4_runtime_save_machine", "p4_runtime_recover_machine", "p4_runtime_save_workspace_checked_result", "p4_runtime_save_workspace_checked", "p4_runtime_save_workspace",
-            "files_quiet_locked", "files_begin", "p4_runtime_files_begin", "p4_runtime_files_try_read", "p4_runtime_files_begin_checked", "p4_runtime_files_end", "program_produce", "program_prepare_task", "p4_runtime_prepare_program_snapshot", "p4_runtime_override",
+            "files_quiet_locked", "files_begin", "p4_runtime_files_begin", "p4_runtime_files_try_read", "p4_runtime_files_begin_checked", "p4_runtime_program_file_write_begin", "p4_runtime_files_end", "p4_runtime_cancel_program_preparation", "program_produce", "program_prepare_task", "p4_runtime_prepare_program_snapshot", "program_override_current_locked", "p4_runtime_override",
             "benchmark_plan", "benchmark_task", "publish_control", "publish_master", "configure_controller", "reconfigure_controller_pending",
             "shadow_cleanup", "shadow_retire", "shadow_prepare_task", "program_claim_current_locked", "take_request", "program_claim_current", "program_claim_finish", "controller_input",
-            "program_binding", "override_commands", "touch_input_brake", "owner_commands", "terminal_program", "nc_detached_off_locked", "apply_nc_configuration", "apply_workspace", "runtime_stopped", "bus_fault_retryable", "raise_bus_interruption", "bus_retry", "runtime_nc_stopped", "runtime_idle_stopped", "renew_core_deadline", "observe_external_inputs", "request_external_recovery",
+            "program_binding", "override_commands", "owner_commands", "terminal_program", "nc_detached_off_locked", "apply_nc_configuration", "apply_workspace", "runtime_stopped", "bus_fault_retryable", "raise_bus_interruption", "bus_retry", "runtime_nc_stopped", "runtime_idle_stopped", "renew_core_deadline", "observe_external_inputs", "request_external_recovery",
             "realtime_worker",
         )
         bodies = "\n\n".join(sorted((function(source, name) for name in names), key=source.index))
@@ -1884,6 +1976,7 @@ class RuntimeLifecycle(unittest.TestCase):
     def test_terminal_facts_survive_detach_without_replaying_live_fields(self): self.run_case("terminal-facts")
     def test_stopped_or_reconfigured_compile_cannot_publish_ready(self): self.run_case("compile")
     def test_popped_program_claim_survives_stop_owner_epoch_and_attach_races(self): self.run_case("program-claim")
+    def test_expired_touch_vector_is_zeroed_atomically_at_mailbox_pop(self): self.run_case("expired-vector-pop")
     def test_cpu0_producer_is_pinned_through_execution_cancel_and_fault(self): self.run_case("program-producer")
     def test_override_mailbox_binding_and_command_error_never_abort_or_resume_job(self): self.run_case("override-mailbox")
     def test_file_mutation_excludes_prepared_or_active_cpu0_jobs(self): self.run_case("files")

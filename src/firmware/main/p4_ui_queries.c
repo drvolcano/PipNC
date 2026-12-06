@@ -74,7 +74,7 @@ static bool add(cJSON *o,const char *name,cJSON *value){
 }
 static bool number(cJSON *o,const char *key,double value){return add(o,key,cJSON_CreateNumber(value));}
 static bool empty(const cJSON *data){return keys(data,"")&&!data->child;}
-static bool mutation(const char *action){return !strcmp(action,"settings_save")||!strcmp(action,"tools_save")||!strcmp(action,"program_save")||!strcmp(action,"program_delete")||!strcmp(action,"controller_start")||!strcmp(action,"controller_shadow");}
+static bool owner_mutation(const char *action){return !strcmp(action,"settings_save")||!strcmp(action,"tools_save")||!strcmp(action,"controller_start")||!strcmp(action,"controller_shadow");}
 bool p4_ui_query_handles(const char *action){
     static const char *const actions[]={"settings_read","settings_save","network_read","network_save","tools_read","tools_save","program_list","program_load","program_save","program_delete","program_compile","controller_start","controller_shadow"};
     for(unsigned i=0;action&&i<sizeof(actions)/sizeof(*actions);i++)if(!strcmp(action,actions[i]))return true;
@@ -304,7 +304,12 @@ static cJSON *program_file(const P4UiSession *session,const char *action,const c
     bool list=!strcmp(action,"program_list"),load=!strcmp(action,"program_load"),save=!strcmp(action,"program_save"),mutating=!list&&!load;
     const char *name=string(data,"name",P4_FILES_NAME_MAX),*source=save?string(data,"source",P4_FILES_SOURCE_MAX):NULL;
     if((list&&!empty(data))||(!list&&(!keys(data,save?"name,source":"name")||!name||!*name||(save&&!source))))return fail(error,PIPNC_DIAG_UI_PROGRAM_FILE_SCHEMA),NULL;
-    if(!p4_runtime_files_begin_checked(session->owner_token,session->epoch,mutating,error))return NULL;
+    if(mutating){
+        if(!session||!session->authenticated||session->observer)return fail(error,PIPNC_DIAG_UI_OBSERVER),NULL;
+        if(session->ui_version_mismatch)return fail(error,PIPNC_DIAG_UI_VERSION_MISMATCH),NULL;
+        if(!session->ready||!session->epoch)return fail(error,PIPNC_DIAG_UI_READY_REQUIRED),NULL;
+        if(!p4_runtime_program_file_write_begin(session->epoch,error))return NULL;
+    }else if(!p4_runtime_files_begin(false,error))return NULL;
     cJSON *result=cJSON_CreateObject();bool ok=result!=NULL;
     cJSON *receipt=mutating?p4_storage_commit_json_prepare():NULL;if(mutating)ok=ok&&receipt!=NULL;
     P4StorageCommit commit={0};
@@ -352,7 +357,7 @@ cJSON *p4_ui_query(const P4UiSession *session,const char *action,const cJSON *da
     pipnc_diagnostic_clear(error);
     size_t budget=50000;
     if(!p4_ui_query_handles(action)||!cJSON_IsObject(data)||!valid_json(data,0,&budget))return fail(error,PIPNC_DIAG_UI_QUERY_SCHEMA),NULL;
-    if(mutation(action)&&!owned_idle(session,false,error))return NULL;
+    if(owner_mutation(action)&&!owned_idle(session,false,error))return NULL;
     cJSON *result;
     if(!strncmp(action,"controller_",11))result=controller(session,action,data,error);
     else if(!strncmp(action,"settings_",9))result=settings(session,action,data,error);

@@ -72,6 +72,23 @@ static void basic(const P4MachineSettings *m){
     truth(o,"can_control",true);truth(o,"control_available",false);truth(o,"busy",false);nil(o,"operation");equals(o,"coordinate_frame","operator-xyz-v1");
     numeric(o,"absolute.X",100);numeric(o,"absolute.Y",200);numeric(o,"absolute.Z",125);
     truth(o,"referenced.X",true);truth(o,"referenced.Y",true);truth(o,"referenced.Z",true);
+    P4HmiStatus image;
+    cJSON *hmi=p4_ui_hmi_state(&r,m,&s,43,1000000,"synthetic-http-context",NULL,&image);
+    CHECK(hmi&&!cJSON_GetObjectItemCaseSensitive(hmi,"absolute"));
+    CHECK(image.bytes[P4_HMI_REFERENCED]==7&&image.bytes[P4_HMI_STEP]==P4_PHASE_IDLE);
+    CHECK((image.bytes[P4_HMI_FLAGS]&0x4f)==0x47);
+    for(unsigned a=0;a<3;a++){
+        CHECK(p4_hmi_get(image.bytes+P4_HMI_POSITION+8*a,8)==(uint64_t)r.control.position_count[a]);
+        CHECK(p4_hmi_get(image.bytes+P4_HMI_WORK_OFFSET+8*a,8)==(uint64_t)m->workspace.offset_count[a]);
+        CHECK(p4_hmi_get(image.bytes+P4_HMI_COUNTS_PER_MM+4*a,4)==m->axis[a].counts_per_mm);
+    }
+    const cJSON *permission=get(o,"controller.permissions")->child;unsigned index=0;
+    for(;permission;permission=permission->next,index++){
+        const cJSON *reason=get(permission,"reason");
+        CHECK(p4_hmi_get(image.bytes+P4_HMI_REASONS+2*index,2)==(uint64_t)(cJSON_IsNull(reason)?0:get(reason,"id")->valueint));
+        CHECK(((p4_hmi_get(image.bytes+P4_HMI_PERMISSIONS,4)>>index)&1)==cJSON_IsTrue(get(permission,"allowed")));
+    }
+    CHECK(index==31);cJSON_Delete(hmi);
     for(unsigned a=0;a<3;a++){char key[64];snprintf(key,sizeof(key),"work_offset.%c",'X'+a);numeric(o,key,(double)m->workspace.offset_count[a]/m->axis[a].counts_per_mm);snprintf(key,sizeof(key),"relative.%c",'X'+a);numeric(o,key,(double)(r.control.position_count[a]-m->workspace.offset_count[a])/m->axis[a].counts_per_mm);}
     numeric(o,"position_slots.A.X",m->position[0].requested_mm[0]);equals(o,"slot_zeros.X","A");equals(o,"slot_limits.X.min.slot","B");numeric(o,"slot_limits.X.min.position",m->position[1].requested_mm[0]);
     truth(o,"motion_limits_ready",true);truth(o,"pos_limits.confirmed",true);numeric(o,"pos_limits.revision",9);numeric(o,"pos_limits.ack_revision",9);truth(o,"pos_limits.pending",false);truth(o,"slot_z_blocked",false);
@@ -86,7 +103,7 @@ static void basic(const P4MachineSettings *m){
     for(unsigned a=0;a<3;a++){char id[32];snprintf(id,sizeof(id),"ethercat-ref-%c",'X'+a);const cJSON *signal=cJSON_GetArrayItem(signals,(int)a);CHECK(cJSON_GetArraySize(signal)==2);equals(signal,"id",id);truth(signal,"value",a!=1);}
     numeric(o,"ethercat.state",P4_MASTER_OPERATIONAL);numeric(o,"ethercat.di",0xa5);truth(o,"ethercat.di_valid",true);numeric(o,"ethercat.working_counter",12);numeric(o,"ethercat.expected_working_counter",12);numeric(o,"ethercat.reference_inputs",5);CHECK(!cJSON_GetObjectItemCaseSensitive(get(o,"ethercat"),"reference_mask"));
     for(unsigned a=0;a<3;a++){const cJSON *drive=cJSON_GetArrayItem(slaves,(int)a+3);numeric(drive,"counter",1000+a);numeric(drive,"latch",2000+a);numeric(drive,"control",5);numeric(drive,"velocity",0);numeric(drive,"run_current_ma",m->run_current_ma);CHECK(!cJSON_GetObjectItemCaseSensitive(drive,"kv"));}
-    equals(o,"touch.drive_mode","handwheel");truth(o,"touch.inertia_enabled",true);
+    equals(o,"touch.drive_mode","velocity");truth(o,"touch.inertia_enabled",true);
     truth(o,"touch.coasting",false);truth(o,"touch.stationary",true);
     cJSON_Delete(o);s.view=P4_UI_VIEW_CODE;o=state(&r,m,&s);
     cJSON *program=p4_ui_state_program(&r,m,&s,1000000);CHECK(program);CHECK(cJSON_Compare(program,get(o,"program"),true));cJSON_Delete(program);
@@ -95,6 +112,33 @@ static void basic(const P4MachineSettings *m){
     o=p4_ui_state(&r,m,&s,1,1000000,NULL);CHECK(o);CHECK(!cJSON_GetObjectItemCaseSensitive(get(o,"controller"),"request_url"));CHECK(!cJSON_GetObjectItemCaseSensitive(get(o,"controller"),"request_token"));CHECK(!cJSON_GetObjectItemCaseSensitive(get(o,"controller"),"bulk_commands"));CHECK(cJSON_GetArraySize(get(o,"controller.command_requests"))==4);cJSON_Delete(o);
 }
 
+static void manual_direction_blocks(const P4MachineSettings *m){
+    P4RuntimeSnapshot r=runtime(m);P4UiSession s=session();
+    for(unsigned a=0;a<3;a++)
+        r.control.position_count[a]=m->workspace.min_count[a]+(m->workspace.max_count[a]-m->workspace.min_count[a])/2;
+    /* A planned stop on the face cannot block the operator before arrival. */
+    r.control.target_count[0]=m->workspace.max_count[0];
+    cJSON *out=state(&r,m,&s);numeric(out,"direction_block_mask",0);cJSON_Delete(out);
+    for(unsigned a=0;a<3;a++){
+        const int64_t inside=r.control.position_count[a];
+        r.control.position_count[a]=m->workspace.min_count[a]+1;
+        out=state(&r,m,&s);numeric(out,"direction_block_mask",1U<<(2*a));cJSON_Delete(out);
+        r.control.position_count[a]=m->workspace.max_count[a]-2;
+        out=state(&r,m,&s);numeric(out,"direction_block_mask",0);cJSON_Delete(out);
+        r.control.position_count[a]=m->workspace.max_count[a]-1;
+        P4HmiStatus image;
+        out=p4_ui_hmi_state(&r,m,&s,43,1000000,NULL,NULL,&image);
+        CHECK(out&&image.bytes[P4_HMI_DIRECTION_BLOCKS]==(1U<<(2*a+1)));
+        CHECK(!cJSON_GetObjectItemCaseSensitive(out,"direction_block_mask"));cJSON_Delete(out);
+        r.control.position_count[a]=inside;
+    }
+    r.control.position_count[0]=m->workspace.max_count[0]+1;
+    out=state(&r,m,&s);numeric(out,"direction_block_mask",(1U<<1)|(1U<<4));cJSON_Delete(out);
+    r.workspace_pending=true;
+    out=state(&r,m,&s);numeric(out,"direction_block_mask",0);cJSON_Delete(out);
+    r.workspace_pending=false;r.control.sample_us=1;
+    out=state(&r,m,&s);numeric(out,"direction_block_mask",0);cJSON_Delete(out);
+}
 static void ui_version_and_raw_identity(const P4MachineSettings *m){
     P4RuntimeSnapshot r=runtime(m);P4UiSession s=session();s.ui_version_mismatch=true;
     unsigned prior=owned_queries;cJSON *o=state(&r,m,&s);truth(o,"can_control",false);truth(o,"control_available",false);CHECK(owned_queries==prior);
@@ -227,6 +271,72 @@ static void ownership_touch_limits(const P4MachineSettings *m){
     r.master.drives[0].status_word=3;s.view=P4_UI_VIEW_CORE;r.shadow_passed=false;o=state(&r,m,&s);equals(o,"controller.diagnostics.state","ready");nil(o,"controller.diagnostics.detail");truth(o,"controller.motion_ready",true);truth(o,"core.shadow_passed",false);cJSON_Delete(o);r.shadow_passed=true;
     r.master.drives[0].status_word=3;r.mode=P4_RECOVERING;r.master.recovery_active=true;r.master.recovery_phase=P4_PHASE_PULSE;o=state(&r,m,&s);equals(o,"operation","recover");truth(o,"core.recovery_active",true);numeric(o,"core.recovery_phase",P4_PHASE_PULSE);truth(o,"capabilities.recover_available",false);cJSON_Delete(o);
 }
+static void concurrent_manual(const P4MachineSettings *m){
+    P4RuntimeSnapshot r=runtime(m);
+    P4UiSession s=session();
+    r.control.mode=P4_CONTROL_JOG;
+    r.control.jog_mask=3;
+    r.control.finished=false;
+    r.control.output_velocity[0]=3.;
+    r.control.output_velocity[1]=-4.;
+    strcpy(s.jog[0].token,"contact-x");
+    strcpy(s.jog[1].token,"contact-y");
+    cJSON *o=state(&r,m,&s);
+    equals(o,"operation","jog");
+    truth(o,"controller.permissions.jog.allowed",true);
+    truth(o,"controller.permissions.touch.allowed",false);
+    numeric(o,"jog_mask",3);
+    cJSON_Delete(o);
+    P4HmiStatus image;
+    o=p4_ui_hmi_state(&r,m,&s,43,1000000,"synthetic-http-context",NULL,&image);
+    CHECK(o&&image.bytes[P4_HMI_JOG_MASK]==3);
+    cJSON_Delete(o);
+
+    r.control.jog_touch=true;
+    memset(s.jog,0,sizeof(s.jog));
+    s.manual=(P4UiManual){.kind=P4_UI_MANUAL_TOUCH,.axis=-1,.xy=true,.started=true,.released=true,
+        .coasting=true,.coast_until_us=1100000,.desired_xy={3.,-4.}};
+    o=state(&r,m,&s);
+    equals(o,"operation","touch");
+    equals(o,"touch.axis","XY");
+    truth(o,"touch.active",true);
+    truth(o,"touch.input_active",false);
+    truth(o,"touch.coasting",true);
+    numeric(o,"touch.velocity_mm_s",5.);
+    numeric(o,"touch.target_velocity_mm_s",5.);
+    truth(o,"controller.permissions.touch.allowed",true);
+    truth(o,"controller.permissions.jog.allowed",false);
+    cJSON_Delete(o);
+    o=state(&r,m,NULL);
+    equals(o,"operation","touch");
+    equals(o,"touch.axis","XY");
+    truth(o,"touch.input_active",false);
+    numeric(o,"touch.velocity_mm_s",5.);
+    cJSON_Delete(o);
+
+    r.control.jog_mask=7;
+    r.control.output_velocity[2]=-2.;
+    s.touch_z=(P4UiManual){.kind=P4_UI_MANUAL_TOUCH,.axis=2,.started=true,.desired_velocity=-2.};
+    o=state(&r,m,&s);
+    equals(o,"touch.axis","XYZ");
+    truth(o,"touch.input_active",true);
+    equals(o,"touch.pads.xy.axis","XY");
+    truth(o,"touch.pads.xy.input_active",false);
+    truth(o,"touch.pads.xy.coasting",true);
+    numeric(o,"touch.pads.xy.velocity_mm_s",5.);
+    equals(o,"touch.pads.z.axis","Z");
+    truth(o,"touch.pads.z.input_active",true);
+    truth(o,"touch.pads.z.coasting",false);
+    numeric(o,"touch.pads.z.target_velocity_mm_s",-2.);
+    truth(o,"controller.permissions.touch.allowed",true);
+    truth(o,"controller.permissions.home.allowed",false);
+    cJSON_Delete(o);
+
+    s.input_locked=true;
+    o=state(&r,m,&s);
+    truth(o,"controller.permissions.touch.allowed",false);
+    cJSON_Delete(o);
+}
 
 static void runtime_fault(const P4MachineSettings *m){
     /* A runtime fault can stop the master before either native subsystem has
@@ -290,12 +400,14 @@ static void optional_shadow(const P4MachineSettings *m){
 static void program_states(const P4MachineSettings *m){
     P4RuntimeSnapshot r=runtime(m);P4UiSession s=session();s.view=P4_UI_VIEW_CODE;P4ControlSnapshot *c=&r.control;r.program_id=c->program_id=123;r.program_motion_count=9;r.program_event_count=4;strcpy(r.program_name,"example.nc");strcpy(r.program_key,"synthetic-source-bound-key");c->program_active=true;c->program_phase=P4_PHASE_RUNNING;c->program_source_line=17;c->program_source_index=8;c->program_elapsed_seconds=3.;c->program_total_seconds=10.;c->override_percent=50.;c->override_requested_percent=75.;c->override_revision=2;c->override_applied_revision=1;c->mode=P4_CONTROL_PROGRAM;c->program_attached=true;
     cJSON *o=state(&r,m,&s);equals(o,"program.run_id","p4-123");equals(o,"program.status","running");equals(o,"program.document_key","synthetic-source-bound-key");numeric(o,"program.native_id",123);numeric(o,"program.source_line",17);nil(o,"program.instruction_index");numeric(o,"program.native_motion_index",8);nil(o,"program.motion_fraction");numeric(o,"program.elapsed_plan_seconds",3);nil(o,"program.elapsed_active_seconds");numeric(o,"program.remaining_seconds",7);numeric(o,"program.override_percent",50);numeric(o,"program.override_requested_percent",75);truth(o,"program.can_pause",true);numeric(o,"program.loaded_blocks",13);cJSON_Delete(o);
-    c->program_total_known=true;c->status_step=P4_PHASE_RUNNING;
+    c->program_total_known=true;c->program_progress_fraction=.30;c->status_step=P4_PHASE_RUNNING;
     o=state(&r,m,&s);numeric(o,"program.progress_percent",30);numeric(o,"controller.diagnostics.primary.step",P4_PHASE_RUNNING);cJSON_Delete(o);
+    c->program_total_seconds=17.;c->override_requested_percent=50.;c->override_revision=3;
+    o=state(&r,m,&s);numeric(o,"program.progress_percent",30);numeric(o,"program.elapsed_plan_seconds",3);numeric(o,"program.remaining_seconds",14);cJSON_Delete(o);
     c->program_paused=true;c->status_step=P4_PHASE_PAUSED;
     o=state(&r,m,&s);numeric(o,"program.progress_percent",30);numeric(o,"controller.diagnostics.primary.step",P4_PHASE_PAUSED);cJSON_Delete(o);
-    c->program_paused=false;c->status_step=P4_PHASE_RUNNING;c->program_total_known=false;
-    o=state(&r,m,&s);nil(o,"program.progress_percent");cJSON_Delete(o);
+    c->program_paused=false;c->status_step=P4_PHASE_RUNNING;c->program_total_known=false;c->program_total_seconds=NAN;
+    o=state(&r,m,&s);nil(o,"program.progress_percent");nil(o,"program.remaining_seconds");cJSON_Delete(o);
     c->program_paused=true;c->program_phase=P4_PHASE_M0;c->event_index=2;c->event_nonce=77;o=state(&r,m,&s);equals(o,"program.status","paused");equals(o,"program.wait_reason","m0");numeric(o,"program.wait_event_index",2);numeric(o,"program.wait_nonce",77);truth(o,"program.can_resume",true);nil(o,"program.source_line");CHECK(!cJSON_GetObjectItemCaseSensitive(get(o,"ethercat"),"program_source_line"));numeric(o,"program.native_motion_source_line",17);cJSON_Delete(o);
     cJSON *direct=p4_ui_state_program(&r,m,&s,1000000);o=state(&r,m,&s);CHECK(direct&&cJSON_Compare(direct,get(o,"program"),true));cJSON_Delete(direct);cJSON_Delete(o);
     c->event_nonce=0;o=state(&r,m,&s);truth(o,"program.can_resume",false);cJSON_Delete(o);c->event_nonce=77;
@@ -589,6 +701,15 @@ static void operation_policy(const P4MachineSettings *m){
     s.input_locked=true;o=state(&r,m,&s);permission(o,"home",false,P4_MSG_UI_MOTION_LOCKED);permission(o,"spindle_on",false,P4_MSG_UI_MOTION_LOCKED);
     permission(o,"edit_machine",true,P4_MSG_NONE);permission(o,"settings_save",true,P4_MSG_NONE);permission(o,"tools_save",true,P4_MSG_NONE);permission(o,"file_save",true,P4_MSG_NONE);
     permission(o,"spindle_off",true,P4_MSG_NONE);permission(o,"release_control",true,P4_MSG_NONE);permission(o,"take_control",true,P4_MSG_NONE);cJSON_Delete(o);s.input_locked=false;
+    /* A live override changes the playback rate. Pause and STOP remain
+     * available when a browser locks while an owned job keeps running. */
+    r.control.mode=P4_CONTROL_PROGRAM;r.control.program_active=r.control.program_attached=r.control.can_override=true;
+    r.control.program_id=r.program_id=77;r.control.output.control[0]=1;put16(r.master.outputs+5,1);
+    r.control.output.velocity[0]=100;put16(r.master.outputs+7,100);
+    o=state(&r,m,&s);permission(o,"program_override",true,P4_MSG_NONE);truth(o,"program.can_override",true);cJSON_Delete(o);
+    s.input_locked=true;o=state(&r,m,&s);permission(o,"program_override",false,P4_MSG_UI_MOTION_LOCKED);truth(o,"program.can_override",false);
+    permission(o,"program_pause",true,P4_MSG_NONE);permission(o,"stop",true,P4_MSG_NONE);cJSON_Delete(o);s.input_locked=false;
+    r=policy_runtime(m);
     /* A real SD transaction inhibits new work while retaining owner drafts. */
     r.files_saving=true;o=state(&r,m,&s);permission(o,"edit_machine",true,P4_MSG_NONE);permission(o,"file_save",false,P4_MSG_UI_BUSY);permission(o,"settings_save",false,P4_MSG_UI_BUSY);permission(o,"program_compile",false,P4_MSG_UI_BUSY);permission(o,"home",false,P4_MSG_UI_BUSY);
     permission(o,"stop",true,P4_MSG_NONE);primary_aliases(o,"info","runtime");coded(o,"message",P4_MSG_UI_BUSY);cJSON_Delete(o);r.files_saving=false;
@@ -596,8 +717,12 @@ static void operation_policy(const P4MachineSettings *m){
      * not: its independent regression lives in the actual program manager. */
     r.master.sample_time_us=r.control.sample_us=980000;o=state(&r,m,&s);permission(o,"home",true,P4_MSG_NONE);cJSON_Delete(o);
     r.master.sample_time_us=r.control.sample_us=749999;o=state(&r,m,&s);permission(o,"home",false,P4_MSG_UI_NOT_READY);permission(o,"edit_machine",true,P4_MSG_NONE);permission(o,"settings_save",false,P4_MSG_UI_HOLD_REQUIRED);primary_aliases(o,"error","ethercat");cJSON_Delete(o);
-    r=policy_runtime(m);r.network_config_valid=true;actual_owned=false;o=state(&r,m,&s);permission(o,"network_save",true,P4_MSG_NONE);permission(o,"home",false,P4_MSG_UI_NOT_OWNER);permission(o,"edit_machine",false,P4_MSG_UI_NOT_OWNER);permission(o,"stop",true,P4_MSG_NONE);permission(o,"program_compile",true,P4_MSG_NONE);cJSON_Delete(o);
-    s.observer=true;s.authenticated=false;o=state(&r,m,&s);permission(o,"network_save",false,P4_MSG_UI_NOT_OWNER);permission(o,"take_control",false,P4_MSG_UI_NOT_OWNER);permission(o,"master_stop",false,P4_MSG_UI_NOT_OWNER);permission(o,"program_compile",true,P4_MSG_NONE);cJSON_Delete(o);actual_owned=true;s=session();
+    r=policy_runtime(m);r.network_config_valid=true;r.owner_active=false;actual_owned=false;s.owner_token[0]=0;
+    o=state(&r,m,&s);permission(o,"network_save",true,P4_MSG_NONE);permission(o,"home",false,P4_MSG_UI_NOT_OWNER);permission(o,"edit_machine",false,P4_MSG_UI_NOT_OWNER);permission(o,"stop",true,P4_MSG_NONE);permission(o,"program_compile",true,P4_MSG_NONE);
+    permission(o,"file_save",true,P4_MSG_NONE);permission(o,"tools_save",false,P4_MSG_UI_NOT_OWNER);cJSON_Delete(o);
+    r.control.program_active=true;o=state(&r,m,&s);permission(o,"file_save",false,P4_MSG_UI_BUSY);cJSON_Delete(o);
+    r.control.program_active=false;s.observer=true;s.authenticated=false;
+    o=state(&r,m,&s);permission(o,"network_save",false,P4_MSG_UI_NOT_OWNER);permission(o,"take_control",false,P4_MSG_UI_NOT_OWNER);permission(o,"master_stop",false,P4_MSG_UI_NOT_OWNER);permission(o,"program_compile",true,P4_MSG_NONE);permission(o,"file_save",false,P4_MSG_UI_NOT_OWNER);cJSON_Delete(o);actual_owned=true;s=session();r=policy_runtime(m);
     /* The native policy bitmask, not raw pending booleans, inhibits starts. */
     r.core_state=P4_CORE_STOP;r.core_status_bits=P4_CORE_STATUS_BOOT;
     r.core_events[0]=(P4CoreEvent){.id=1,.kind=P4_CORE_EVENT_BOOT,.pending=true,.requires_ack=true,.cause=p4_message(P4_MSG_CORE_BOOT)};
@@ -648,6 +773,6 @@ int main(int argc,char **argv){
     P4MachineSettings m=fixture(argc>1?argv[1]:"src/firmware/Machine.example.ini");
     CHECK(!p4_ui_state(NULL,&m,NULL,1,1,NULL));CHECK(!p4_ui_state(&(P4RuntimeSnapshot){0},NULL,NULL,1,1,NULL));CHECK(!p4_ui_state(&(P4RuntimeSnapshot){0},&m,NULL,UINT64_MAX,1,NULL));
     CHECK(!p4_ui_state_program(NULL,&m,NULL,1));CHECK(!p4_ui_state_program(&(P4RuntimeSnapshot){0},NULL,NULL,1));
-    basic(&m);ui_version_and_raw_identity(&m);admission_and_motion_readiness(&m);invalid_process(&m);stopped_and_transition_diagnostics(&m);ownership_touch_limits(&m);runtime_fault(&m);optional_shadow(&m);program_states(&m);calibration(&m);key_and_value_lifetime(&m);view_contract(&m);core_contract(&m);par_markers(&m);receive_timing_contract(&m);connections_contract(&m);motion_lock_and_events(&m);message_contract(&m);operation_policy(&m);episode_primary(&m);oom(&m);
+    basic(&m);manual_direction_blocks(&m);ui_version_and_raw_identity(&m);admission_and_motion_readiness(&m);invalid_process(&m);stopped_and_transition_diagnostics(&m);ownership_touch_limits(&m);concurrent_manual(&m);runtime_fault(&m);optional_shadow(&m);program_states(&m);calibration(&m);key_and_value_lifetime(&m);view_contract(&m);core_contract(&m);par_markers(&m);receive_timing_contract(&m);connections_contract(&m);motion_lock_and_events(&m);message_contract(&m);operation_policy(&m);episode_primary(&m);oom(&m);
     printf("P4 UI state: %u checks PASS\n",checks);return 0;
 }

@@ -39,6 +39,7 @@ EXPECTED_ROUTES = {
     ('/panel.css', 'panel.css', 'text/css; charset=utf-8'),
     ('/panel.html', 'panel.html+signal-markup.html', 'text/html; charset=utf-8'),
     ('/panel.js', 'panel.js', 'text/javascript; charset=utf-8'),
+    ('/hmi.js', 'hmi.js', 'text/javascript; charset=utf-8'),
     ('/program-files.js', 'pages/programs/files.js', 'text/javascript; charset=utf-8'),
     ('/program-generator.js', 'pages/programs/generator.js', 'text/javascript; charset=utf-8'),
     ('/program-pages.css', 'pages/programs/style.css', 'text/css; charset=utf-8'),
@@ -82,7 +83,7 @@ class AssetsTests(unittest.TestCase):
 #include <string.h>
 int main(int argc,char **argv) {
     P4Asset out;
-    assert(p4_assets_count()==32);
+    assert(p4_assets_count()==33);
     assert(strlen(p4_assets_source_sha256())==64);
     assert(strlen(p4_assets_payload_sha256())==64);
     assert(!p4_assets_find("/",false,NULL));
@@ -130,8 +131,8 @@ int main(int argc,char **argv) {
         entries = {(item['route'], item['source'], item['content_type'])
                    for item in self.manifest['routes']}
         self.assertEqual(entries, EXPECTED_ROUTES)
-        self.assertEqual(len(self.manifest['source_files']), 32)
-        self.assertEqual(len(self.manifest['routes']), 32)
+        self.assertEqual(len(self.manifest['source_files']), 33)
+        self.assertEqual(len(self.manifest['routes']), 33)
         self.assertNotIn('pages/README.md', {x['path'] for x in self.manifest['source_files']})
 
     def test_all_payload_bytes_hashes_gzip_and_real_C_lookup(self):
@@ -143,6 +144,9 @@ int main(int argc,char **argv) {
             elif item['route'] == '/panel.js':
                 expected = (self.frontend / 'panel.js').read_bytes().replace(
                     assets.GUI_REVISION_TOKEN, self.manifest['source_tree_sha256'].encode('ascii'))
+            elif item['route'] == '/hmi.js':
+                expected = (self.frontend / 'hmi.js').read_bytes().replace(
+                    b'__PIPNC_HMI_LAYOUT__', assets.json.dumps(assets.hmi_definition(), separators=(',', ':')).encode())
             elif item['source'] in assets.GENERATED_SOURCES:
                 expected = (self.generated / assets.GENERATED_SOURCES[item['source']]).read_bytes()
             else:

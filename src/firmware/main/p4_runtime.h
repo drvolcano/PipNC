@@ -35,6 +35,13 @@ typedef struct {
     uint32_t bus_last_us,bus_max_us,control_last_us,control_max_us;
     uint32_t publication_last_us,publication_max_us,total_last_us,total_max_us;
 } P4CycleTiming;
+/* Last native control deadline overrun, sampled before abort detaches the program. */
+typedef struct {
+    uint64_t at_us,elapsed_us,bus_us,prefix_us,control_step_us,postbus_other_us;
+    uint64_t program_id;
+    unsigned program_source_line,program_source_index;
+    int control_mode,program_curve_kind; /* 0 none/event, 1 line, 2 arc, 3 cubic blend. */
+} P4ControlOverrun;
 typedef struct {
     P4Mode mode;
     bool ethernet_ready,benchmark_available,benchmark_active,boot_verified;
@@ -44,11 +51,13 @@ typedef struct {
     /* Boot-lifetime WLAN event evidence, retained across reconnects. */
     uint64_t wifi_disconnect_count;
     uint32_t wifi_last_disconnect_reason,wifi_connect_attempts,wifi_transport_failures;
-    int32_t wifi_last_connect_result;
+    uint32_t wifi_link_checks,wifi_station_restart_attempts;
+    int32_t wifi_last_connect_result,wifi_last_link_check_result;
     uint64_t wifi_last_disconnect_us,wifi_last_got_ip_us,wifi_last_transport_failure_us;
     uint32_t skipped_alarms,max_alarm_lateness_us,ethernet_rx_drops;
     P4Message runtime_error;
     P4CycleTiming timing;
+    P4ControlOverrun control_overrun;
     uint32_t shadow_phase_last_us[4],shadow_phase_max_us[4];
     P4MasterSnapshot master;
     P4CoreEvent core_events[P4_CORE_EVENT_SLOTS]; /* Fixed boot/bus/DI1/DI2 slots, no history/IO. */
@@ -98,8 +107,14 @@ bool p4_runtime_control(const char *token,uint64_t client_sequence,const P4Contr
 bool p4_runtime_owned(const char *token);
 /* Fresh server-granted TOUCH input; the independent CPU1 input deadline is
  * never extended by ordinary owner/command heartbeat renewal. */
+/* Each MAN vector change has a new native ID, including zero on release. */
+bool p4_runtime_jog_control(const char *token,uint64_t sequence,const P4ControlRequest *request,
+                   uint64_t *assigned_id,PipNcDiagnostic *error);
 bool p4_runtime_touch_control(const char *token,uint64_t client_sequence,const P4ControlRequest *request,
     uint64_t input_until_us,uint64_t *assigned_id,PipNcDiagnostic *error);
+/* TOUCH velocity targets carry independent absolute input deadlines per axis. */
+bool p4_runtime_touch_jog_control(const char *token,uint64_t sequence,const P4ControlRequest *request,
+    const uint64_t input_until[3],uint64_t *assigned_id,PipNcDiagnostic *error);
 void p4_runtime_release(const char *token);
 bool p4_runtime_machine(P4MachineSettings *out);
 bool p4_runtime_save_machine_result(const void *data,size_t length,P4StorageCommit *commit,PipNcDiagnostic *error);
@@ -122,8 +137,12 @@ bool p4_runtime_files_begin(bool mutating,PipNcDiagnostic *error);
 bool p4_runtime_files_try_read(PipNcDiagnostic *error);
 /* GUI mutation admission: exact live owner/epoch, atomically quiet/no-job. */
 bool p4_runtime_files_begin_checked(const char *token,uint64_t epoch,bool mutating,PipNcDiagnostic *error);
+/* CARD program writes require the current epoch and a quiet controller. */
+bool p4_runtime_program_file_write_begin(uint64_t epoch,PipNcDiagnostic *error);
 void p4_runtime_files_end(bool mutating);
 bool p4_runtime_clear_program(const char *token,PipNcDiagnostic *error);
+/* Withdraw an unsubmitted preparation without releasing the browser owner. */
+void p4_runtime_cancel_program_preparation(const char *token,uint64_t epoch,uint64_t id);
 bool p4_runtime_abort_program(const char *token,uint64_t epoch,uint64_t id,PipNcDiagnostic *error);
 /* UI/HTTP callers never access live CPU1 plan arrays. */
 bool p4_runtime_prepare_program(const char *token,const char *source,const char *name,double percent,PipNcDiagnostic *error);
@@ -141,4 +160,4 @@ char *p4_runtime_program_document(void);
 /* CPU0-owned frozen JSON + matching metadata captured under one program lock.
  * NULL on missing data/copy failure; caller frees a successful text copy. */
 char *p4_runtime_program_document_bound(P4RuntimeSnapshot *snapshot);
-bool p4_runtime_override(const char *token,double percent,PipNcDiagnostic *error);
+bool p4_runtime_override(const char *token,uint64_t epoch,uint64_t id,double percent,PipNcDiagnostic *error);

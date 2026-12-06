@@ -3,7 +3,7 @@ window.PipNcMemory = (() => {
   const axes = ['X', 'Y', 'Z'];
   const letters = [...'ABCDEF'];
   const el = id => document.getElementById(id);
-  const HOLD_MS = 2000;
+  const HOLD_MS = 1000;
   const ranges = [{side:'max', label:'+', name:'Maschinenmaximum', index:1},
     {side:'min', label:'−', name:'Maschinenminimum', index:0}];
   const valueMarkup = '<span class="mem-value">—</span>';
@@ -259,12 +259,15 @@ window.PipNcMemory = (() => {
       }
       const bound = axes.some(axis => ['min', 'max'].some(side => limits[axis]?.[side]?.slot === row.slot));
       const usedAsZero = axes.some(axis => zeros[axis] === row.slot);
-      row.store.disabled = !writable || bound || usedAsZero;
-      const label = `Slot ${row.slot} ${bound ? 'als Grenze aktiv' : usedAsZero ? 'als Nullpunkt aktiv'
+      const lockedZero = usedAsZero && !native;
+      row.store.disabled = !writable || bound || lockedZero;
+      const label = `Slot ${row.slot} ${bound ? 'als Grenze aktiv' : lockedZero ? 'als Nullpunkt aktiv'
         : point ? 'zum Überschreiben halten' : 'speichern'}`;
       row.store.setAttribute('aria-label', label);
       row.store.title = bound ? 'Vor dem Überschreiben die Grenze abwählen.'
-        : usedAsZero ? 'Vor dem Überschreiben den Nullpunkt lösen.' : point ? '2 Sekunden halten, dann loslassen.' : label;
+        : lockedZero ? 'Vor dem Überschreiben den Nullpunkt lösen.'
+        : usedAsZero ? '1 Sekunde halten, dann loslassen. Aktive Nullpunkte werden aktualisiert.'
+        : point ? '1 Sekunde halten, dann loslassen.' : label;
     }
     renderMachineRows(limits, zeros, idle, writable);
     if (hold && !canHold(hold.row)) cancelHold();
@@ -308,7 +311,7 @@ window.PipNcMemory = (() => {
       <label class="mem-guard"><input id="mem-z-guard" type="checkbox"> Z senken nur innerhalb der XY-Grenzen</label>
       <p id="mem-z-blocked" class="mem-note" hidden>Z− gesperrt · außerhalb des XY-Safespace.</p>
       <p id="mem-limits-note" class="mem-note" hidden></p>
-      <p class="mem-note">Zum Überschreiben Diskette 2 Sekunden halten und loslassen.</p>`;
+      <p class="mem-note">Zum Überschreiben Diskette 1 Sekunde halten und loslassen.</p>`;
     rows = [...el('mem-table').querySelectorAll('[data-mem-slot]')].map(node => {
       const slot = node.dataset.memSlot;
       const store = node.querySelector('.mem-save button');

@@ -17,7 +17,7 @@ function harness(controller=metadata){
   let time=1000,timerId=0,sync=false,busy=false;const ws=[],http=[],timers=new Map(),errors=[],ack=[],nodes=new Map();
   const socket={readyState:1,closeCount:0,send:raw=>ws.push(JSON.parse(raw)),close(){this.closeCount++;this.readyState=3;}};
   const c=createContext({state:{controller:structuredClone(controller),can_control:true},socket,controllerEpoch:'A',commandId:0,
-    lastStateAt:1000,pending:new Map(),queries:new Map(),httpCommands:new Map(),activeJog:null,
+    lastStateAt:1000,activePage:'manual',statusError:null,pending:new Map(),queries:new Map(),httpCommands:new Map(),activeJogs:new Map(),
     WebSocket:{OPEN:1},AbortController,TextDecoder,performance:{now:()=>time},stateDisplay:{syncing:()=>sync},
     diagnosticViews:{reset(){}},syncDiagnosticView(){},diagnosticViewMatches:()=>false,
     $:id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);},
@@ -27,7 +27,7 @@ function harness(controller=metadata){
     showError:message=>errors.push(message),controls(){},endJog(){throw Error('No jog is active in this fixture');},
     fetch:(url,options)=>new Promise((resolve,reject)=>{const call={url,options,resolve,reject,aborts:0};http.push(call);options.signal.addEventListener('abort',()=>{call.aborts++;reject(new Error('aborted'));},{once:true});})});
   installStatusText(c);runInContext(freshness+connection+body,c);
-  runInContext(source.slice(source.indexOf('function stopAll('),source.indexOf('function renderSignals(')),c);
+  runInContext(source.slice(source.indexOf('function manualSpeed('),source.indexOf('function renderSignals(')),c);
   return {c,ws,http,timers,errors,ack,nodes,time:value=>time=value,sync:value=>sync=value,busy:value=>busy=value,
     async answer(index,reply,status=200){http[index].resolve({ok:status>=200&&status<300,status,json:async()=>reply});await settle();}};
 }
@@ -38,6 +38,132 @@ function adoptEpoch(h,epoch='B'){
   h.c.render({controller:{...structuredClone(metadata),epoch},mode:'live',can_control:false,hardware_connected:false,referenced:{X:false,Y:false,Z:false},capabilities:{},build:'fixture'});
 }
 
+function bindJogButtons(h){
+  const windowListeners=new Map();
+  h.c.window.addEventListener=(type,fn)=>windowListeners.set(type,fn);
+  const buttons={};
+  for(const [axis,sign] of [['X',1],['X',-1],['Y',1],['Z',1]]){
+    const listeners=new Map(),classes=new Set();
+    buttons[axis+(sign===1?'+':'-')]={
+      dataset:{axis,sign:String(sign)},disabled:false,
+      classList:{add:name=>classes.add(name),remove:name=>classes.delete(name),contains:name=>classes.has(name)},
+      addEventListener:(type,fn)=>listeners.set(type,fn),setPointerCapture(){},
+      fire:(type,details={})=>listeners.get(type)?.({button:0,preventDefault(){},...details})
+    };
+  }
+  Object.assign(h.c,{all:()=>Object.values(buttons),driveMode:'endless',numeric:()=>5,usbResetSlider:null});
+  const begin=source.indexOf('all("[data-drive]").forEach(button => {');
+  runInContext(source.slice(begin,source.indexOf('document.addEventListener("visibilitychange"',begin)),h.c);
+  return {buttons,windowEvent:(type,details)=>windowListeners.get(type)?.(details)};
+}
+test('native MAN holds independent pointers per axis and releases only the matching contact',()=>{
+  const h=harness({...metadata,ui_version:12});
+  const {buttons,windowEvent}=bindJogButtons(h);
+  buttons['X+'].fire('pointerdown',{pointerId:1});
+  buttons['X-'].fire('pointerdown',{pointerId:2});
+  buttons['Y+'].fire('pointerdown',{pointerId:2});
+  buttons['X+'].fire('blur');
+  buttons['Z+'].fire('pointerdown',{pointerId:3});
+  assert.deepEqual(h.ws.map(frame=>[frame.action,frame.axis]),[['jog_start','X'],['jog_start','Y'],['jog_start','Z']]);
+  assert.ok(buttons['X+'].classList.contains('held'),'focus on another axis does not release X');
+  windowEvent('pointerup',{pointerId:17});
+  buttons['Y+'].fire('pointerup',{pointerId:2});
+  windowEvent('pointerup',{pointerId:2});
+  assert.deepEqual(h.ws.slice(3).map(frame=>[frame.action,frame.token]),[['jog_stop',h.ws[1].token]]);
+  assert.deepEqual([...h.c.activeJogs.keys()],['X','Z']);
+  windowEvent('pointercancel',{pointerId:3});
+  assert.deepEqual([...h.c.activeJogs.keys()],['X']);
+  windowEvent('blur');
+  assert.equal(h.c.activeJogs.size,0);
+  assert.deepEqual(h.ws.slice(3).map(frame=>frame.token),[h.ws[1].token,h.ws[2].token,h.ws[0].token]);
+});
+test('a keyboard release leaves a simultaneous pointer contact in MAN active',()=>{
+  const h=harness({...metadata,ui_version:12});
+  const {buttons}=bindJogButtons(h);
+  buttons['X+'].fire('keydown',{key:' '});
+  buttons['Z+'].fire('pointerdown',{pointerId:4});
+  buttons['X+'].fire('keyup',{key:'Enter'});
+  assert.deepEqual([...h.c.activeJogs.keys()],['X','Z']);
+  buttons['X+'].fire('keyup',{key:' '});
+  assert.deepEqual([...h.c.activeJogs.keys()],['Z']);
+  assert.deepEqual(h.ws.map(frame=>frame.action),['jog_start','jog_start','jog_stop']);
+  assert.equal(h.ws.at(-1).token,h.ws[0].token);
+  h.c.stopAll('manual');
+  assert.equal(h.c.activeJogs.size,0);
+  assert.equal(h.ws.at(-1).action,'stop');
+});
+test('legacy MAN continues to admit one pointer contact',()=>{
+  const h=harness({runtime:'linux'});
+  const {buttons}=bindJogButtons(h);
+  buttons['X+'].fire('pointerdown',{pointerId:1});
+  buttons['Y+'].fire('pointerdown',{pointerId:2});
+  assert.deepEqual(h.ws.map(frame=>[frame.action,frame.axis]),[['jog_start','X']]);
+  buttons['X+'].fire('pointerup',{pointerId:1});
+  buttons['Y+'].fire('pointerdown',{pointerId:2});
+  assert.deepEqual(h.ws.map(frame=>frame.action),['jog_start','jog_stop','jog_start']);
+});
+test('MAN validates the chosen axis without clamping the entered speed',()=>{
+  const h=harness({...metadata,ui_version:12});
+  const {buttons}=bindJogButtons(h);
+  h.c.state.axis_max_speed={X:100,Y:100,Z:30};h.c.numeric=()=>50;
+  buttons['Z+'].fire('pointerdown',{pointerId:1});
+  assert.equal(h.ws.length,0);assert.equal(h.c.activeJogs.size,0);
+  assert.match(h.errors.at(-1),/Z · Tempo 0,1 bis 30 mm\/s/);
+  buttons['X+'].fire('pointerdown',{pointerId:2});
+  assert.equal(h.ws[0].speed,50);assert.equal(h.ws[0].axis,'X');
+  h.c.numeric=()=>.05;buttons['Y+'].fire('pointerdown',{pointerId:3});
+  assert.equal(h.ws.length,1);assert.match(h.errors.at(-1),/Y · Tempo 0,1 bis 100 mm\/s/);
+});
+test('a late native jog rejection never cancels a newer contact or the other axis',()=>{
+  const h=harness({...metadata,ui_version:12});
+  const {buttons}=bindJogButtons(h);
+  buttons['X+'].fire('pointerdown',{pointerId:1});
+  const first=h.ws[0];
+  buttons['Y+'].fire('pointerdown',{pointerId:2});
+  const second=h.ws[1];
+  buttons['X+'].fire('pointerup',{pointerId:1});
+  buttons['X+'].fire('pointerdown',{pointerId:3});
+  const third=h.ws.at(-1);
+  h.c.receiveReply({type:'error',id:first.id,message:{id:20040}},h.c.socket);
+  assert.equal(h.c.activeJogs.get('X').token,third.token);
+  assert.equal(h.c.activeJogs.get('Y').token,second.token);
+  h.c.receiveReply({type:'error',id:third.id,message:{id:20040}},h.c.socket);
+  assert.deepEqual([...h.c.activeJogs.keys()],['Y']);
+  assert.equal(h.ws.length,4,'a rejected start sends no release to other axes');
+});
+test('native jog mask retires only an acknowledged, previously observed contact',()=>{
+  const h=harness({...metadata,ui_version:12});
+  const {buttons}=bindJogButtons(h);
+  runInContext(source.slice(source.indexOf('function render(next) {'),source.indexOf('function paintState() {')),h.c);
+  Object.assign(h.c,{readyMode:'live:A:12',renderStatus(){},recordMotionLimit(){}});
+  const next={mode:'live',controller:{...metadata,ui_version:12,epoch:'A'},can_control:true,
+    busy:true,referenced:{X:true,Y:true,Z:true},jog_mask:1};
+  buttons['X+'].fire('pointerdown',{pointerId:1});
+  buttons['Y+'].fire('pointerdown',{pointerId:2});
+  h.c.render(next);h.c.render({...next,jog_mask:0});
+  assert.deepEqual([...h.c.activeJogs.keys()],['X','Y'],'unconfirmed old states must not retire a new contact');
+  h.c.receiveReply({type:'ack',id:h.ws[0].id},h.c.socket);
+  h.c.render(next);h.c.render({...next,jog_mask:0});
+  assert.deepEqual([...h.c.activeJogs.keys()],['Y'],'only the previously observed X contact is gone');
+});
+test('the first native limit status releases a matching held jog exactly once',()=>{
+  const h=harness({...metadata,ui_version:12}),removed=[];
+  const touchSource=readFileSync(new URL('../../src/frontend/pages/touch/page.js',import.meta.url),'utf8');
+  runInContext(touchSource.slice(0,touchSource.indexOf('// Touch page DOM')),h.c);
+  runInContext(source.slice(source.indexOf('function endJog('),source.indexOf('function stopAll(')),h.c);
+  runInContext(source.slice(source.indexOf('function render(next) {'),source.indexOf('function paintState() {')),h.c);
+  Object.assign(h.c,{readyMode:'live:A:12',renderStatus(){},recordMotionLimit(){}});
+  h.c.activeJogs.set('X',{axis:'X',button:{dataset:{axis:'X',sign:'1'},classList:{remove:name=>removed.push(name)}},token:'hold-x-plus'});
+  h.c.activeJogs.set('Y',{axis:'Y',button:{dataset:{axis:'Y',sign:'1'},classList:{remove(){throw Error('Y must not stop');}}},token:'hold-y-plus'});
+  const next={mode:'live',controller:{...metadata,ui_version:12,epoch:'A'},can_control:true,
+    busy:true,referenced:{X:true,Y:true,Z:true},direction_block_mask:1};
+  h.c.render(next);assert.equal(h.ws.length,0,'the opposite limit must not release an active jog');
+  next.direction_block_mask=2;
+  h.c.render(next);h.c.render(next);
+  assert.deepEqual([...h.c.activeJogs.keys()],['Y']);
+  assert.deepEqual(removed,['held']);
+  assert.deepEqual(h.ws,[{type:'command',id:1,action:'jog_stop',token:'hold-x-plus',controller_epoch:'A'}]);
+});
 test('Pi requests and ordinary control remain original WebSocket messages and timers',async()=>{
   const h=harness({runtime:'linux',request_url:'/api/ui-request',request_token:'a'.repeat(32)});
   const result=h.c.request('settings_read');assert.equal(h.ws.length,1);assert.equal(h.http.length,0);assert.equal([...h.timers.values()][0].ms,15000);
@@ -55,15 +181,16 @@ test('explicit unavailable claim is not sent, while current-owner release and St
   h.c.state.can_control=true;assert.equal(h.c.command('release_control'),true);assert.equal(h.c.command('stop'),true);
   assert.deepEqual(h.ws.map(item=>item.action),['release_control','stop']);
 });
-test('motion lock rejects only starts/ON and never fabricates owner loss or blocks release, pause and editing',async()=>{
+test('motion lock rejects starts, ON and playback overrides while preserving pause, release and editing',async()=>{
   const h=harness();h.c.state.controller.motion_locked=true;
   for(const action of ['home','jog_start','move','touch_begin','touch_delta','park','probe'])assert.equal(h.c.command(action),false,action);
   assert.equal(h.c.command('output',{output:'spindle',value:true}),false);assert.equal(h.c.command('touch_release',{token:'old',coast:true}),false);
   for(const action of ['program_start','program_resume','program_park'])await assert.rejects(h.c.request(action),/Bewegungsstarts gesperrt/);
+  await assert.rejects(h.c.request('program_override'),/Bedienung gesperrt/);
   assert.equal(h.http.length,0);assert.equal(h.ws.length,0);assert.equal(h.c.state.can_control,true);
   for(const action of ['jog_stop','touch_brake','touch_release','stop'])assert.equal(h.c.command(action,{token:'old'}),true,action);
   assert.equal(h.c.command('output',{output:'spindle',value:false}),true);
-  for(const action of ['settings_read','program_pause','program_override']){
+  for(const action of ['settings_read','program_pause']){
     const result=h.c.request(action);await settle();const call=h.http.at(-1),id=JSON.parse(call.options.body).id;
     await h.answer(h.http.length-1,{type:'result',id,ok:true,data:{}});await result;
   }
@@ -86,6 +213,17 @@ test('native touch sample rejection is scoped to its contact and leaves machine 
   h.c.receiveReply({type:'error',id:4,message:{id:20043}},h.c.socket);
   assert.equal(h.ack.filter(([kind])=>kind==='end').length,2);
   assert.equal(h.errors.length,1);
+});
+test('a late native coast rejection can retire only the transport',()=>{
+  const h=harness();
+  const retired=[];
+  h.c.window.PipNcTouch.token=()=> 'released';
+  h.c.window.PipNcTouch.contactEnded=token=>{retired.push(token);return true;};
+  h.c.command('touch_delta',{token:'released'});
+  h.c.receiveReply({type:'error',id:1,message:{id:20012}},h.c.socket);
+  assert.deepEqual(retired,['released']);
+  assert.ok(!h.ack.some(([kind])=>kind==='end'));
+  assert.deepEqual(h.errors,[]);
 });
 test('ESP RPC uses same-origin fetch with exact envelope/source and the private session header',async()=>{
   const h=harness(),sourceText='G1 X1 F600\n'.repeat(20000);
@@ -218,13 +356,14 @@ test('actual epoch adoption aborts the old HTTP request and only sends the exist
   assert.equal(h.c.command('slot_store',{slot:'A'}),false);await settle();
   const invalidated=[],released=[];
   Object.assign(h.c,{readyMode:'live:A',motionNotice:null,limitSuppression:null,programStatus:null,statusError:null,graphicKey:'',
-    activeJog:{button:{classList:{remove:name=>released.push(name)}}},renderStatus(){},controls(){}});
+    renderStatus(){},controls(){}});
+  h.c.activeJogs.set('X',{axis:'X',button:{classList:{remove:name=>released.push(name)}}});
   h.c.window.PipNcPrograms={updateState(){}};h.c.window.PipNcSettings={invalidateController(){invalidated.push('settings');}};h.c.window.PipNcTools={invalidateController(){invalidated.push('tools');}};
   h.c.$=id=>{if(!h.nodes.has(id))h.nodes.set(id,{classList:{remove(){}}});return h.nodes.get(id);};
   runInContext(source.slice(source.indexOf('function render(next) {'),source.indexOf('function paintState() {')),h.c);
   h.c.render({controller:{...structuredClone(metadata),epoch:'B'},mode:'live',hardware_connected:false,referenced:{X:false,Y:false,Z:false},capabilities:{},build:'fixture'});
   await Promise.all([rejected,oldBarrier]);await settle();assert.equal(h.http[0].options.signal.aborted,true);assert.equal(h.http.length,1);assert.equal(h.c.queries.size,0);
-  assert.equal(h.c.pending.size,0);assert.equal(h.c.httpCommands.size,0);assert.equal(h.c.activeJog,null);assert.deepEqual(released,['held']);
+  assert.equal(h.c.pending.size,0);assert.equal(h.c.httpCommands.size,0);assert.equal(h.c.activeJogs.size,0);assert.deepEqual(released,['held']);
   assert.deepEqual(invalidated,['settings','tools']);assert.deepEqual(h.ws.map(frame=>frame.type),['request','ready']);assert.equal(h.ws[1].controller_epoch,'B');assert.equal(h.c.controllerEpoch,'B');
   assert.ok(h.ack.some(event=>event[0]==='end'));assert.equal(h.c.readyMode,'live:B:7');assert.equal(h.ws[1].ui_version,7);
 });

@@ -26,7 +26,7 @@ test('keyboard and assistive activation remain available',()=>{const h=harness()
 test('a different pointer cannot consume an earlier contact',()=>{const h=harness(),b=h.node('recover');h.emit('pointerdown',b,{pointerId:1});h.emit('pointerup',b,{pointerId:1});assert.equal(h.emit('click',b,{pointerId:2}),true);});
 test('the shared Quittieren button only acknowledges an explicit native CORE event',()=>{
  const button={},commands=[];
- const context={state:{controller:{id:'ethercat'}},statusError:{text:'Old rejected HOME'},$:()=>button,command:(...args)=>commands.push(args),
+ const context={state:{controller:{id:'ethercat'}},statusError:{text:'Old rejected HOME'},$:()=>button,command:(...args)=>commands.push(args),controls(){},
    PipNcPermissions:{native:view=>view.controller.ui_version===12}};
  const ack=source.slice(source.indexOf('function coreAcknowledgement('),source.indexOf('window.PipNcControlGate='));
  runInNewContext(ack+source.slice(source.indexOf('$("recover").onclick ='),source.indexOf('all("[data-action]")')),context);

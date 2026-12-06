@@ -104,7 +104,9 @@ window.PipNcGenerator=(()=>{
     const a=v.length/2-diameter/2,b=v.width/2-diameter/2,corner=v.radius-diameter/2,entryR=Math.min(diameter/4,a,b);
     const first=clear?[entryR,0]:[a-corner,-b],initial=world(first),safeText=coordinate(safe);
     await append(body,'G21 G90 G17 G91.1 G94\nG0 Z'+safeText+'\nG0 X'+coordinate(initial[0])+' Y'+coordinate(initial[1])+'\n');current=initial;
-    await go(first,0,entry);let previous=0;
+    await go(first,0,entry);
+    await append(body,'G64 P0.002\n');
+    let previous=0;
     for(let k=1;k<=Math.ceil(ratio);k++){
       const z=-Math.min(k*stepdown,depth);
       if(clear){
@@ -116,7 +118,7 @@ window.PipNcGenerator=(()=>{
       }else{await outline(a,b,corner,previous,z,entry);await outline(a,b,corner,z,z,feed);}
       previous=z;
     }
-    await append(body,'G0 Z'+safeText+'\n');const source=writer();
+    await append(body,'G61\nG0 Z'+safeText+'\n');const source=writer();
     if(tool)await append(source,'T'+tool+' M6\n');
     await append(source,'G21 G90 G17 G91.1 G94\nG0 Z'+safeText+'\n');
     for(const [index,centre] of v.centres.entries())await append(source,'(Position '+(index+1)+')\nG52 X'+coordinate(centre[0])+' Y'+coordinate(centre[1])+'\nM98 P100\n');

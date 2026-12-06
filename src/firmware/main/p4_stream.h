@@ -1,6 +1,7 @@
 #ifndef PIPNC_P4_STREAM_H
 #define PIPNC_P4_STREAM_H
-/* Bounded rolling lookahead. No SDK, files, allocation or clock in CPU1.
+/* Bounded rolling lookahead and a FIFO of nominal 1-ms positions. No SDK,
+ * files, allocation, geometry or clock in CPU1.
  * The source is immutable for the entire lifetime, including after STOP until
  * the producer has acknowledged cancellation. get_segment runs on CPU0 only.
  * Callers allocate size() bytes, suitably aligned for max_align_t, on CPU0.
@@ -32,6 +33,7 @@ typedef struct {
     unsigned motion_count,source_index,source_line,piece_index,boundary,quiet,windows_consumed;
     int kind,plane;
     double accel,decel,velocity,elapsed,progress,piece_s,total,buffered_seconds;
+    double nominal_elapsed,nominal_total;
     double requested_feed,effective_feed_cap;
     double target[3],ff[3],output[3],actual[3],following[3];
     TrajectoryQuality quality[3];uint64_t quality_invalid;double endpoint_error,closure;
@@ -44,7 +46,7 @@ size_t p4_stream_size(void);
 size_t p4_stream_alignment(void);
 /* Initialize only quiescent storage. The returned pointer borrows source.
  * Entire analytic geometry, blends and the original 100% density certificate
- * are checked incrementally before ready. Feed profiles are rolling horizons.
+ * are checked incrementally before ready. CPU0 samples the rolling profiles.
  */
 P4Stream *p4_stream_init(void *memory,size_t bytes,const P4StreamConfig *config);
 bool p4_stream_binding_matches(const P4Stream *stream,uint64_t id,uint64_t epoch,
@@ -55,7 +57,7 @@ bool p4_stream_start_matches(const P4Stream *stream,const double actual[3]);
  * start_matches keeps the original trajectory geometric-start semantics. */
 bool p4_stream_start_position(const P4Stream *stream,double position[3]);
 /* CPU0: bounded <=32 fixed-cost items; -1 failed/cancelled, 0 work remains,
- * 1 initial window ready (later calls keep preparing replenishment).
+ * 1 initial time buffer ready (later calls keep filling it).
  * No CPU0 accesses to live execution headers. Publication is release/acquire.
  */
 int p4_stream_prepare_step(P4Stream *stream,unsigned budget);
@@ -69,9 +71,8 @@ int p4_stream_start(P4Stream *stream,uint64_t id,const double actual[3]);
 int p4_stream_step(P4Stream *stream,const double actual[3],double dt,bool ready);
 void p4_stream_request_pause(P4Stream *stream,bool pause);
 void p4_stream_set_boundary(P4Stream *stream,unsigned next_event_boundary,bool hold);
-/* Only before start or at a confirmed operator pause, never at a reached event
- * barrier. Rebuild is CPU0; CPU1 remains stopped until explicit later resume.
- * Source F and rapid caps are immutable. revision is a strict safe integer.
+/* CPU1 changes the playback rate across the existing samples. Pause keeps
+ * the cursor stationary. revision is a strict safe integer.
  */
 int p4_stream_override(P4Stream *stream,uint64_t id,uint64_t epoch,uint64_t limits_revision,
                        uint64_t revision,double percent);

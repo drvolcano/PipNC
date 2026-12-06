@@ -14,7 +14,7 @@ static bool first_successor(P4PlanBenchmarkResult *out,P4Program *program){
     out->successor_checked=true;
     if(!program->stream)return true;
     P4StreamSnapshot view;p4_stream_snapshot(program->stream,&view);
-    if(view.producer_done)return true; /* Initial horizon already reaches EOF. */
+    if(view.total_known&&view.generation==1)return true; /* The initial plan already covers EOF. */
     out->successor_required=true;
     if(view.published_generation){out->successor_ready=true;return true;}
     int64_t (*clock_fn)(void)=p4_program_clock();

@@ -57,7 +57,5 @@ html[data-theme="system"] .page-back {background:transparent;border:0;box-shadow
 
 .network-settings fieldset {min-width:0;margin:0;border:0}
 .network-settings .settings-block label:last-child {margin-bottom:0}
-.network-settings .network-password-change {display:flex;align-items:center;gap:8px}
-.network-settings input[type="checkbox"] {width:22px;height:22px;min-height:0}
 .network-settings small {display:block;margin-top:6px;color:var(--dim)}
 #network-status {max-width:650px;font-size:13px;color:var(--amber)}

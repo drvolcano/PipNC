@@ -6,6 +6,7 @@
 #include "p4_settings.h"
 #include "p4_ui_commands.h"
 #include "p4_ui_connections.h"
+#include "p4_hmi.h"
 
 /* CPU0-only original Pi GUI state projection. Does not modify any input,
  * mint grants, read live plan buffers, perform I/O or enable outputs.
@@ -42,6 +43,12 @@ cJSON *p4_ui_state_with_connections(const P4RuntimeSnapshot *runtime,
                    const P4MachineSettings *machine,const P4UiSession *session,
                    uint64_t sequence,uint64_t now_us,const char *query_ticket,
                    const P4UiConnections *connections);
+
+/* Fixed HMI image plus optional/variable fields for the binary connection. */
+cJSON *p4_ui_hmi_state(const P4RuntimeSnapshot *runtime,
+                    const P4MachineSettings *machine,const P4UiSession *session,
+                    uint64_t sequence,uint64_t now_us,const char *query_ticket,
+                    const P4UiConnections *connections,P4HmiStatus *status);
 
 /* Same base program projection for program_read/Start/control replies. Does
  * not include source/preview or manufacture a pending/native identity. The
