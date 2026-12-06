@@ -1,8 +1,6 @@
 # PipNC auf dem ESP32-P4
 
-Die ESP32-P4-Entwicklung liegt auf `main`. Der lokale VS-Code-Workspace ist
-`PipNC.code-workspace` im PipNC-Checkout unter `Dokumente/Geräte/CNC/PipNC`.
-Zugangsdaten, private INIs und erzeugte Firmwarepakete bleiben lokal.
+[Dokumentationsübersicht](README.md) · [Hardware](#feste-hardware) · [Erstinstallation](#bauen-und-erstinstallation) · [SD-Karte](#getrennte-konfiguration-und-nutzdaten-auf-sd) · [WLAN und Updates](#wlan-und-updates)
 
 ## Implementierung und Bereitstellung unterscheiden
 
@@ -14,6 +12,9 @@ derselben Sperre wie die aktuellen Prozessdaten. Nach dem Neustart waren
 EtherCAT OP mit WKC 12 und die neue GUI bestätigt. Die Startmeldung war vor
 dem Bedienertest offen und danach quittiert. Der Gerätebeleg liegt unter
 `Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-start-quittieren/release-0.3.75.json`.
+
+<details>
+<summary>Frühere Firmwarestände und Prüfungen</summary>
 
 **0.3.74 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Die Statuszeile zeigt den
 aktuellen Maschinenzustand und den laufenden G-Code. Bedienfehler erscheinen
@@ -821,6 +822,8 @@ kein automatisches HOME, Quittieren oder Fortsetzen. Vor Agentenfahrten gilt
 die konkrete Ankündigung und frische ausdrückliche Beobachtungsbestätigung aus
 AGENTS.md.
 
+</details>
+
 ## Offene Bedien- und Performancearbeiten
 
 - Der erste echte CPU0-Vollplanungsbenchmark unter0.2.17 scheiterte vor dem
@@ -858,6 +861,14 @@ AGENTS.md.
   Funktionslücken zuerst nachweisen.
 
 ## Gewohnte Oberfläche und Zugriff
+
+Der ESP32-P4 liefert die Weboberfläche aus `src/frontend/` aus. Die aktuelle
+GUI tauscht Status und Befehle in binären Telegrammen aus. Der HTTP-Dateikanal
+überträgt weiterhin Programme und andere größere Inhalte.
+[Aktuelles HMI-Protokoll](ESP32-P4-CORE.md#befehlsformat)
+
+<details>
+<summary>Früherer Text-WebSocket und READY-Abgleich</summary>
 
 `src/frontend/` bleibt die kanonische Browseroberfläche. Ein deterministisches
 Flash-Paket enthält seit0.3.18 weiterhin32 feste Routen einschließlich
@@ -904,6 +915,8 @@ Owner-/Epochbindung und native Bewegungsprüfungen bleiben unverändert.
 Ein realer nativer Fehler hat in der Diagnose Vorrang vor dem Reloadtext.
 Das UI-Mismatch und die Bedienungssperre bleiben dabei ausdrücklich gesetzt;
 die0.3.19-Geräteprüfung hat diesen Fall mit PHY-Link-down bestätigt.
+
+</details>
 
 GEN erzeugt NC im Browser über `/program-generator.js`. Die Live-Skizze ist
 nominale2D-Form/Muster mit Positionen1…N, keine berechnete Werkzeugmittelpunkt-
@@ -1104,10 +1117,11 @@ vollständigen veröffentlichten Modul-Innenschaltplan. Bootlog am Exemplar prü
 |3 | EL2008 |1 /0 Byte |
 |4 /5 /6 | EL7041 X/Y/Z | je8 /8 Byte |
 
-Insgesamt25Output-/25Inputbyte,50Byte Prozessabbild, Prozess-WKC12.
-Die zusätzliche AL-Broadcastabfrage hat WKC6. Die EL1018 zeigt vorerst nur
-unzugeordnete Roh-DI; es wird kein Not-Halt-OK aus einer unbekannten Verdrahtung abgeleitet. SOEM zählt Teilnehmer ab 1.
-Die Drive-PDOs werden über die jeweiligen `slave.outputs/inputs` geprüft.
+Das Prozessabbild umfasst 25 Ausgangs- und 25 Eingangsbytes. Der Prozess-WKC
+beträgt 12, der WKC der AL-Broadcastabfrage 6. An der EL1018 sind DI1
+(Abschaltzweig OK) und DI2 (Maschine eingeschaltet) aktiv high. SOEM zählt die
+Teilnehmer ab 1 und prüft die Antriebs-PDOs über `slave.outputs/inputs`.
+[Eingänge zum CORE](ESP32-P4-CORE.md#eingänge-zum-core)
 
 Pro Drive: Outputs ENC-Control16/SetCounter16/STM-Control16/Velocity16;
 Inputs ENC-Status16/Counter16/Latch16/STM-Status16. Input1 ist Ref, aktiv high.

@@ -23,4 +23,4 @@ Zwischenhalt auf der Originalbahn fahren.
 - [Unterprogramme](SUBPROGRAMS.md) erklären editierbare Konturwiederholungen.
   [Beispielprogramme](../examples/) liegen im Repository.
 
-[Bewegungsplanung](ESP32-P4-STREAMING-PLAN.md)
+[Aufgaben des CORE und Sollwertpuffer](ESP32-P4-CORE.md#zuständigkeit-des-core)

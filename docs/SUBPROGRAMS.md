@@ -36,12 +36,9 @@ Ausräumbearbeitung mit allen Tiefenlagen. Wiederholte Körper werden nicht
 kopiert; je weiterer Rasterposition kommen nur Kommentar, G52 und M98 hinzu.
 Zustellungen/Tiefe werden innerhalb O100 zunächst weiterhin ausgeschrieben.
 
-Das Rezept [circle-grid.json](../examples/circle-grid.json) erzeugt
-sechs Aufrufe und einen gemeinsamen O100-Körper. Export und erneuter Import
-verwenden dieselbe Syntax und ergeben dieselbe Geometrie. Die API
-`plan_cycle(shape,cut,repeat,start=...)` bleibt unverändert. Der erzeugte Text
-endet nun als vollständiges Hauptprogramm mit M2; dessen zwei Ausgänge-aus-
-Ereignisse bleiben in `Program.instructions`. Kein automatischer Spindelstart.
+Das [Beispielrezept für ein Kreisraster](../examples/circle-grid.json) enthält
+die Eingaben für sechs Aufrufe und einen gemeinsamen O100-Körper. GEN schreibt
+ein vollständiges Hauptprogramm mit M2. M2 schaltet Spindel und Kühlung aus.
 
 ## Unterstützter Umfang
 
@@ -89,17 +86,14 @@ gespeicherten Werkstücknullpunkt. `G0 X0 Y0` adressiert anschließend den
 Werkstückpunkt30/20; bei G91 bleiben relative Wege unverändert. I/J bleiben
 inkrementelle Abstände vom tatsächlichen Bogenstartpunkt.
 
-G52 ist eine eigene Zeile mit ausschließlich X und/oder Y. Werte entsprechen
-den aktiven G20/G21-Einheiten, sind auch unter G91 absolute Versatzwerte und
-werden nie zu einem früheren G52 addiert. Nicht angegebene Versatzachsen bleiben
-erhalten. `G52 X0 Y0` hebt beide auf. Z-Versatz wird hier bewusst nicht unterstützt.
+G52 steht in einer eigenen Zeile mit einer oder mehreren Achsen X, Y und Z.
+Die Werte entsprechen den aktiven G20/G21-Einheiten und ersetzen auch unter G91
+den jeweiligen Versatz. Fehlende Achsen behalten ihren Wert.
+`G52 X0 Y0 Z0` hebt die Versätze aller drei Achsen auf.
 
-Jeder `compile_gcode()` beginnt mit Versatz0/0 und eigenem Modalzustand.
-Innerhalb eines Aufrufs gesetztes G52 bleibt nach M99 bis zum nächsten G52
-wirksam; es ist kein automatisch zurückgesetzter Stack. Die fertig berechneten
-Bewegungen liegen bereits im ursprünglichen Werkstück-Koordinatensystem.
-Die spätere Live-Ausführung darf G52 **nicht nochmals anwenden**. Ein abgebrochener
-oder verworfener Compile verändert keinen globalen Maschinen-/Werkstückzustand.
+Bei der Programmaufbereitung beginnen die drei Versätze bei null. Innerhalb
+eines Aufrufs gesetzte Versätze bleiben nach M99 wirksam. Die berechneten
+Bewegungen enthalten die Versätze bereits im Werkstückkoordinatensystem.
 
 ## Auflösung und Grenzen
 
@@ -110,17 +104,13 @@ Bei einem Ausführungsfehler im Körper nennt die Meldung zusätzlich die
 Aufrufzeile, O-Kennung und Wiederholungsnummer. Bewegungen behalten die
 ursprüngliche Körperzeile in `source_line`.
 
-Standardgrenzen:2 Millionen Textzeichen,4096 Zeichen pro Zeile,100000 eingelesene
-Quellblöcke und100000 aufgelöste Blöcke/Aufrufschritte sowie100000 geometrische
-Anweisungen. Selbst leere Unterprogramme und rein modale Wiederholungen
-verbrauchen das Auflösungsbudget. Limits sind als `max_blocks`,
-`max_instructions`, `max_call_depth` absenkbar; Tiefe kann nicht über10 erhöht
-werden. Es wird entweder ein vollständiger `Program` zurückgegeben oder ein
-Fehler; niemals ein teilweise akzeptierter Job.
+Die Programmquelle ist auf 512 KiB und die einzelne Zeile auf 4096 Byte begrenzt.
+Der Compiler begrenzt Quellblöcke, aufgelöste Blöcke und Anweisungen auf jeweils
+8192. Auch leere Unterprogramme und rein modale Wiederholungen verbrauchen
+Auflösungsschritte. Bei einer Grenzüberschreitung wird das Programm abgelehnt.
 
-Anschließend können `bounds()` und `check_bounds()` weiterhin die vollständige
-Bahn einschließlich aller verschobenen Wiederholungen und Kreisextrema prüfen.
-Zeit-/Schrittplanung und Live-Jobmodell bleiben getrennte offene Arbeit.
+Die Bahnprüfung umfasst auch verschobene Wiederholungen und die Extrempunkte
+von Kreisbögen. [Programme und G-Code](PROGRAMS.md)
 
 ## Reproduzieren
 
