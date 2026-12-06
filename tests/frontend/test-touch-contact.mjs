@@ -107,6 +107,38 @@ test('an invalid owned snapshot discards coast state before synchronous controls
 test('held and released gestures invalidate without recursive control updates or duplicate braking',()=>{for(const release of [false,true])for(const failure of [{hardware_connected:false},{capabilities:{axes:['X','Y','Z'],recover:true}}]){const h=moving({reentrantChanges:true});if(release){h.up();h.publish();}const before=h.count('touch_release')+h.count('touch_brake');assert.doesNotThrow(()=>h.publish(failure));assert.equal(h.api.token(),null);assert.equal(h.api.active(),false);const after=h.count('touch_release')+h.count('touch_brake');assert.equal(after-before,1);h.publish(failure);assert.equal(h.count('touch_release')+h.count('touch_brake'),after);assert.equal(h.count('release_control'),0);}});
 test('epoch changes and lost ownership discard a gesture without addressing another owner',()=>{for(const release of [false,true])for(const change of [h=>h.epoch('b'),h=>h.owner(false)]){const h=moving({reentrantChanges:true});if(release){h.up();h.publish();}const before=h.commands.length;assert.doesNotThrow(()=>change(h));assert.equal(h.api.token(),null);assert.equal(h.api.active(),false);assert.equal(h.commands.length,before);}});
 test('production touch page has only one XY sphere, one Z rail and a gesture factor',()=>{const h=create();for(const key of ['touch-xy','touch-z','touch-gain-value'])assert.ok(h.markup().includes('id="'+key+'"'));for(const key of ['data-touch-axis','touch-inertia','touch-coast-seconds','data-touch-multiplier','touch-regulator'])assert.ok(!h.markup().includes(key));});
+test('a running program animates only the axes that move, including in an observer session',()=>{
+ const h=create({native:true,autoPublish:false});
+ const program={run_id:'p4-1',status:'running',native_phase:24};
+ const sample=(X,Y,Z)=>{h.publish({program,absolute:{X,Y,Z},can_control:false});h.frame();};
+ const visual=()=>[h.paths('X'),h.paths('Y'),h.get('touch-ticks-Z').attributes.transform];
+ h.frame();const initial=visual();
+ sample(80,100,20);assert.deepEqual(visual(),initial,'first position seeds the display');
+ sample(82,100,20);const afterX=visual();
+ assert.notDeepEqual(afterX[0],initial[0]);assert.deepEqual(afterX.slice(1),initial.slice(1));
+ sample(82,99,20);const afterY=visual();
+ assert.notDeepEqual(afterY[1],afterX[1]);assert.equal(afterY[2],afterX[2]);assert.deepEqual(afterY[0],afterX[0]);
+ sample(82,99,21);const afterZ=visual();
+ assert.notEqual(afterZ[2],afterY[2]);assert.deepEqual(afterZ.slice(0,2),afterY.slice(0,2));
+ sample(82,99,21);h.frame(100);assert.deepEqual(visual(),afterZ,'identical samples and extra frames do not move');
+ assert.equal(h.get('touch-xy').attributes['aria-disabled'],'true');
+ assert.equal(h.get('touch-z').attributes['aria-disabled'],'true');
+ assert.equal(h.api.active(),false);assert.equal(h.commands.length,0);
+});
+test('program motion rebases after a pause, missing position, run change or stale link',()=>{
+ const h=create({native:true,autoPublish:false});
+ const sample=(X,status='running',run_id='p4-1')=>{
+  h.publish({program:{run_id,status},absolute:{X,Y:0,Z:0},can_control:false});h.frame();
+ };
+ sample(0);sample(1,'pausing');const paused=h.paths('X');
+ sample(2,'paused');sample(20);assert.deepEqual(h.paths('X'),paused);
+ sample(null);sample(40);assert.deepEqual(h.paths('X'),paused);
+ sample(60,'running','p4-2');assert.deepEqual(h.paths('X'),paused);
+ h.connection(false);sample(70,'running','p4-2');assert.deepEqual(h.paths('X'),paused);
+ h.connection(true);sample(80,'running','p4-2');assert.deepEqual(h.paths('X'),paused);
+ sample(81,'running','p4-2');assert.notDeepEqual(h.paths('X'),paused);
+ assert.equal(h.commands.length,0);
+});
 test('parallel XY is opt-in and its preference survives navigation and reload without changing Z',()=>{
  const storage=new Map(),h=create({native:true,storage}),option=h.get('touch-parallel-xy');
  assert.match(h.markup(),/XY gleichzeitig/);assert.equal(option.checked,false);

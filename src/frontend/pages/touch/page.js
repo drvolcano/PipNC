@@ -114,6 +114,8 @@ window.PipNcTouch=(()=>{
   let api=null,state=null,fresh=false,page=null,multiplier=10,ticketAt=0,lastTicket=null,timer=null,flushFirst=0,lastScale=null,parallelXY=false;
   const visual={orientations:{X:[1,0,0,0],Y:[1,0,0,0]},painted:{},phase:0,lastFrame:null,paths:{X:[],Y:[]}};
   let motionFramePending=false;
+  let programSample=null;
+  const PROGRAM_DISPLAY_UNITS_PER_MM=2;
   const SEND_INTERVAL_MS=25,MAX_COAST_MS=1500,COAST_DECELERATION_PX_S2=1200;
   const xyPointers=new Map(),blockedClicks=new Set();let twist=null,gestureWait=false,notifying=false;
   function rotationReset(){
@@ -176,6 +178,26 @@ window.PipNcTouch=(()=>{
     if(!amount)return;
     if(axis==='Z')visual.phase+=amount;
     else visual.orientations[axis]=G.spin(visual.orientations[axis],axis,amount);
+  }
+  function followProgramPosition(){
+    const position=state?.absolute,program=state?.program,epoch=state?.controller?.epoch;
+    // The program status also uses "running" during loading, ready and preparation.
+    if(page!=='touch'||!fresh||document.hidden||state?.hardware_connected!==true||
+       !program?.run_id||!['running','pausing'].includes(program.status)||
+       [12,21,28].includes(program.native_phase)||
+       !['X','Y','Z'].every(axis=>Number.isFinite(position?.[axis]))){
+      programSample=null;
+      return;
+    }
+    const previous=programSample;
+    programSample={epoch,run:program.run_id,position};
+    if(!previous||previous.run!==program.run_id||previous.epoch!==epoch)return;
+
+    // Display confirmed travel at a fixed scale independent of the gesture gain.
+    const scale=PROGRAM_DISPLAY_UNITS_PER_MM;
+    rotate('X',(position.X-previous.position.X)*scale/G.radius);
+    rotate('Y',(position.Y-previous.position.Y)*scale/G.radius);
+    rotate('Z',(position.Z-previous.position.Z)*scale*(lastScale??1));
   }
   function changed(){
     render();
@@ -596,6 +618,7 @@ window.PipNcTouch=(()=>{
   }
   function render(){
     if(!el('touch-xy'))return;
+    el('touch-view').classList.toggle('program-motion',programSample!==null);
     if(page==='touch'){
       const scale=G.scale(rect());if(scale!==lastScale){el('touch-view').style.setProperty('--surface-scale',String(scale));lastScale=scale;}
       scheduleMotionFrame();
@@ -689,6 +712,6 @@ window.PipNcTouch=(()=>{
       }
       if(page!=='touch'&&channels.some(pad=>pad.active()))end();
       else for(const pad of channels)pad.sync();
-      pruneTimer();render();
+      followProgramPosition();pruneTimer();render();
     }};
 })();

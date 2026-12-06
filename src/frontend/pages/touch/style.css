@@ -8,6 +8,7 @@
 .touch-surface:before{top:2px;border-top:1px solid var(--faint)}.touch-surface:after{bottom:2px;border-bottom:1px solid var(--faint)}
 .touch-surface.held:before,.touch-surface.held:after{border-color:var(--dim)}
 .touch-surface.unavailable{cursor:default;opacity:.45}.touch-surface.unavailable.touch-locked{opacity:1}
+.touch-page.program-motion .touch-surface.unavailable{opacity:1}
 .touch-surface:focus-visible{outline:1px solid var(--amber);outline-offset:3px}
 .touch-surface svg{overflow:visible}.touch-surface svg path,.touch-surface svg line,.touch-surface svg circle{fill:none;stroke:var(--ink);stroke-width:1.3;vector-effect:non-scaling-stroke}
 .touch-surface svg text{font-family:Consolas,"SFMono-Regular","Liberation Mono",monospace;fill:var(--ink);font-size:18px;dominant-baseline:middle;text-anchor:middle;stroke:none}
