@@ -62,6 +62,11 @@ hält den Auftrag zum Fortsetzen bereit. STOP bricht die Bewegung ab.
 Der dokumentierte Aufbau verwendet das **Waveshare ESP32-P4-Module-DEV-KIT**
 mit ESP32-C6 für WLAN. Der RJ45-Anschluss führt zum Beckhoff EtherCAT-Strang
 mit **EK1100, EL1018, EL2008 und drei EL7041** für X, Y und Z.
+
+![Elektronikfach der CNC mit Beckhoff-EtherCAT-Klemmen und Stromversorgung](docs/images/pipnc-elektronikfach.jpg)
+
+*Der EtherCAT-Strang im Elektronikfach der Testmaschine.*
+
 [Hardware und geprüfter Aufbau](docs/ESP32-P4.md)
 
 ```sh
