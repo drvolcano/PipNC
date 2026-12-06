@@ -4,7 +4,20 @@
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.3.75 ist per WLAN-OTA auf dem Rev3 installiert.** Der Browser bindet den
+**0.4.0 ist per WLAN-OTA auf dem Rev3 installiert.** In TOUCH drehen die
+gemeldeten X- und Y-Bewegungen eines G-Code-Laufs die Kugel. Z verschiebt die
+Marken der Schiene. Auch im Beobachtermodus folgt die Darstellung den
+Istpositionen beim Ausrampen und hält bei Pause oder Verbindungsverlust an.
+Der Browsertest mit simuliertem Programm prüfte alle drei Achsen und den
+Wiedereinstieg nach einer Unterbrechung. Am Gerät sind der Boot-Selbsttest,
+EtherCAT OP mit WKC 12 und die ausgelieferte GUI bestätigt. Die Startquittierung
+war bei der Prüfung offen. Der Gerätebeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261206-touch-programm/release-0.4.0.json`.
+
+<details>
+<summary>Frühere Firmwarestände und Prüfungen</summary>
+
+**0.3.75 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Der Browser bindet den
 Quittierklick an das angezeigte Ereignis und aktiviert die Taste im ersten
 Status mit bestätigter Bedienfreigabe. Bis zur Antwort zeigt die Taste
 „Quittieren …“. Die Firmware liest bei Status und Quittierung die Zeit unter
@@ -12,9 +25,6 @@ derselben Sperre wie die aktuellen Prozessdaten. Nach dem Neustart waren
 EtherCAT OP mit WKC 12 und die neue GUI bestätigt. Die Startmeldung war vor
 dem Bedienertest offen und danach quittiert. Der Gerätebeleg liegt unter
 `Codex/ESP32-P4-Prüfbelege/esp32-p4-20261205-start-quittieren/release-0.3.75.json`.
-
-<details>
-<summary>Frühere Firmwarestände und Prüfungen</summary>
 
 **0.3.74 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Die Statuszeile zeigt den
 aktuellen Maschinenzustand und den laufenden G-Code. Bedienfehler erscheinen
