@@ -4,7 +4,21 @@
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.4.0 ist per WLAN-OTA auf dem Rev3 installiert.** In TOUCH drehen die
+**0.4.1 ist per WLAN-OTA auf dem Rev3 installiert.** Die VolcanoNC-Ansicht unter
+`/ipad` bietet das Lupus-Logo, eine einklappbare Seitennavigation für alle elf
+Bereiche sowie die Wahl zwischen Werkstück- und Maschinenkoordinaten. Die
+klassische Ansicht unter `/` verwendet zusammen mit der neuen Ansicht dieselben
+Bedienfreigaben, Maschinenbefehle und Diagnosequellen. Hosttests und der
+Browsertest mit simulierter Bewegung waren erfolgreich. Am Controller sind der
+Boot-Selbsttest, die ausgelieferten GUI-Dateien und der binäre HMI-Datenstrom als
+Beobachter bestätigt. Bei der Geräteprüfung war der EtherCAT-Link inaktiv und
+die Startquittierung offen. Der Prüfbeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261207-volcanonc-ipad/release-0.4.1.json`.
+
+<details>
+<summary>Frühere Firmwarestände und Prüfungen</summary>
+
+**0.4.0 war zuvor per WLAN-OTA auf dem Rev3 installiert.** In TOUCH drehen die
 gemeldeten X- und Y-Bewegungen eines G-Code-Laufs die Kugel. Z verschiebt die
 Marken der Schiene. Auch im Beobachtermodus folgt die Darstellung den
 Istpositionen beim Ausrampen und hält bei Pause oder Verbindungsverlust an.
@@ -13,9 +27,6 @@ Wiedereinstieg nach einer Unterbrechung. Am Gerät sind der Boot-Selbsttest,
 EtherCAT OP mit WKC 12 und die ausgelieferte GUI bestätigt. Die Startquittierung
 war bei der Prüfung offen. Der Gerätebeleg liegt unter
 `Codex/ESP32-P4-Prüfbelege/esp32-p4-20261206-touch-programm/release-0.4.0.json`.
-
-<details>
-<summary>Frühere Firmwarestände und Prüfungen</summary>
 
 **0.3.75 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Der Browser bindet den
 Quittierklick an das angezeigte Ereignis und aktiviert die Taste im ersten

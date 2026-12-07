@@ -7,9 +7,11 @@ Weboberfläche über WLAN aus und steuert die Achsen über EtherCAT. Programme
 lassen sich im selben Browser vorbereiten, auf der SD-Karte ablegen und an der
 Maschine ausführen.
 
-Am Controller öffnet `/ipad` die iPad-Ansicht mit Lupus-Logo, Seitennavigation
-und dauerhaft sichtbaren Achspositionen. Die klassische PipNC-Ansicht ist unter
-`/` erreichbar. Der Umschalter steht in beiden Ansichten zur Verfügung.
+Am Controller öffnet `/ipad` die iPad-Ansicht mit Lupus-Logo, einklappbarer
+Seitennavigation und dauerhaft sichtbaren Achspositionen und STOP. In der
+Anzeige kann zwischen Werkstück- und Maschinenkoordinaten gewechselt werden.
+Die klassische Ansicht ist unter `/` erreichbar. Beide Ansichten bieten einen
+Link zum Wechseln und nutzen dieselbe Steuerung.
 
 [Funktionsüberblick](#was-volcanonc-kann) · [Einrichtung](#einrichtung) · [Aufbau](#wie-die-steuerung-aufgebaut-ist) · [Dokumentation](#dokumentation)
 
@@ -31,7 +33,7 @@ und dauerhaft sichtbaren Achspositionen. Die klassische PipNC-Ansicht ist unter
 | **CARD und TOOL** | Programme auf der SD-Karte laden, speichern und löschen. Werkzeuge und ihre Durchmesser verwalten. |
 | **CORE, CAT und PAR** | Maschinenzustand, EtherCAT-Klemmen und Zykluszeiten einsehen. Achs-, Referenz- und Netzwerkeinstellungen bearbeiten. |
 
-![PipNC MAN mit Maschinenpositionen, Draufsicht und Tasten zum Tippen](docs/images/pipnc-manuell.webp)
+![VolcanoNC MAN mit Maschinenpositionen, Draufsicht und Tasten zum Tippen](docs/images/pipnc-manuell.webp)
 
 ### Von Hand einrichten
 
@@ -42,7 +44,7 @@ Auf **TOUCH** bewegt die Kugel X und Y, die Fläche daneben Z. Die Kugel kann
 nach dem Loslassen auslaufen. Für diagonale Bewegungen gibt es **XY gleichzeitig**.
 [Bedienung](docs/manual.md) · [Koordinaten und POS](docs/OPERATOR-COORDINATES.md)
 
-![PipNC TOUCH mit virtueller XY-Kugel, Z-Fläche und Achsanzeigen](docs/images/pipnc-touch.webp)
+![VolcanoNC TOUCH mit virtueller XY-Kugel, Z-Fläche und Achsanzeigen](docs/images/pipnc-touch.webp)
 
 ### Vom Entwurf zum Programmlauf
 
@@ -55,7 +57,7 @@ Beim Fahren lässt sich das Tempo anpassen. Pause bremst kontrolliert ab und
 hält den Auftrag zum Fortsetzen bereit. STOP bricht die Bewegung ab.
 [Unterstützter G-Code](docs/PROGRAMS.md) · [Beispielprogramme](examples/)
 
-![PipNC CODE mit G-Code-Editor und Werkzeugbahn in drei Ansichten](docs/images/pipnc-gcode.webp)
+![VolcanoNC CODE mit G-Code-Editor und Werkzeugbahn in drei Ansichten](docs/images/pipnc-gcode.webp)
 
 *Screenshots der ESP32-P4-Weboberfläche mit Beispieldaten.*
 
@@ -67,7 +69,7 @@ hält den Auftrag zum Fortsetzen bereit. STOP bricht die Bewegung ab.
 
 | Anzahl | Hersteller | Artikel | Aufgabe im Aufbau |
 | ---: | --- | --- | --- |
-| 1 | Waveshare | [ESP32-P4-Module-DEV-KIT](https://docs.waveshare.com/ESP32-P4-Module-DEV-KIT), SKU 30560 | PipNC-Steuerung mit ESP32-C6 für WLAN, 16 MB Flash und 32 MB PSRAM |
+| 1 | Waveshare | [ESP32-P4-Module-DEV-KIT](https://docs.waveshare.com/ESP32-P4-Module-DEV-KIT), SKU 30560 | VolcanoNC-Steuerung mit ESP32-C6 für WLAN, 16 MB Flash und 32 MB PSRAM |
 | 1 | Beckhoff | [EK1100](https://www.beckhoff.com/de-de/produkte/i-o/ethercat-klemmen/ek-ec1xxx-bk1xx0-ethercat-koppler/ek1100.html) | EtherCAT-Koppler für die Klemmenstation |
 | 1 | Beckhoff | [EL1018](https://www.beckhoff.com/de-de/produkte/i-o/ethercat-klemmen/el-ed1xxx-digital-eingang/el1018.html) | Acht digitale 24-V-Eingänge für Maschinensignale |
 | 1 | Beckhoff | [EL2008](https://www.beckhoff.com/de-de/produkte/i-o/ethercat-klemmen/el-ed2xxx-digital-ausgang/el2008.html) | Acht digitale 24-V-Ausgänge, davon drei für Alive, Spindel und Kühlung |
@@ -85,7 +87,7 @@ zum Beispiel die [Beckhoff EL9011](https://www.beckhoff.com/de-de/produkte/i-o/e
 
 #### Klemmenbelegung der Beckhoff-Station
 
-| Gerät | Kanal | Klemmstelle | Verwendung im PipNC-Aufbau |
+| Gerät | Kanal | Klemmstelle | Verwendung im VolcanoNC-Aufbau |
 | --- | --- | --- | --- |
 | EK1100 | EtherCAT-Eingang | Obere RJ45-Buchse | Verbindung zum Waveshare-Controller |
 | EL1018 | Input 1 | 1 | Abschaltzweig OK, aktiv high |
