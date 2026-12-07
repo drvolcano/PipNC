@@ -47,7 +47,8 @@ P4_ASSETS_SANITIZE=1 python3 -m unittest discover -s tests/esp32-p4 -p test_asse
 Erzeugnisse liegen ausschließlich im Buildordner:
 
 - `pipnc_assets.bin`: ein Binärpaket mit Identity und optionalem Gzip pro Textdatei;
-  PNG bleiben Identity. `/` und `/panel.html` teilen dieselben Nutzdaten.
+  PNG bleiben Identity. `/` und `/ipad` teilen die iPad-Oberfläche. `/panel.html`
+  liefert die klassische Oberfläche.
 - `p4_assets_index.h`: kompakter C-Index mit Routen, MIME, Offsets, Längen, ETags.
 - `p4_assets_manifest.json`: SHA-256 jedes Quellfiles und jeder Antwortvariante,
   Gesamthash und optional die ausdrücklich übergebene `--source-revision`.

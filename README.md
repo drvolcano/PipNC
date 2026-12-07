@@ -7,11 +7,15 @@ Weboberfläche über WLAN aus und steuert die Achsen über EtherCAT. Programme
 lassen sich im selben Browser vorbereiten, auf der SD-Karte ablegen und an der
 Maschine ausführen.
 
-Am Controller öffnet `/ipad` die iPad-Ansicht mit Lupus-Logo, einklappbarer
-Seitennavigation und dauerhaft sichtbaren Achspositionen und STOP. In der
-Anzeige kann zwischen Werkstück- und Maschinenkoordinaten gewechselt werden.
-Die klassische Ansicht ist unter `/` erreichbar. Beide Ansichten bieten einen
-Link zum Wechseln und nutzen dieselbe Steuerung.
+Beim ersten Aufruf startet die iPad-Ansicht mit Lupus-Logo, einklappbarer
+Seitennavigation und dauerhaft sichtbaren Achspositionen und STOP. Die Anzeige
+kann zwischen Werkstück- und Maschinenkoordinaten wechseln.
+**Parameter → Oberfläche** bietet die Varianten **iPad**, **Klassisch dunkel**
+und **Klassisch hell**. Der Browser merkt sich die Auswahl. In der iPad-Ansicht
+stehen **Hell**, **Dunkel** und **Auto** zur Verfügung. Auto folgt der
+Systemeinstellung des Geräts.
+
+![Die iPad-Startansicht von VolcanoNC mit XY-Kugel und Z-Handrad](docs/images/volcanonc-ipad-touch.webp)
 
 [Funktionsüberblick](#was-volcanonc-kann) · [Einrichtung](#einrichtung) · [Aufbau](#wie-die-steuerung-aufgebaut-ist) · [Dokumentation](#dokumentation)
 
@@ -33,8 +37,6 @@ Link zum Wechseln und nutzen dieselbe Steuerung.
 | **CARD und TOOL** | Programme auf der SD-Karte laden, speichern und löschen. Werkzeuge und ihre Durchmesser verwalten. |
 | **CORE, CAT und PAR** | Maschinenzustand, EtherCAT-Klemmen und Zykluszeiten einsehen. Achs-, Referenz- und Netzwerkeinstellungen bearbeiten. |
 
-![VolcanoNC MAN mit Maschinenpositionen, Draufsicht und Tasten zum Tippen](docs/images/pipnc-manuell.webp)
-
 ### Von Hand einrichten
 
 MAN zeigt die Werkzeugposition und den Werkstücknullpunkt in der Draufsicht.
@@ -44,7 +46,14 @@ Auf **TOUCH** bewegt die Kugel X und Y, die Fläche daneben Z. Die Kugel kann
 nach dem Loslassen auslaufen. Für diagonale Bewegungen gibt es **XY gleichzeitig**.
 [Bedienung](docs/manual.md) · [Koordinaten und POS](docs/OPERATOR-COORDINATES.md)
 
-![VolcanoNC TOUCH mit virtueller XY-Kugel, Z-Fläche und Achsanzeigen](docs/images/pipnc-touch.webp)
+![VolcanoNC Manuell auf dem iPad mit Maschinentisch, Achstasten und Aktionen](docs/images/volcanonc-ipad-manuell.webp)
+
+<details>
+<summary>Touch im Dunkelmodus</summary>
+
+![Die iPad-Ansicht im Dunkelmodus mit XY-Kugel, Z-Handrad und rotem STOP](docs/images/volcanonc-ipad-dunkel.webp)
+
+</details>
 
 ### Vom Entwurf zum Programmlauf
 
@@ -57,9 +66,9 @@ Beim Fahren lässt sich das Tempo anpassen. Pause bremst kontrolliert ab und
 hält den Auftrag zum Fortsetzen bereit. STOP bricht die Bewegung ab.
 [Unterstützter G-Code](docs/PROGRAMS.md) · [Beispielprogramme](examples/)
 
-![VolcanoNC CODE mit G-Code-Editor und Werkzeugbahn in drei Ansichten](docs/images/pipnc-gcode.webp)
+![VolcanoNC G-Code auf dem iPad mit Editor und der Werkzeugbahn für das Lupus-Logo](docs/images/volcanonc-ipad-gcode.webp)
 
-*Screenshots der ESP32-P4-Weboberfläche mit Beispieldaten.*
+*Screenshots der VolcanoNC-iPad-Ansicht mit Beispieldaten.*
 
 ## Einrichtung
 

@@ -433,3 +433,99 @@ body[data-interface="ipad"] #touch-view #touch-axis-speed-limits { margin-top: -
 @media (prefers-reduced-motion: reduce) {
   body[data-interface="ipad"] #touch-view .touch-xy-option #touch-parallel-xy::after { transition: none; }
 }
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] .ipad-motion-axis {
+  border-color: var(--ipad-line);
+  background: var(--ipad-tint);
+  color: var(--ipad-blue);
+}
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] :is(#manual-view .pip-stage, #touch-view .touch-surface) {
+  border-color: #344b71;
+  background-image: radial-gradient(circle, #7699d44f 1px, transparent 1px), radial-gradient(ellipse at 48% 43%, #1b3153 4%, #152640 63%, #14223a 99%);
+}
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #manual-view .pip-stage {
+  --machine-detail: #7192c4;
+  --machine-bed: #1a2e4d;
+  --machine-outline: #5879a7;
+  --machine-grid: #385175;
+  --machine-rail: #557caf;
+  --machine-gantry: #345681;
+  --machine-gantry-line: #7193c0;
+  --machine-tool-head: #396296;
+  --machine-tool-center: #274c7d;
+  --machine-axis-bg: #293f63;
+  --machine-guide: #5d7ba9;
+  --sensor-inactive: #e0b372;
+  --sensor-unknown: #9caac0;
+}
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #machine-graphic .ipad-table-axes text { fill: var(--ipad-muted); }
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] :is(
+  #manual-view .drive-modes, .ipad-motion-segmented
+) { background: var(--ipad-dark-field); }
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] :is(
+  #manual-view .drive-modes button, .ipad-motion-segmented button
+) { color: var(--ipad-muted); }
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] :is(
+  #manual-view .drive-modes button, .ipad-motion-segmented button
+)[aria-pressed="true"] { background: var(--ipad-tint); box-shadow: none; color: var(--ipad-ink); }
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #manual-view :is(
+  .drive-fields label, .mobile-drive > div > span, .action-grid button
+) { color: var(--ipad-muted); }
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #manual-view .drive-fields input {
+  border-color: var(--ipad-line);
+  background: var(--ipad-dark-field);
+  color: var(--ipad-ink);
+}
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #manual-view .mobile-drive button {
+  border-color: #3a537d;
+  background: var(--ipad-dark-raised);
+  color: var(--ipad-blue);
+}
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #manual-view .mobile-drive button:is(.held, :active:not(:disabled)) {
+  background: var(--ipad-tint);
+  color: var(--ipad-ink);
+}
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #manual-view .action-grid button .icon { color: var(--ipad-blue); }
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #manual-view .action-grid button[aria-pressed="true"] {
+  border-color: #376554;
+  background: #17362f;
+  color: var(--ipad-dark-success);
+}
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #manual-view .action-grid button[aria-pressed="true"] .icon { color: inherit; }
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #touch-view .touch-surface { --ink: #b4cff6; }
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #touch-view .touch-surface.held { border-color: var(--ipad-blue); }
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #touch-view .touch-sphere .outline { stroke: #749ede; filter: drop-shadow(0 10px 12px #080f208f); }
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #touch-view .touch-sphere .ring { stroke: #b0cdf4; stroke-opacity: .31; }
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #touch-view .touch-sphere .axis-stub { stroke: #7295c6; }
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #touch-view :is(.touch-sphere.x-chosen .label-X, .touch-sphere.y-chosen .label-Y, .touch-z.z-chosen .label-Z) { fill: var(--ipad-blue); }
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #touch-view .touch-surface .gain-track { stroke: #496183; }
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #touch-view .touch-surface #touch-gain-value { fill: var(--ipad-blue); }
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #touch-view .touch-z .ipad-wheel-face { stroke: #7195c9; filter: drop-shadow(0 9px 11px #080f208f); }
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #touch-view .touch-z .z-ribs line { stroke: #c5ddff98; }
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #touch-view .touch-z .ipad-wheel-marker { stroke: #b4d2ff; }
+
+html[data-ipad-theme="dark"] #ipad-sphere-fill stop:nth-of-type(1) { stop-color: #9cc3fd; }
+html[data-ipad-theme="dark"] #ipad-sphere-fill stop:nth-of-type(2) { stop-color: #648fcf; }
+html[data-ipad-theme="dark"] #ipad-sphere-fill stop:nth-of-type(3) { stop-color: #426da9; }
+html[data-ipad-theme="dark"] #ipad-sphere-fill stop:nth-of-type(4) { stop-color: #2a4a80; }
+html[data-ipad-theme="dark"] #ipad-sphere-fill stop:nth-of-type(5) { stop-color: #203763; }
+html[data-ipad-theme="dark"] #ipad-wheel-fill stop:nth-of-type(1) { stop-color: #2a4b7e; }
+html[data-ipad-theme="dark"] #ipad-wheel-fill stop:nth-of-type(2) { stop-color: #4b75aa; }
+html[data-ipad-theme="dark"] #ipad-wheel-fill stop:nth-of-type(3) { stop-color: #93b7e6; }
+html[data-ipad-theme="dark"] #ipad-wheel-fill stop:nth-of-type(4) { stop-color: #5b82b7; }
+html[data-ipad-theme="dark"] #ipad-wheel-fill stop:nth-of-type(5) { stop-color: #244475; }
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #touch-view .touch-xy-option #touch-parallel-xy { background: #677c9b; }
+html[data-ipad-theme="dark"] body[data-interface="ipad"] #touch-view .touch-xy-option #touch-parallel-xy:checked { background: var(--ipad-dark-action); }

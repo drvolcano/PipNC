@@ -157,7 +157,7 @@ def build(frontend, source_revision=None, generated=None, version=None):
     source_hash = sha(json.dumps(source_files, sort_keys=True, separators=(',', ':')).encode())
     sources['panel.js'] = sources['panel.js'].replace(GUI_REVISION_TOKEN, source_hash.encode('ascii'), 1)
     entries, payloads, binary = [], {}, bytearray()
-    routes = (('/', 'panel.html+signal-markup.html', 'text/html; charset=utf-8'),
+    routes = (('/', 'ipad/panel.html+panel-shared', 'text/html; charset=utf-8'),
               ('/panel.html', 'panel.html+signal-markup.html', 'text/html; charset=utf-8'),
               ('/ipad', 'ipad/panel.html+panel-shared', 'text/html; charset=utf-8')) + ROUTES
     for route, source, mime in sorted(routes):

@@ -21,7 +21,7 @@ SPEC.loader.exec_module(assets)
 
 # Public URL, source file and content type used by the browser.
 EXPECTED_ROUTES = {
-    ('/', 'panel.html+signal-markup.html', 'text/html; charset=utf-8'),
+    ('/', 'ipad/panel.html+panel-shared', 'text/html; charset=utf-8'),
     ('/controller-page.js', 'pages/settings/controller.js', 'text/javascript; charset=utf-8'),
     ('/core-page.css', 'pages/core/style.css', 'text/css; charset=utf-8'),
     ('/core-page.js', 'pages/core/page.js', 'text/javascript; charset=utf-8'),
@@ -148,9 +148,9 @@ int main(int argc,char **argv) {
         template = (self.frontend / 'panel.html').read_bytes()
         panel = template.replace(assets.TOKEN, (self.frontend / 'signal-markup.html').read_bytes(), 1)
         for item in self.manifest['routes']:
-            if item['route'] in ('/', '/panel.html'):
+            if item['route'] == '/panel.html':
                 expected = panel
-            elif item['route'] == '/ipad':
+            elif item['route'] in ('/', '/ipad'):
                 expected = assets.ipad_panel((self.frontend / 'ipad/panel.html').read_bytes(), panel)
             elif item['route'] == '/panel.js':
                 expected = (self.frontend / 'panel.js').read_bytes().replace(
@@ -186,9 +186,9 @@ int main(int argc,char **argv) {
                 self.assertEqual(self.lookup(path).returncode, 4)
 
     def test_ipad_has_own_shell_and_shared_machine_controls(self):
-        classic = self.lookup('/').stdout.split(b'\n', 5)[-1]
+        classic = self.lookup('/panel.html').stdout.split(b'\n', 5)[-1]
         ipad = self.lookup('/ipad').stdout.split(b'\n', 5)[-1]
-        self.assertIn(b'href="/ipad"', classic)
+        self.assertEqual(self.lookup('/').stdout.split(b'\n', 5)[-1], ipad)
         self.assertIn(b'data-interface="ipad"', ipad)
         self.assertIn(b'href="/ipad-shell.css"', ipad)
         self.assertNotIn(b'__PIPNC_SHARED_', ipad)
@@ -196,6 +196,15 @@ int main(int argc,char **argv) {
                        b'id="settings-form"', b'id="signal-groups"', b'id="stop"'):
             self.assertEqual(classic.count(shared), 1)
             self.assertEqual(ipad.count(shared), 1)
+        for document in (classic, ipad):
+            self.assertIn(b'data-settings-tab="appearance"', document)
+            before, _, detail = document.partition(b'id="settings-group-appearance"')
+            self.assertNotIn(b'data-interface-link=', before)
+            self.assertEqual(document.count(b'data-interface-link='), 3)
+            detail = detail.partition(b'</section>')[0]
+            self.assertIn(b'href="/ipad#settings/appearance" data-interface-link="ipad"', detail)
+            self.assertIn(b'href="/panel.html?theme=classic#settings/appearance" data-interface-link="classic"', detail)
+            self.assertIn(b'href="/panel.html?theme=light#settings/appearance" data-interface-link="light"', detail)
 
     def test_deterministic_pack_and_path_free_manifest(self):
         binary, header, manifest = assets.build(self.frontend, generated=self.generated)

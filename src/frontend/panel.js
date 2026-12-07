@@ -868,29 +868,49 @@ const all = selector => [...document.querySelectorAll(selector)];
 const ipadInterface = document.documentElement.dataset.interface === 'ipad';
 let coordinateSystem = 'work';
 // Appearance belongs to this browser, independently of machine settings or RPCs.
-const appearance=ipadInterface?null:(()=>{
-  const key='pipnc.appearance';let current='pipnc';
-  function apply(value,remember=false){
-    current=value==='system'?'system':'pipnc';
-    if(current==='system')document.documentElement.dataset.theme='system';
-    else delete document.documentElement.dataset.theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content',current==='system'?'#f3f4f6':'#000000');
-    if($('appearance-theme'))$('appearance-theme').value=current;
-    if(remember)try{localStorage.setItem(key,current);}catch{}
-  }
-  try{apply(localStorage.getItem(key));}catch{apply(null);}
-  window.addEventListener('storage',event=>{if(event.key===key||event.key===null)apply(event.newValue);});
-  return {mount(){
-    if($('appearance-theme'))return;
-    const section=document.createElement('section');section.className='appearance-settings';section.setAttribute('aria-label','Darstellung');
-    const label=document.createElement('label');label.className='appearance-choice';label.textContent='Oberfläche';
-    const choice=document.createElement('select');choice.id='appearance-theme';choice.setAttribute('aria-label','Oberfläche');
-    choice.add(new Option('PipNC · Grün / Schwarz','pipnc'));choice.add(new Option('System · Hell','system'));choice.value=current;
-    choice.onchange=()=>apply(choice.value,true);label.append(choice);
-    const note=document.createElement('small');note.textContent='Darstellung für diesen Browser.';
-    section.append(label,note);$('settings-view').prepend(section);
-  }};
-})();
+const interfacePreference='volcanonc.interface';
+const ipadColorPreference='volcanonc.ipad.color-scheme';
+const classicColorPreference='pipnc.appearance';
+const pageOptions=new URLSearchParams(location.search);
+function appearancePreference(key){try{return localStorage.getItem(key);}catch{return null;}}
+function rememberAppearance(key,value){try{localStorage.setItem(key,value);}catch{}}
+function applyClassicTheme(view,remember=false){
+  const light=view==='light';
+  if(light)document.documentElement.dataset.theme='system';
+  else delete document.documentElement.dataset.theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',light?'#f3f4f6':'#000000');
+  if(remember)rememberAppearance(classicColorPreference,light?'system':'pipnc');
+}
+const systemColorScheme=ipadInterface?window.matchMedia('(prefers-color-scheme: dark)'):null;
+const savedColor=appearancePreference(ipadColorPreference);
+let ipadColor=['light','dark','auto'].includes(savedColor)?savedColor:'auto';
+function applyIpadColor(){
+  const dark=ipadColor==='dark'||(ipadColor==='auto'&&systemColorScheme.matches);
+  document.documentElement.dataset.ipadTheme=dark?'dark':'light';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?'#0d1523':'#eaf0f9');
+  for(const button of all('[data-ipad-color]'))button.setAttribute('aria-pressed',String(button.dataset.ipadColor===ipadColor));
+}
+if(ipadInterface){
+  applyIpadColor();
+  systemColorScheme.addEventListener('change',applyIpadColor);
+}else{
+  const theme=pageOptions.get('theme');
+  if(theme==='classic'||theme==='light')applyClassicTheme(theme,true);
+  else applyClassicTheme(appearancePreference(classicColorPreference)==='system'?'light':'classic');
+}
+function currentInterface(){
+  return ipadInterface?'ipad':document.documentElement.dataset.theme==='system'?'light':'classic';
+}
+function openPreferredInterface(){
+  if(location.pathname!=='/'||location.hash)return false;
+  const view=appearancePreference(interfacePreference);
+  if(view!=='classic'&&view!=='light')return false;
+  const destination=new URL('/panel.html',location.href);
+  destination.search=location.search;
+  destination.searchParams.set('theme',view);
+  location.replace(destination);
+  return true;
+}
 window.PipNcTouch?.mount();
 const pageNames=['manual',...($('touch-view')?['touch']:[]),'memory','programs','gcode','files','tools','diagnostic','core','settings','help'];
 let socket, state = null, commandId = 0, lastStateAt = 0;
@@ -904,8 +924,8 @@ let controllerEpoch=null;
 let uiReloadRequired=false;
 const queries=new Map();
 const httpCommands=new Map();
-const observerOnly=new URLSearchParams(location.search).get('observe')==='1';
-if(observerOnly)for(const link of all('a[data-interface-link]'))link.search='?observe=1';
+const observerOnly=pageOptions.get('observe')==='1';
+const appearanceRoute='settings/appearance';
 const pending = new Map();
 function createDiagnosticViews({send}){
   let current=null,serial=0;
@@ -2204,6 +2224,8 @@ all("[data-action]").forEach(b => b.onclick = () => {
   else command(b.dataset.action);
 });
 function setView(page) {
+  const openAppearance=page===appearanceRoute;
+  if(openAppearance)page='settings';
   if(!pageNames.includes(page))page='manual';
   window.PipNcTouch?.end();endJog();if(page!==activePage)window.scrollTo(0,0);activePage=page;$('panel').dataset.view=page;
   for(const name of pageNames)$(name+'-view').hidden=name!==page;
@@ -2212,9 +2234,9 @@ function setView(page) {
   syncDiagnosticView();
   if(state?.controller?.ui_version>=7)window.PipNcPrograms?.updateState(state,{details:diagnosticViewMatches('code')});
   window.PipNcPrograms?.viewChanged(page);
-  history.replaceState(null,'','#'+page);
+  history.replaceState(null,'','#'+(openAppearance?appearanceRoute:page));
   if(page==='manual')stateDisplay.requestPaint();
-  if(page==='settings')window.PipNcSettings?.open();
+  if(page==='settings')window.PipNcSettings?.open(openAppearance?'appearance':null);
   if(page==='tools')window.PipNcTools?.open();
   if(page==='help')window.PipNcHelp?.init();
   renderStatus();controls();
@@ -2387,11 +2409,43 @@ setInterval(() => {
   }
 }, 200);
 function initializePages(){
+  if(openPreferredInterface())return;
   window.PipNcTouch?.init({command,endJog,motionIntent,motionLimit:info=>recordMotionLimit(info,true),changed:()=>controls(),status:notice=>{touchStatus=notice;renderStatus();},error:showError,connectionFresh:isFresh,transportReady:()=>isFresh()&&socket.bufferedAmount===0});
-  appearance?.mount();
+  const interfaceLinks=all('a[data-interface-link]');
+  const markInterface=()=>{
+    for(const link of interfaceLinks){
+      if(link.dataset.interfaceLink===currentInterface())link.setAttribute('aria-current','true');
+      else link.removeAttribute('aria-current');
+    }
+  };
+  markInterface();
+  for(const link of interfaceLinks){
+    if(observerOnly){
+      const target=new URL(link.href);target.searchParams.set('observe','1');link.href=target.href;
+    }
+    link.addEventListener('click',event=>{
+      const view=link.dataset.interfaceLink,current=currentInterface();
+      const changesLayout=(view==='ipad')!==ipadInterface;
+      if(changesLayout&&hasGuiDrafts()&&!window.confirm('Lokale Entwürfe können beim Wechsel der Oberfläche verloren gehen. Ansicht wechseln?')){
+        event.preventDefault();return;
+      }
+      rememberAppearance(interfacePreference,view);
+      if(changesLayout)return;
+      event.preventDefault();
+      if(view!==current){applyClassicTheme(view,true);history.replaceState(null,'',link.href);markInterface();}
+    });
+  }
+  if(ipadInterface){
+    $('ipad-color-preference').hidden=false;
+    for(const button of all('[data-ipad-color]'))button.onclick=()=>{
+      ipadColor=button.dataset.ipadColor;rememberAppearance(ipadColorPreference,ipadColor);applyIpadColor();
+    };
+  }
   window.PipNcMemory?.init({command,formatPosition:numberText});
   mountDiagnostics();window.PipNcEthercat?.mount();window.PipNcCore?.mount();
-  window.PipNcSettings?.init({request});
+  window.PipNcSettings?.init({request,onGroupChange:group=>{
+    history.replaceState(null,'','#'+(group==='appearance'?appearanceRoute:'settings'));
+  }});
   window.PipNcMaintenance?.init({request,command,status:notice=>{if(notice?.text)showError(notice.text);}});
   window.PipNcPrograms?.init({request,onNavigate:setView,onStatus:updateProgramStatus});
   window.PipNcControlGate.mount({command,granted:()=>{statusError=null;renderStatus();},changed:()=>controls(),endManual:()=>{window.PipNcTouch?.end(false);endJog();}});

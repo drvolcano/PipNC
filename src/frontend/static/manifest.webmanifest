@@ -3,7 +3,7 @@
   "name": "PipNc",
   "short_name": "PipNc",
   "lang": "de",
-  "start_url": "/",
+  "start_url": "/panel.html",
   "scope": "/",
   "display": "standalone",
   "background_color": "#000000",

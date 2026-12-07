@@ -22,7 +22,7 @@
 <!-- /shared:symbols -->
 <div class="machine-header">
 <header class="topbar" aria-label="Maschinenstatus"><div class="status-brand"><span>PipNC<span id="build"></span></span></div>
-<span class="connection" id="mode" data-connection="offline">Offline</span><span id="latency" class="sr-only"></span><span id="message" role="status" aria-live="polite"></span><a class="interface-link" href="/ipad" data-interface-link>iPad-Ansicht</a></header>
+<span class="connection" id="mode" data-connection="offline">Offline</span><span id="latency" class="sr-only"></span><span id="message" role="status" aria-live="polite"></span></header>
 <div class="readout-strip"><section class="position-band" aria-labelledby="position-title"><div class="card-head"><h2 id="position-title">Positionen</h2><span id="reference-label" class="minor">Referenz fehlt · mm</span></div><div class="coordinates">
 <div class="coord"><span id="axis-X" class="axis-label" data-readout-axis="X">X<small class="axis-zero-source" hidden></small></span><output id="rel-X" class="relative">—</output><span id="travel-X" class="axis-travel" aria-hidden="true" hidden><i class="travel-allowed"></i><i class="travel-min" hidden></i><i class="travel-max" hidden></i><i class="travel-position"></i></span></div>
 <div class="coord"><span id="axis-Y" class="axis-label" data-readout-axis="Y">Y<small class="axis-zero-source" hidden></small></span><output id="rel-Y" class="relative">—</output><span id="travel-Y" class="axis-travel" aria-hidden="true" hidden><i class="travel-allowed"></i><i class="travel-min" hidden></i><i class="travel-max" hidden></i><i class="travel-position"></i></span></div>
@@ -65,6 +65,7 @@
 <button type="button" data-settings-tab="positions" class="page-nav-row" aria-controls="settings-group-positions"><span><strong>Positionen</strong><small>Parken und Werkzeugwechsel</small></span></button>
 <button type="button" data-settings-tab="touch" class="page-nav-row" aria-controls="settings-group-touch"><span><strong>Touch</strong><small>Bewegung und Nachlauf</small></span></button>
 <button type="button" id="settings-network-tab" data-settings-tab="network" class="page-nav-row" aria-controls="settings-group-network" hidden><span><strong>Netzwerk</strong><small>Hostname und WLAN</small></span></button>
+<button type="button" id="settings-appearance-tab" data-settings-tab="appearance" class="page-nav-row" aria-controls="settings-group-appearance"><span><strong>Oberfläche</strong><small>iPad oder klassisch</small></span></button>
 </div>
 </nav>
 <section class="page-detail" aria-labelledby="settings-detail-title">
@@ -82,6 +83,21 @@
 </fieldset>
 <div class="page-toolbar settings-footer"><span id="network-status" role="status" aria-live="polite"></span><div class="button-row"><button id="network-load" type="button">Neu laden</button><button id="network-save" type="submit" disabled>Speichern</button></div></div>
 </form>
+<section id="settings-group-appearance" class="appearance-settings" aria-labelledby="settings-detail-title" hidden>
+<div class="interface-choices" role="group" aria-label="Ansicht">
+<a href="/ipad#settings/appearance" data-interface-link="ipad">iPad</a>
+<a href="/panel.html?theme=classic#settings/appearance" data-interface-link="classic">Klassisch dunkel</a>
+<a href="/panel.html?theme=light#settings/appearance" data-interface-link="light">Klassisch hell</a>
+</div>
+<div id="ipad-color-preference" hidden>
+<span id="ipad-color-label">Farbschema</span>
+<div class="interface-choices" role="group" aria-labelledby="ipad-color-label">
+<button type="button" data-ipad-color="light" aria-pressed="false">Hell</button>
+<button type="button" data-ipad-color="dark" aria-pressed="false">Dunkel</button>
+<button type="button" data-ipad-color="auto" aria-pressed="true">Auto</button>
+</div>
+</div>
+</section>
 </section>
 </div>
 </section>

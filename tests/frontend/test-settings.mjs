@@ -43,14 +43,16 @@ const settle=async()=>{for(let i=0;i<4;i++)await Promise.resolve();};
 async function harness(data,handler,connection={connected:true,canSave:true,controllerId:'ethercat'}){
   const ids=Object.fromEntries(['settings-fields','settings-feedback','settings-save','settings-revert','settings-reload','settings-status','settings-form','settings-navigation-layout','settings-detail-title','settings-back','settings-machine-toolbar','settings-group-network','settings-network-tab','network-fields','network-hostname','network-mode','network-ssid','network-password','network-replace-password','network-password-row','network-load','network-save','network-status'].map(id=>[id,new Element()]));
   ids['settings-navigation-layout'].dataset.detailOpen='false';
-  const tabs=['axes','homing','probing','positions','touch','network'].map((tab,i)=>{const node=new Element('button');node.dataset.settingsTab=tab;const label=new Element('strong');label.textContent=['Achsen','Referenz','Antasten','Positionen','Touch','Netzwerk'][i];node.append(label);return node;});
-  const calls=[];
+  ids['settings-group-appearance']=new Element();ids['settings-group-appearance'].hidden=true;
+  const tabs=['axes','homing','probing','positions','touch','network','appearance'].map((tab,i)=>{const node=new Element('button');node.dataset.settingsTab=tab;const label=new Element('strong');label.textContent=['Achsen','Referenz','Antasten','Positionen','Touch','Netzwerk','Oberfläche'][i];node.append(label);return node;});
+  ids['settings-appearance-tab']=tabs.at(-1);
+  const calls=[],groups=[];
   const context=createContext({window:{},document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag),querySelectorAll:()=>tabs},Option:function(text,value){const o=new Element('option');o.textContent=text;o.value=value;return o;}});
   runInContext(source,context);const ui=context.window.PipNcSettings;
-  ui.init({request:async(action,fields)=>{calls.push({action,fields:fields&&JSON.parse(JSON.stringify(fields))});return handler?handler(action,fields):structuredClone(data);}});
+  ui.init({onGroupChange:group=>groups.push(group),request:async(action,fields)=>{calls.push({action,fields:fields&&JSON.parse(JSON.stringify(fields))});return handler?handler(action,fields):structuredClone(data);}});
   ui.update(connection);ui.open();await settle();
   const input=path=>ids['settings-fields'].querySelector(`[data-path="${path}"]`);
-  return {ui,ids,calls,input,tabs,edit(path,value){const node=input(path);assert.ok(node,path);node.value=value;node.handlers.get('input')();},save:()=>ids['settings-form'].onsubmit({preventDefault(){}})};
+  return {ui,ids,calls,groups,input,tabs,edit(path,value){const node=input(path);assert.ok(node,path);node.value=value;node.handlers.get('input')();},save:()=>ids['settings-form'].onsubmit({preventDefault(){}})};
 }
 
 test('first PAR read waits for the confirmed current page without consuming its single attempt',async()=>{
@@ -264,6 +266,24 @@ test('PAR navigation selects one detail and retains exact drafts across mobile B
   select('homing');await h.save();
   assert.equal(h.calls.length,2);assert.equal(h.calls[1].action,'settings_save');assert.equal(h.calls[1].fields.values.axis_max_speed.Z,21.12345);
   assert.equal(h.calls[1].fields.revision,original.revision);assert.equal(h.input('axis_max_speed.Z').value,'21.12345');
+});
+test('the appearance detail opens offline and needs no machine read after reconnect',async()=>{
+  const h=await harness(record(true),null,{connected:false,canSave:false,page:'settings'});
+  h.ui.open('appearance');
+  assert.equal(h.groups.at(-1),'appearance');
+  assert.equal(h.ids['settings-detail-title'].textContent,'Oberfläche');
+  assert.equal(h.ids['settings-group-appearance'].hidden,false);
+  assert.equal(h.ids['settings-form'].hidden,true);
+  assert.equal(h.ids['settings-group-network'].hidden,true);
+  assert.equal(h.ids['settings-machine-toolbar'].hidden,true);
+  h.ui.update({connected:true,canSave:true,page:'settings',readReady:true});
+  await settle();assert.equal(h.calls.length,0);
+  h.tabs[0].onclick();
+  await settle();assert.deepEqual(h.calls.map(call=>call.action),['settings_read']);
+  h.edit('axis_max_speed.X','21,1250');
+  h.ids['settings-appearance-tab'].onclick();h.tabs[0].onclick();
+  assert.equal(h.input('axis_max_speed.X').value,'21,1250');
+  assert.equal(h.ui.hasChanges(),true);
 });
 test('PAR navigation and Back preserve read-only and stale-revision save guards',async()=>{
   const h=await harness(record(true));h.ui.update({connected:true,canSave:false,controllerId:'ethercat',page:'settings',changeToken:'one'});

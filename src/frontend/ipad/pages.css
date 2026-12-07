@@ -1025,3 +1025,119 @@ body[data-interface="ipad"] .cat-on .cat-value {
     grid-template-columns: repeat(3, 184px);
   }
 }
+
+/* Secondary instruments follow the iPad palette without changing classic pages. */
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body {
+  --ipad-selection-edge: #496585;
+  --ipad-plot-grid: #283a54;
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body button {
+  border-color: var(--ipad-line);
+  background: var(--ipad-dark-raised);
+  color: var(--ipad-ink);
+  box-shadow: none;
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body button:not(:disabled):is(:hover, :active, .selected, [aria-pressed="true"]) {
+  border-color: var(--ipad-selection-edge);
+  background: var(--ipad-tint);
+  color: var(--ipad-blue);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body button:disabled {
+  border-color: var(--ipad-line);
+  background: var(--ipad-dark-field);
+  color: var(--ipad-muted);
+  opacity: .76;
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(#cycle-generate, #settings-save, #network-save, #gcode-sd-open, #tools-save, #tool-use):not(:disabled) {
+  color: #fff;
+  background: var(--ipad-dark-action);
+  border-color: var(--ipad-dark-action);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(#gcode-sd-delete, #gcode-sd-confirm-delete, #tool-remove):not(:disabled) {
+  color: var(--ipad-dark-danger);
+  background: #422631;
+  border-color: #78454e;
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(input:not([type="checkbox"]), select) {
+  border-color: var(--ipad-line);
+  background: var(--ipad-dark-field);
+  color: var(--ipad-ink);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(input, select):disabled {
+  color: var(--ipad-muted);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body input.dirty {
+  border-color: var(--ipad-dark-warning);
+  background: #3a2f26;
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.settings-derived, .tool-effective output, .execution-readout, .program-runtime, .help-command strong) {
+  color: var(--ipad-ink);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.page-nav-row small, .help-article, .help-command code, .gcode-sd-row small) {
+  color: var(--ipad-muted);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.settings-block, .help-entry, .settings-block label, .help-command) {
+  border-color: var(--ipad-line);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.ipad-slot-picker, .tool-list-item, .page-nav-row, #files-view .gcode-sd-row):not([aria-current="true"], [aria-pressed="true"], .selected, :hover) {
+  background: var(--ipad-card);
+  border-color: transparent transparent var(--ipad-line);
+  color: var(--ipad-ink);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.settings-navigation, .help-layout > .page-navigation) .page-nav-row[aria-current="true"],
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body #memory-view .mem-pick[aria-pressed="true"] {
+  background: var(--ipad-tint);
+  border-color: var(--ipad-selection-edge);
+  color: var(--ipad-blue);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.ipad-page-segmented, .program-presets, .program-mode, .cat-categories) {
+  background: var(--ipad-dark-field);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.ipad-page-segmented, .program-presets, .program-mode, .cat-categories) button:not([aria-pressed="true"], .selected, :hover) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ipad-muted);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body #memory-view .mem-pick,
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.gcode-line-details, .gcode-line-details > summary, .gcode-line-hint, .gcode-line-candidate, #gcode-document-label, .tool-fields, .tool-empty, .tool-footer, .core-connection, .help-example, .help-command code, .cat-raw) {
+  border-color: var(--ipad-line);
+  background: var(--ipad-dark-raised);
+  color: var(--ipad-ink);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.ipad-slot-letter, .ipad-card-link, #settings-view .page-back, #help-view .page-back) {
+  border-color: var(--ipad-line);
+  background: var(--ipad-tint);
+  color: var(--ipad-blue);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(#cycle-sketch, .program-preview) {
+  border-color: var(--ipad-line);
+  background-color: var(--ipad-dark-field);
+  background-image: radial-gradient(circle, var(--ipad-plot-grid) 0.6px, transparent 0.7px);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.program-preview svg .preview-rapid, .program-preview svg .execution-done, .program-preview svg .execution-future-rapid) { stroke: var(--ipad-muted); }
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body .preview-legend .legend-rapid::before { border-color: var(--ipad-muted); }
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.cat-value, .gcode-line-details h3) { color: var(--ipad-ink); }
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.tool-list-item b, .cat-card-head .cat-position) { color: var(--ipad-blue); }
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.cat-on .cat-value, .tool-list-item .tool-selection-marker, .core-conditions td.core-condition-one) { color: var(--ipad-dark-success); }
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(#settings-view .unsaved-warning, #tools-view .unsaved-warning, .gcode-line-hint, .help-command) { color: var(--ipad-dark-warning); }
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body .core-conditions td.core-condition-zero { color: var(--ipad-dark-danger); }

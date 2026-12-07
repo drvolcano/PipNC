@@ -1,6 +1,6 @@
 "use strict";
 window.PipNcSettings=(()=>{
-  let rpc, loaded=false, loading=false, attempted=false, opened=false, saving=false, dirty=false;
+  let rpc, groupChanged, loaded=false, loading=false, attempted=false, opened=false, saving=false, dirty=false;
   let record=null, connection={connected:false,canSave:false}, activeGroup='axes', network=null;
   let staleDraft=false,requestGeneration=0,changeToken=null,refreshPending=false,readError=null,feedbackError=false;
   let draftGeneration=0,connectionGeneration=0,saveSequence=0,pendingSave=null,saveReceipt=null;
@@ -21,6 +21,7 @@ window.PipNcSettings=(()=>{
   }
   const supported=path=>!explicitSchema()||record.supported_paths.includes(path);
   const networkSelected=()=>activeGroup==='network';
+  const machineSelected=()=>!networkSelected()&&activeGroup!=='appearance';
   function updateNetwork(){
     const tab=el('settings-network-tab');
     if(tab&&connection.nativePolicy)tab.hidden=false;
@@ -37,12 +38,13 @@ window.PipNcSettings=(()=>{
     root().querySelectorAll('[data-group]').forEach(g=>g.hidden=g.dataset.group!==activeGroup);
     el('settings-detail-title').textContent=button.querySelector('strong').textContent;
     if(open)el('settings-navigation-layout').dataset.detailOpen='true';
-    el('settings-form').hidden=networkSelected();
-    const panel=el('settings-group-network'),toolbar=el('settings-machine-toolbar');
-    if(panel)panel.hidden=!networkSelected();
-    if(toolbar)toolbar.hidden=networkSelected();
+    el('settings-form').hidden=!machineSelected();
+    el('settings-machine-toolbar').hidden=!machineSelected();
+    el('settings-group-network').hidden=!networkSelected();
+    el('settings-group-appearance').hidden=activeGroup!=='appearance';
     updateNetwork();
-    if(!networkSelected()&&(!attempted||refreshPending))load();
+    groupChanged?.(activeGroup);
+    if(!attempted||refreshPending)load();
   }
   function fixedNativeParameter(path){
     if(explicitSchema())return !supported(path)||record.readonly_paths?.includes(path);
@@ -117,7 +119,7 @@ window.PipNcSettings=(()=>{
     if(loaded&&!dirty&&!saving&&!loading&&!feedbackError)feedback(saveReceipt?.revision===record?.revision?savedText():canEdit()?'': 'Nur Anzeige · Speichern erfordert Bedienhoheit, Stillstand und ausgeschaltete Ausgänge.');
   }
   async function load(){
-    if(networkSelected()||!canRead()||loading||saving||dirty||staleDraft)return;refreshPending=false;loading=true;attempted=true;const generation=++requestGeneration,draft=draftGeneration;updateButtons();
+    if(!machineSelected()||!canRead()||loading||saving||dirty||staleDraft)return;refreshPending=false;loading=true;attempted=true;const generation=++requestGeneration,draft=draftGeneration;updateButtons();
     try{const next=await rpc('settings_read');if(generation!==requestGeneration||draft!==draftGeneration||dirty)return;record=next;loaded=true;dirty=false;readError=null;if(saveReceipt?.revision!==record.revision)saveReceipt=null;render();feedback(saveReceipt?savedText():'');}
     catch(error){if(generation===requestGeneration){readError=error.message||'Parameter konnten nicht geladen werden.';feedback(readError,true);}}
     finally{if(generation===requestGeneration){loading=false;updateButtons();if(refreshPending&&!dirty&&(connection.page===undefined||connection.page==='settings'))load();}}
@@ -154,8 +156,8 @@ window.PipNcSettings=(()=>{
     finally{if(pendingSave===operation){pendingSave=null;saving=false;updateButtons();}}
   }
   return {
-    init({request}){
-      rpc=request;
+    init({request,onGroupChange}){
+      rpc=request;groupChanged=onGroupChange;
       network=mountNetworkSettings(request);
       el('settings-reload').onclick=()=>{if(dirty){feedback('Zuerst Änderungen speichern oder verwerfen.');return;}load();};
       el('settings-revert').onclick=()=>{draftGeneration++;saveReceipt=null;dirty=false;if(staleDraft){staleDraft=false;record=null;root().replaceChildren();load();}else{render();feedback('Änderungen verworfen.');}};
@@ -167,7 +169,12 @@ window.PipNcSettings=(()=>{
         document.querySelectorAll('[data-settings-tab]').forEach(button=>{if(button.dataset.settingsTab===activeGroup)button.focus();});
       };
     },
-    open(){opened=true;updateNetwork();if(canRead()&&!loading&&!staleDraft&&!dirty)load();},
+    open(group){
+      opened=true;
+      if(group==='appearance'){selectGroup(el('settings-appearance-tab'));return;}
+      groupChanged?.(activeGroup);
+      updateNetwork();load();
+    },
     update(next){
       const reconnect=!connection.connected&&next.connected;if(connection.connected&&!next.connected)connectionGeneration++;connection=next;
       if(typeof next.changeToken==='string'&&next.changeToken!==changeToken){

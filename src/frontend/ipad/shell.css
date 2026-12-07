@@ -177,8 +177,7 @@ body[data-interface="ipad"] .ipad-navigation .nav-button[aria-current="page"] {
 .ipad-sidebar-footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  justify-content: flex-end;
   margin-top: auto;
   padding: 12px 2px 0;
   color: #516984;
@@ -186,15 +185,6 @@ body[data-interface="ipad"] .ipad-navigation .nav-button[aria-current="page"] {
   font-weight: 650;
 }
 
-.ipad-sidebar-footer a {
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 8px;
-  border-radius: 9px;
-  color: #42638b;
-  text-decoration: none;
-}
 .ipad-sidebar-footer #build { font-variant-numeric: tabular-nums; white-space: nowrap; padding-right: 3px; }
 .ipad-sidebar-backdrop { display: none; }
 .ipad-workspace { min-width: 0; }
@@ -568,8 +558,7 @@ body[data-interface="ipad"] .ipad-navigation .nav-button[aria-current="page"] {
 body[data-interface="ipad"] .program-start-rejection { border-radius: 16px; }
 
 @media (hover: hover) {
-  body[data-interface="ipad"] .ipad-navigation .nav-button:not([aria-current="page"]):hover,
-  .ipad-sidebar-footer a:hover { background: #e0eafa; }
+  body[data-interface="ipad"] .ipad-navigation .nav-button:not([aria-current="page"]):hover { background: #e0eafa; }
   #panel .ipad-sidebar-toggle:hover,
   #panel.ipad-shell #fullscreen:hover { background: #f2f6ff; }
   #panel.ipad-shell .shell-stop:hover:not(:disabled) { background: #a92926; }
@@ -655,4 +644,143 @@ body[data-interface="ipad"] .program-start-rejection { border-radius: 16px; }
   #panel.ipad-shell .control-shell .shell-stop,
   #panel.ipad-shell .ipad-command-actions > .shell-stop { width: 56px; }
   #panel.ipad-shell .shell-stop::before { display: none; }
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1523;
+  --ipad-card: #151f30;
+  --ipad-line: #34445e;
+  --ipad-blue: #8eb6ff;
+  --ipad-tint: #263a60;
+  --ipad-ink: #edf3ff;
+  --ipad-muted: #a3b4cd;
+  --ipad-shadow: 0 2px 6px #00000028;
+  --ipad-dark-raised: #1b2940;
+  --ipad-dark-field: #0f1929;
+  --ipad-dark-action: #3168dd;
+  --ipad-dark-success: #8cdcb6;
+  --ipad-dark-warning: #f4c578;
+  --ipad-dark-danger: #ff9e99;
+  --green: var(--ipad-blue);
+  --dim: var(--ipad-muted);
+  --faint: var(--ipad-line);
+  --control: var(--ipad-dark-raised);
+  --amber: var(--ipad-dark-warning);
+  --red: var(--ipad-dark-danger);
+  --checkbox-green: var(--ipad-ink);
+  --checkbox-dim: var(--ipad-muted);
+  --checkbox-surface: var(--ipad-dark-field);
+  background: var(--bg);
+}
+
+html[data-ipad-theme="dark"] .ipad-sidebar {
+  border-color: var(--ipad-line);
+  background: linear-gradient(160deg, #17253a, #111b2b 82%);
+}
+
+html[data-ipad-theme="dark"] :is(.ipad-nav-group > p, .ipad-sidebar-footer, .ipad-page-header p) {
+  color: var(--ipad-muted);
+}
+
+html[data-ipad-theme="dark"] body[data-interface="ipad"] .ipad-navigation .nav-button { color: var(--ipad-ink); }
+html[data-ipad-theme="dark"] .ipad-navigation .nav-icon { color: var(--ipad-blue); }
+html[data-ipad-theme="dark"] body[data-interface="ipad"] .ipad-navigation .nav-button[aria-current="page"] {
+  border-color: #3a537d;
+  background: var(--ipad-tint);
+  color: var(--ipad-ink);
+}
+html[data-ipad-theme="dark"] .ipad-navigation .nav-button[aria-current="page"] .nav-icon { color: #b6d2ff; }
+html[data-ipad-theme="dark"] #panel.ipad-sidebar-open .ipad-sidebar-backdrop { background: #070d18ac; }
+
+html[data-ipad-theme="dark"] #panel.ipad-shell .machine-header {
+  background: #0d1523f5;
+  box-shadow: 0 10px 12px #0d1523eb;
+  --status-bg: var(--ipad-dark-raised);
+  --status-color: var(--ipad-ink);
+  --status-warning-bg: #352b1e;
+  --status-warning-border: #6b522e;
+  --status-fault-bg: #39232b;
+  --status-fault-color: var(--ipad-dark-danger);
+  --status-fault-border: #744751;
+}
+
+html[data-ipad-theme="dark"] #panel.ipad-shell .ipad-commandbar {
+  border-color: var(--ipad-line);
+  background: #111b2b;
+}
+
+html[data-ipad-theme="dark"] #panel :is(.ipad-sidebar-toggle, #fullscreen) {
+  border-color: var(--ipad-line);
+  background: var(--ipad-dark-raised);
+  color: var(--ipad-blue);
+}
+
+html[data-ipad-theme="dark"] #panel .ipad-command-status #mode {
+  background: var(--ipad-dark-raised);
+  color: var(--ipad-muted);
+}
+html[data-ipad-theme="dark"] #panel .ipad-command-status #mode[data-connection="online"] { background: #17362f; color: var(--ipad-dark-success); }
+html[data-ipad-theme="dark"] #panel .ipad-command-status #mode[data-connection="stale"] { background: var(--status-fault-bg); color: var(--status-fault-color); }
+html[data-ipad-theme="dark"] #panel .ipad-command-status #message { color: var(--ipad-ink); }
+html[data-ipad-theme="dark"] #panel .ipad-command-status #message[data-level="active"] { color: var(--ipad-blue); }
+html[data-ipad-theme="dark"] #panel .ipad-command-status #message[data-level="warning"] { color: var(--ipad-dark-warning); }
+html[data-ipad-theme="dark"] #panel .ipad-command-status #message:is([data-level="critical"], [data-level="error"], .motion-limit) { color: var(--ipad-dark-danger); }
+
+html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .program-shell .tile:has(button:disabled) { color: var(--ipad-muted); }
+html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .program-shell .tile:has(button:not(:disabled)) { color: var(--ipad-blue); }
+html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .program-shell .tile button,
+html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell:is([data-state="ready"], [data-state="fault"]) :is(.shell-home, .control-lock) {
+  border-color: var(--ipad-line);
+  background: var(--ipad-dark-raised);
+}
+html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .program-shell .tile button:disabled,
+html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell :is(.shell-home, .control-lock):disabled {
+  background: var(--ipad-dark-field);
+  color: var(--ipad-muted);
+}
+html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .control-lock:not(:disabled) {
+  border-color: #376554;
+  background: #17362f;
+  color: var(--ipad-dark-success);
+}
+html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell #claim.confirm-slider {
+  border-color: #3a537d;
+  background: var(--ipad-tint);
+  --slider-color: var(--ipad-dark-action);
+}
+html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .confirm-caption { color: #c5d9fa; }
+html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .control-recover { border-color: var(--status-warning-border); background: var(--status-warning-bg); color: var(--ipad-dark-warning); }
+html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .control-recover:disabled { opacity: .65; }
+html[data-ipad-theme="dark"] #panel.ipad-shell .shell-stop:disabled {
+  border-color: var(--status-fault-border);
+  background: var(--status-fault-bg);
+  color: var(--status-fault-color);
+}
+
+html[data-ipad-theme="dark"] #panel.ipad-shell .position-band {
+  border-color: var(--ipad-line);
+  background: var(--ipad-card);
+}
+html[data-ipad-theme="dark"] #panel .ipad-coordinate-mode h2 { color: var(--ipad-muted); }
+html[data-ipad-theme="dark"] .ipad-coordinate-segment { background: var(--ipad-dark-field); }
+html[data-ipad-theme="dark"] #panel .ipad-coordinate-segment button { color: var(--ipad-muted); }
+html[data-ipad-theme="dark"] #panel .ipad-coordinate-segment button[aria-pressed="true"] { background: var(--ipad-tint); color: var(--ipad-ink); box-shadow: none; }
+html[data-ipad-theme="dark"] #panel.ipad-shell .coord { border-color: var(--ipad-line); }
+html[data-ipad-theme="dark"] #panel.ipad-shell .coord.homing-active::before { border-color: var(--ipad-dark-warning); }
+html[data-ipad-theme="dark"] #panel.ipad-shell .axis-label {
+  background: var(--ipad-tint);
+  color: #a2c3ff;
+}
+html[data-ipad-theme="dark"] #panel.ipad-shell #axis-Y { background: #223b38; color: #9bddbc; }
+html[data-ipad-theme="dark"] #panel.ipad-shell #axis-Z { background: #342d49; color: #d3b9f4; }
+html[data-ipad-theme="dark"] #panel.ipad-shell .relative.unreferenced { color: var(--ipad-muted); }
+html[data-ipad-theme="dark"] #panel.ipad-shell #reference-label { color: var(--ipad-dark-warning); }
+html[data-ipad-theme="dark"] #panel.ipad-shell #reference-label[data-reference="true"] { color: var(--ipad-dark-success); }
+html[data-ipad-theme="dark"] #panel.ipad-shell #reload-gui { background: var(--ipad-tint); color: var(--ipad-ink); }
+
+@media (hover: hover) {
+  html[data-ipad-theme="dark"] body[data-interface="ipad"] .ipad-navigation .nav-button:not([aria-current="page"]):hover,
+  html[data-ipad-theme="dark"] #panel :is(.ipad-sidebar-toggle, #fullscreen):hover { background: var(--ipad-tint); }
+  html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .control-recover:hover:not(:disabled) { background: #493921; }
 }
