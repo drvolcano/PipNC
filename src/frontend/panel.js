@@ -865,8 +865,10 @@ window.PipNcCommitReceipt=(()=>{
 const $ = id => document.getElementById(id);
 const pipncGuiRevision='__PIPNC_GUI_REVISION__';
 const all = selector => [...document.querySelectorAll(selector)];
+const ipadInterface = document.documentElement.dataset.interface === 'ipad';
+let coordinateSystem = 'work';
 // Appearance belongs to this browser, independently of machine settings or RPCs.
-const appearance=(()=>{
+const appearance=ipadInterface?null:(()=>{
   const key='pipnc.appearance';let current='pipnc';
   function apply(value,remember=false){
     current=value==='system'?'system':'pipnc';
@@ -903,6 +905,7 @@ let uiReloadRequired=false;
 const queries=new Map();
 const httpCommands=new Map();
 const observerOnly=new URLSearchParams(location.search).get('observe')==='1';
+if(observerOnly)for(const link of all('a[data-interface-link]'))link.search='?observe=1';
 const pending = new Map();
 function createDiagnosticViews({send}){
   let current=null,serial=0;
@@ -1139,28 +1142,32 @@ function renderPositions() {
   if(stateDisplay.syncing())return;
   const fresh=isFresh()&&state?.hardware_connected!==false;
   const homingAxis=fresh&&state?.operation==='home'?state.homing_phase?.axis:null;
+  const machine=coordinateSystem==='machine';
   for(const axis of ['X','Y','Z']) {
     const referencing=axis===homingAxis;
     const known=fresh&&!!state?.referenced?.[axis];
     const counter=fresh&&state?.capabilities?.manual_unreferenced===true;
     const label=$('axis-'+axis),relative=$('rel-'+axis);
     label.closest('.coord').classList.toggle('homing-active',referencing);
-    numberText(relative,known||counter?state.relative[axis]:NaN,true);
+    numberText(relative,known||counter?(machine?state.absolute?.[axis]:state.relative?.[axis]):NaN,!ipadInterface);
     if(!known&&!counter&&fresh){
       if(referencing)relative.textContent='Ref. …';
       relative.setAttribute('aria-label',referencing?'Referenzfahrt läuft':'Nicht referenziert');
     }
     $('rel-'+axis).classList.toggle('unreferenced',!known);
     renderAxisTravel(axis,known);
-    const slot=known?state.slot_zeros?.[axis]:null;
-    const machineZero=known&&!slot&&state.work_offset?.[axis]===0;
+    const slot=known&&!machine?state.slot_zeros?.[axis]:null;
+    const machineZero=known&&(machine||(!slot&&state.work_offset?.[axis]===0));
     const zeroSource=slot??(machineZero?'M':'');
     const source=label.querySelector('.axis-zero-source');
     source.hidden=!zeroSource;
     if(source.textContent!==zeroSource)source.textContent=zeroSource;
     label.title=slot?`${axis}-Nullpunkt aus Slot ${slot}`:machineZero?`${axis} · Maschinen-Nullpunkt`:'';
   }
-  $('reference-label').textContent=fresh&&Object.values(state?.referenced??{}).length===3&&Object.values(state.referenced).every(Boolean)?'Referenziert · mm':state?.capabilities?.manual_unreferenced?'Nicht referenziert · interner Zähler · mm':'Referenz fehlt · mm';
+  const reference=$('reference-label');
+  const referenced=fresh&&['X','Y','Z'].every(axis=>state?.referenced?.[axis]===true);
+  reference.textContent=referenced?'Referenziert · mm':state?.capabilities?.manual_unreferenced?'Nicht referenziert · interner Zähler · mm':'Referenz fehlt · mm';
+  if(ipadInterface)reference.dataset.reference=String(referenced);
 }
 let graphicKey='';
 function renderMachine() {
@@ -1183,7 +1190,8 @@ function renderMachine() {
   }
   if(!knownXY){pos.X=200;pos.Y=325;}
   if(!knownZ)pos.Z=60;
-  const v={app:$('panel'),pos,offset:zero,knownXY,knownZ,decor:{surfaces:true,trail:false},inputs:{refX:inputs.RefX,refY:inputs.RefY,refZ:inputs.RefZ,probe:inputs.Taster},history:[]};
+  const app=$('panel');
+  const v={app,pos,offset:zero,knownXY,knownZ,decor:{surfaces:true,trail:false,controls:!app.classList?.contains?.('ipad-shell')},inputs:{refX:inputs.RefX,refY:inputs.RefY,refZ:inputs.RefZ,probe:inputs.Taster},history:[]};
   svg.setAttribute('viewBox',`0 0 ${w} ${h}`);svg.innerHTML=machinePlan(v,w,h);
 }
 new ResizeObserver(()=>renderMachine()).observe($('machine-graphic'));
@@ -2232,12 +2240,23 @@ all('[data-page]').forEach(button=>{
   icon.setAttribute('aria-hidden','true');icon.setAttribute('focusable','false');
   const shape=document.createElementNS('http://www.w3.org/2000/svg',item.symbol?'use':'path');
   shape.setAttribute(item.symbol?'href':'d',item.symbol??item.path);icon.append(shape);
-  const text=document.createElement('span');text.textContent=item.short;
+  const text=document.createElement('span');
+  text.textContent=ipadInterface?(button.dataset.ipadName??(button.dataset.page==='touch'?'Touch':item.name)):item.short;
   label.append(icon,text);button.replaceChildren(label);
   button.title=item.name;button.setAttribute('aria-label',item.name);
   button.onclick=()=>setView(button.dataset.page);
 });
 window.addEventListener('hashchange',()=>setView(location.hash.slice(1)));
+if(ipadInterface){
+  const coordinateButtons=all('[data-coordinate-system]');
+  for(const button of coordinateButtons)button.addEventListener('click',()=>{
+    if(stateDisplay.syncing())return;
+    coordinateSystem=button.dataset.coordinateSystem;
+    for(const choice of coordinateButtons)choice.setAttribute('aria-pressed',String(choice===button));
+    renderPositions();
+  });
+  window.addEventListener('pipnc:layout-change',()=>{window.PipNcTouch?.end();endJog();});
+}
 all('[data-drive-mode]').forEach(b=>b.onclick=()=>{
   endJog();driveMode=b.dataset.driveMode;
   all('[data-drive-mode]').forEach(button=>{const selected=button===b;button.classList.toggle('selected',selected);button.setAttribute('aria-pressed',String(selected));});
@@ -2369,7 +2388,7 @@ setInterval(() => {
 }, 200);
 function initializePages(){
   window.PipNcTouch?.init({command,endJog,motionIntent,motionLimit:info=>recordMotionLimit(info,true),changed:()=>controls(),status:notice=>{touchStatus=notice;renderStatus();},error:showError,connectionFresh:isFresh,transportReady:()=>isFresh()&&socket.bufferedAmount===0});
-  appearance.mount();
+  appearance?.mount();
   window.PipNcMemory?.init({command,formatPosition:numberText});
   mountDiagnostics();window.PipNcEthercat?.mount();window.PipNcCore?.mount();
   window.PipNcSettings?.init({request});
@@ -2383,19 +2402,21 @@ function initializePages(){
       (PipNcPermissions.native(state)?PipNcPermissions.allowed(state,'file_save'):state?.can_control===true),
     onLoad:file=>{window.PipNcPrograms.loadFile(file);setView('gcode');}});
   window.PipNcHelp?.init();
-  setView(location.hash.slice(1)||'manual');connect();
+  setView(location.hash.slice(1)||$('panel').dataset.defaultView||'manual');connect();
 }
 if(document.readyState==='complete')initializePages();
 else window.addEventListener('load',initializePages,{once:true});
 
 function machinePlan(v,w,h) {
   const compact=w<350;
-  // One metric projection; reserve the moving outlines and the 64px keys
-  // outside the complete tool-centre travel, including both Y endpoints.
+  const controls=v.decor.controls!==false;
+  // Keep the metric projection and reserve space for the moving outlines.
+  // The classic layout also fits the 64px keys around the bed.
   const headHalf=20,portalGap=32,portalHalf=11,bedPad=7,keyHalf=32,controlGap=16;
-  const topPad=portalGap+portalHalf+bedPad,bottomPad=headHalf+bedPad+controlGap+2*keyHalf;
-  const s=Math.min((w-(compact?84:250))/400,(h-topPad-bottomPad-16)/650);
-  const tw=400*s,th=650*s,left=compact?(w-tw)/2:(w-tw-250)/2+100,cx=left+tw/2,up=(h-th-topPad-bottomPad)/2+topPad;
+  const topPad=portalGap+portalHalf+bedPad,bottomPad=headHalf+bedPad+(controls?controlGap+2*keyHalf:24);
+  const s=Math.min((w-(controls?(compact?84:250):112))/400,(h-topPad-bottomPad-16)/650);
+  const tw=400*s,th=650*s,left=controls?(compact?(w-tw)/2:(w-tw-250)/2+100):(w-tw-38)/2;
+  const cx=left+tw/2,up=(h-th-topPad-bottomPad)/2+topPad;
   const P=(x,y)=>[left+x*s,up+th-y*s];
   const tool=P(v.pos.X,v.pos.Y),zero=P(v.offset.X,v.offset.Y);
   const line=(a,b,color='var(--machine-detail,#36722b)',sw=1,extra='')=>`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${color}" stroke-width="${sw}" ${extra}/>`;
@@ -2423,6 +2444,10 @@ function machinePlan(v,w,h) {
   if(v.knownXY)out+=sensor(rx[0]+20,rx[1],'Ref X',v.inputs.refX);
   out+=sensor(ry[0]-18,ry[1],'Ref Y',v.inputs.refY);
   out+=sensor(zx,zt-15,'Ref Z',v.inputs.refZ)+sensor(zx,zb+16,'Werkzeugtaster',v.inputs.probe);
+  if(!controls){
+    out+=`<g class="ipad-table-axes" aria-hidden="true"><text x="${left-29}" y="${plateTop}">Y+</text><text x="${left+tw}" y="${plateBottom+25}">X+</text><text x="${zx+13}" y="${zMiddle+4}">Z</text></g>`;
+    return out;
+  }
   const xy=plateBottom+bedPad+controlGap+keyHalf,yx=left-65,zxControls=zx+55,topY=P(0,650)[1],bottomY=P(0,0)[1];
   const topZ=zt-keyHalf-8,bottomZ=zb+keyHalf+8;
   if(w>=350) {

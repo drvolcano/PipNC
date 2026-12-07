@@ -32,6 +32,15 @@ EXPECTED_ROUTES = {
     ('/icon-180.png', 'static/icon-180.png', 'image/png'),
     ('/icon-192.png', 'static/icon-192.png', 'image/png'),
     ('/icon-512.png', 'static/icon-512.png', 'image/png'),
+    ('/ipad', 'ipad/panel.html+panel-shared', 'text/html; charset=utf-8'),
+    ('/ipad-motion.css', 'ipad/motion.css', 'text/css; charset=utf-8'),
+    ('/ipad-motion.js', 'ipad/motion.js', 'text/javascript; charset=utf-8'),
+    ('/ipad-pages.css', 'ipad/pages.css', 'text/css; charset=utf-8'),
+    ('/ipad-pages.js', 'ipad/pages.js', 'text/javascript; charset=utf-8'),
+    ('/ipad-shell.css', 'ipad/shell.css', 'text/css; charset=utf-8'),
+    ('/ipad-shell.js', 'ipad/shell.js', 'text/javascript; charset=utf-8'),
+    ('/ipad.webmanifest', 'static/ipad.webmanifest', 'application/manifest+json'),
+    ('/lupus.svg', 'static/lupus.svg', 'image/svg+xml'),
     ('/manifest.webmanifest', 'static/manifest.webmanifest', 'application/manifest+json'),
     ('/memory-page.css', 'pages/memory/style.css', 'text/css; charset=utf-8'),
     ('/memory-page.js', 'pages/memory/page.js', 'text/javascript; charset=utf-8'),
@@ -54,6 +63,7 @@ EXPECTED_ROUTES = {
     ('/tool-page.js', 'pages/tools/page.js', 'text/javascript; charset=utf-8'),
     ('/touch-page.css', 'pages/touch/style.css', 'text/css; charset=utf-8'),
     ('/touch-page.js', 'pages/touch/page.js', 'text/javascript; charset=utf-8'),
+    ('/volcanonc-icon.png', 'static/volcanonc-icon.png', 'image/png'),
 }
 
 
@@ -83,7 +93,7 @@ class AssetsTests(unittest.TestCase):
 #include <string.h>
 int main(int argc,char **argv) {
     P4Asset out;
-    assert(p4_assets_count()==33);
+    assert(p4_assets_count()==43);
     assert(strlen(p4_assets_source_sha256())==64);
     assert(strlen(p4_assets_payload_sha256())==64);
     assert(!p4_assets_find("/",false,NULL));
@@ -131,8 +141,7 @@ int main(int argc,char **argv) {
         entries = {(item['route'], item['source'], item['content_type'])
                    for item in self.manifest['routes']}
         self.assertEqual(entries, EXPECTED_ROUTES)
-        self.assertEqual(len(self.manifest['source_files']), 33)
-        self.assertEqual(len(self.manifest['routes']), 33)
+        self.assertEqual(len(self.manifest['source_files']), 43)
         self.assertNotIn('pages/README.md', {x['path'] for x in self.manifest['source_files']})
 
     def test_all_payload_bytes_hashes_gzip_and_real_C_lookup(self):
@@ -141,6 +150,8 @@ int main(int argc,char **argv) {
         for item in self.manifest['routes']:
             if item['route'] in ('/', '/panel.html'):
                 expected = panel
+            elif item['route'] == '/ipad':
+                expected = assets.ipad_panel((self.frontend / 'ipad/panel.html').read_bytes(), panel)
             elif item['route'] == '/panel.js':
                 expected = (self.frontend / 'panel.js').read_bytes().replace(
                     assets.GUI_REVISION_TOKEN, self.manifest['source_tree_sha256'].encode('ascii'))
@@ -166,13 +177,25 @@ int main(int argc,char **argv) {
                         self.assertEqual(encoding, b'identity')
 
     def test_query_is_supported_but_paths_are_not_normalized(self):
-        for path in ('/?observe=1', '/panel.js?v=123', '/panel.html?'):
+        for path in ('/?observe=1', '/ipad?observe=1', '/panel.js?v=123', '/panel.html?'):
             self.assertEqual(self.lookup(path).returncode, 0)
         for path in ('/index.html', '/Network.ini', '/Machine.ini', '/runtime/', '/signal-markup.html',
                      '/pages/README.md', '/pages/touch/page.js', '/../panel.js', '//panel.js',
                      '/%70anel.js', '/panel.js/', '/panel.js#fragment', 'panel.js', '/' + 'x'*1024):
             with self.subTest(path=path):
                 self.assertEqual(self.lookup(path).returncode, 4)
+
+    def test_ipad_has_own_shell_and_shared_machine_controls(self):
+        classic = self.lookup('/').stdout.split(b'\n', 5)[-1]
+        ipad = self.lookup('/ipad').stdout.split(b'\n', 5)[-1]
+        self.assertIn(b'href="/ipad"', classic)
+        self.assertIn(b'data-interface="ipad"', ipad)
+        self.assertIn(b'href="/ipad-shell.css"', ipad)
+        self.assertNotIn(b'__PIPNC_SHARED_', ipad)
+        for shared in (b'src="/panel.js"', b'id="manual-view"', b'id="memory-view"',
+                       b'id="settings-form"', b'id="signal-groups"', b'id="stop"'):
+            self.assertEqual(classic.count(shared), 1)
+            self.assertEqual(ipad.count(shared), 1)
 
     def test_deterministic_pack_and_path_free_manifest(self):
         binary, header, manifest = assets.build(self.frontend, generated=self.generated)

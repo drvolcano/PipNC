@@ -586,6 +586,12 @@ window.PipNcTouch=(()=>{
     el('touch-gain-progress').setAttribute('d',window.PipNcTouchModel.gainArc(multiplier));
     el('touch-gain-value').textContent='×'+Number(multiplier.toPrecision(3));
   }
+  function setGain(value){
+    // An existing stroke or its runout retains the factor it started with.
+    if(page!=='touch'||!Number.isFinite(value)||value<1||value>100||gestureWait||
+       (independentPads()?pads.xy.occupied():channels.some(pad=>pad.occupied())||state?.touch?.active))return false;
+    multiplier=value;renderGain();return true;
+  }
   function scrollGain(event){
     // Leave browser zoom and horizontal scrolling available.
     if(page!=='touch'||event.ctrlKey)return;
@@ -593,10 +599,7 @@ window.PipNcTouch=(()=>{
     if(!Number.isFinite(dy)||!dy||Math.abs(event.deltaX)>Math.abs(dy)
         ||!G.grab(rect(),event.clientX,event.clientY))return;
     event.preventDefault();
-    // An existing stroke or its runout retains the factor it started with.
-    if(gestureWait||(independentPads()?pads.xy.occupied():channels.some(pad=>pad.occupied())||state?.touch?.active))return;
-    multiplier=window.PipNcTouchModel.wheelFactor(multiplier,dy,mode);
-    renderGain();
+    setGain(window.PipNcTouchModel.wheelFactor(multiplier,dy,mode));
   }
   function scheduleMotionFrame(){
     if(page!=='touch'||motionFramePending)return;
@@ -692,7 +695,7 @@ window.PipNcTouch=(()=>{
     },true);
     new ResizeObserver(()=>render()).observe(el('touch-xy'));
   }
-  return{mount,init(value){api=value;},active:()=>channels.some(pad=>pad.active())||gestureWait,
+  return{mount,setGain,init(value){api=value;},active:()=>channels.some(pad=>pad.active())||gestureWait,
     token:()=>channels.map(pad=>pad.token()).find(Boolean)??null,tokens:()=>channels.map(pad=>pad.token()),end,
     commandSent(id,action,data){for(const pad of channels)pad.commandSent(id,action,data);},
     acknowledged(id,ok){for(const pad of channels)pad.acknowledged(id,ok);},

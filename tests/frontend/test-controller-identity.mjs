@@ -57,11 +57,38 @@ test('the connection badge distinguishes transport loss and stale GUI without is
 });
 test('unknown axes show the original dash with an accessible reference explanation',()=>{
   const nodes=new Map();const get=id=>{if(!nodes.has(id)){const classes={toggle(){}};nodes.set(id,{textContent:'',classList:classes,setAttribute(name,value){this[name]=value;},closest:()=>({classList:classes}),querySelector:()=>({textContent:''})});}return nodes.get(id);};
-  const context=createContext({state:{hardware_connected:true,referenced:{X:false,Y:false,Z:false},capabilities:{}},stateDisplay:{syncing:()=>false},isFresh:()=>true,$:get,renderAxisTravel(){}});
+  const context=createContext({state:{hardware_connected:true,referenced:{X:false,Y:false,Z:false},capabilities:{}},coordinateSystem:'work',ipadInterface:false,stateDisplay:{syncing:()=>false},isFresh:()=>true,$:get,renderAxisTravel(){}});
   runInContext(source.slice(source.indexOf('function numberText('),source.indexOf('function renderAxisTravel(')),context);
   runInContext(source.slice(source.indexOf('function renderPositions('),source.indexOf("let graphicKey=")),context);
   context.renderPositions();for(const axis of ['X','Y','Z']){assert.equal(get('rel-'+axis).textContent,'—');assert.equal(get('rel-'+axis)['aria-label'],'Nicht referenziert');}
   context.state.operation='home';context.state.homing_phase={axis:'Z'};context.renderPositions();assert.equal(get('rel-Z').textContent,'Ref. …');assert.equal(get('rel-X').textContent,'—');
+});
+test('iPad WKS and MKS select the matching fresh axes without changing the state',()=>{
+  const readings=new Map(),nodes=new Map();let fresh=true;
+  const get=id=>{
+    if(!nodes.has(id)){
+      const source={};
+      nodes.set(id,{id,dataset:{},classList:{toggle(){}},closest:()=>({classList:{toggle(){}}}),querySelector:()=>source,setAttribute(){}});
+    }
+    return nodes.get(id);
+  };
+  const state={hardware_connected:true,referenced:{X:true,Y:true,Z:true},
+    absolute:{X:100,Y:90,Z:50},relative:{X:30,Y:20,Z:-10},work_offset:{X:70,Y:70,Z:60},slot_zeros:{X:'A'}};
+  const context=createContext({state,coordinateSystem:'work',ipadInterface:true,isFresh:()=>fresh,
+    stateDisplay:{syncing:()=>false},$:get,renderAxisTravel(){},numberText(element,value){readings.set(element.id,value);}});
+  const before=structuredClone(state);
+  runInContext(source.slice(source.indexOf('function renderPositions('),source.indexOf('let graphicKey=')),context);
+  context.renderPositions();
+  assert.deepEqual([...readings.values()],[30,20,-10]);
+  assert.equal(get('axis-X').querySelector().textContent,'A');
+  context.coordinateSystem='machine';
+  context.renderPositions();
+  assert.deepEqual([...readings.values()],[100,90,50]);
+  assert.equal(get('axis-X').querySelector().textContent,'M');
+  assert.equal(get('reference-label').dataset.reference,'true');
+  fresh=false;context.renderPositions();
+  assert.ok([...readings.values()].every(Number.isNaN));
+  assert.deepEqual(state,before);
 });
 test('generic USB diagnostics never mount before a real controller identity or reappear on an unknown closed connection',()=>{
  let allocations=0;const c=createContext({state:null,usbResetSlider:null,diagnosticsKey:null,$:()=>null,document:{createElement(){allocations++;throw Error('unknown destination cannot create USB controls');}}});

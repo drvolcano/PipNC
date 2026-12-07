@@ -28,11 +28,17 @@ GENERATED_SOURCES = {
 REPOSITORY = Path(__file__).resolve().parents[2]
 DEFAULT_GENERATED = REPOSITORY / 'build/browser-preview'
 HMI_LAYOUT = REPOSITORY / 'src/firmware/main/p4_hmi_layout.def'
-# Public browser routes. panel.html is assembled separately.
+# Public browser routes. Both panel documents are assembled separately.
 ROUTES = (
     ('/panel.css', 'panel.css', 'text/css; charset=utf-8'),
     ('/panel.js', 'panel.js', 'text/javascript; charset=utf-8'),
     ('/hmi.js', 'hmi.js', 'text/javascript; charset=utf-8'),
+    *((f'/ipad-{name}.{extension}', f'ipad/{name}.{extension}', mime)
+      for name in ('shell', 'motion', 'pages')
+      for extension, mime in (('js', 'text/javascript; charset=utf-8'), ('css', 'text/css; charset=utf-8'))),
+    ('/ipad.webmanifest', 'static/ipad.webmanifest', 'application/manifest+json'),
+    ('/lupus.svg', 'static/lupus.svg', 'image/svg+xml'),
+    ('/volcanonc-icon.png', 'static/volcanonc-icon.png', 'image/png'),
     ('/controller-page.js', 'pages/settings/controller.js', 'text/javascript; charset=utf-8'),
     ('/program-generator.js', 'pages/programs/generator.js', 'text/javascript; charset=utf-8'),
     ('/program-files.js', 'pages/programs/files.js', 'text/javascript; charset=utf-8'),
@@ -103,6 +109,20 @@ def hmi_definition(version=None):
     return dict(version=parts, offsets=offsets, permissions=permissions)
 
 
+def ipad_panel(template, classic):
+    for name in ('head', 'symbols', 'pages'):
+        token = f'__PIPNC_SHARED_{name.upper()}__'.encode()
+        start, end = (f'<!-- {prefix}shared:{name} -->'.encode() for prefix in ('', '/'))
+        if template.count(token) != 1 or classic.count(start) != 1 or classic.count(end) != 1:
+            raise ValueError(f'panel documents require exactly one shared {name} fragment')
+        _, _, remainder = classic.partition(start)
+        fragment, delimiter, _ = remainder.partition(end)
+        if not delimiter or not fragment.strip():
+            raise ValueError(f'panel shared {name} fragment is empty or out of order')
+        template = template.replace(token, fragment.strip(), 1)
+    return template
+
+
 def build(frontend, source_revision=None, generated=None, version=None):
     if source_revision is not None and not re.fullmatch(r'[0-9a-f]{40,64}', source_revision):
         raise ValueError('source revision must be a full hexadecimal Git object ID')
@@ -112,7 +132,7 @@ def build(frontend, source_revision=None, generated=None, version=None):
     generated_root = Path(generated if generated is not None else DEFAULT_GENERATED).resolve(strict=True)
     if not generated_root.is_dir():
         raise ValueError('generated preview sources must be a directory')
-    names = sorted({p for _, p, _ in ROUTES} | {'panel.html', 'signal-markup.html'})
+    names = sorted({p for _, p, _ in ROUTES} | {'panel.html', 'signal-markup.html', 'ipad/panel.html'})
     sources = {name: read_source(generated_root, GENERATED_SOURCES[name])
                if name in GENERATED_SOURCES else read_source(root, name) for name in names}
     if sources['../build/browser-preview/program-preview.wasm'][:8] != b'\0asm\x01\0\0\0':
@@ -130,16 +150,19 @@ def build(frontend, source_revision=None, generated=None, version=None):
         raise ValueError('hmi.js must contain exactly one HMI layout token')
     sources['hmi.js'] = sources['hmi.js'].replace(placeholder, json.dumps(hmi, separators=(',', ':')).encode(), 1)
     panel = template.replace(TOKEN, sources['signal-markup.html'], 1)
+    documents = {'panel.html+signal-markup.html': panel,
+                 'ipad/panel.html+panel-shared': ipad_panel(sources['ipad/panel.html'], panel)}
     source_files = [{'path': name, 'size_bytes': len(sources[name]),
                      'sha256': sha(sources[name])} for name in names]
     source_hash = sha(json.dumps(source_files, sort_keys=True, separators=(',', ':')).encode())
     sources['panel.js'] = sources['panel.js'].replace(GUI_REVISION_TOKEN, source_hash.encode('ascii'), 1)
     entries, payloads, binary = [], {}, bytearray()
     routes = (('/', 'panel.html+signal-markup.html', 'text/html; charset=utf-8'),
-              ('/panel.html', 'panel.html+signal-markup.html', 'text/html; charset=utf-8')) + ROUTES
+              ('/panel.html', 'panel.html+signal-markup.html', 'text/html; charset=utf-8'),
+              ('/ipad', 'ipad/panel.html+panel-shared', 'text/html; charset=utf-8')) + ROUTES
     for route, source, mime in sorted(routes):
         if source not in payloads:
-            raw = panel if source.startswith('panel.html+') else sources[source]
+            raw = documents[source] if source in documents else sources[source]
             offset = len(binary)
             binary.extend(raw)
             packed = compress(raw) if mime != 'image/png' else b''

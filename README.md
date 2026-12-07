@@ -1,23 +1,27 @@
-# PipNC
+# VolcanoNC
 
 **Eine XYZ-CNC am Tablet oder PC bedienen, G-Code erzeugen und Werkzeugbahnen prüfen.**
 
-PipNC läuft auf dem Waveshare ESP32-P4-Module-DEV-KIT. Der ESP32-P4 liefert die
+VolcanoNC läuft auf dem Waveshare ESP32-P4-Module-DEV-KIT. Der ESP32-P4 liefert die
 Weboberfläche über WLAN aus und steuert die Achsen über EtherCAT. Programme
 lassen sich im selben Browser vorbereiten, auf der SD-Karte ablegen und an der
 Maschine ausführen.
 
-[Funktionsüberblick](#was-pipnc-kann) · [Einrichtung](#einrichtung) · [Aufbau](#wie-die-steuerung-aufgebaut-ist) · [Dokumentation](#dokumentation)
+Am Controller öffnet `/ipad` die iPad-Ansicht mit Lupus-Logo, Seitennavigation
+und dauerhaft sichtbaren Achspositionen. Die klassische PipNC-Ansicht ist unter
+`/` erreichbar. Der Umschalter steht in beiden Ansichten zur Verfügung.
+
+[Funktionsüberblick](#was-volcanonc-kann) · [Einrichtung](#einrichtung) · [Aufbau](#wie-die-steuerung-aufgebaut-ist) · [Dokumentation](#dokumentation)
 
 > **Vibe Coding · In Entwicklung**
 >
 > Anwendung, Tests und Dokumentation entstehen im Vibe Coding mit OpenAI Codex.
-> Idee, Anforderungen und Praxistests stammen vom Projektbetreiber. PipNC ist
+> Idee, Anforderungen und Praxistests stammen vom Projektbetreiber. VolcanoNC ist
 > experimentell und in aktiver Entwicklung. Funktionsumfang und Bedienung
 > können sich ändern. Der am konkreten CNC-Aufbau geprüfte Stand steht in der
 > [ESP32-P4-Dokumentation](docs/ESP32-P4.md).
 
-## Was PipNC kann
+## Was VolcanoNC kann
 
 | Ansicht | Aufgaben |
 | --- | --- |
@@ -108,8 +112,8 @@ Motorendstufen eine separate 48-V-Versorgung vor.
 #### Firmware bauen und installieren
 
 ```sh
-git clone https://github.com/drvolcano/PipNC.git
-cd PipNC
+git clone https://github.com/drvolcano/VolcanoNC.git
+cd VolcanoNC
 bash tools/esp32-p4/setup.sh
 bash tools/esp32-p4/build.sh all
 ```

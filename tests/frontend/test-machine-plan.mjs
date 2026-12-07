@@ -25,10 +25,10 @@ function elements(svg, kind) {
   });
 }
 
-function draw(width, height, X, Y, Z) {
+function draw(width, height, X, Y, Z, controls = true) {
   positions = {}; tags = {};
   const v = {pos: {X, Y, Z}, offset: {X: 0, Y: 0}, knownXY: true, knownZ: true,
-    decor: {surfaces: true, trail: true}, history: [{X: 0, Y: 0}, {X: 400, Y: 650}],
+    decor: {surfaces: true, trail: true, controls}, history: [{X: 0, Y: 0}, {X: 400, Y: 650}],
     inputs: {refX: false, refY: false, refZ: false, probe: false}};
   const before = JSON.stringify(v);
   const svg = context.machinePlan(v, width, height);
@@ -91,6 +91,22 @@ test('short metric Z rail has separate nonoverlapping endpoint controls', () => 
     assert.ok(plus.y - 32 >= 0 && minus.y + 32 <= h);
     close(p.tags.Z.y, (p.zRail.y1 + p.zRail.y2) / 2);
     assert.ok(p.positions.Y1.y < p.positions['Y-1'].y, 'Y+ remains at the back/top');
+  }
+});
+test('the iPad diagram keeps metric travel and sensor geometry with a separate jog panel', () => {
+  for (const [w, h] of sizes) {
+    const front = draw(w, h, 0, 0, 0, false), back = draw(w, h, 400, 650, 125, false);
+    const scale = (back.tool.x - front.tool.x) / 400;
+    close((front.tool.y - back.tool.y) / 650, scale);
+    close((front.z - back.z) / 125, scale);
+    assert.ok(scale > 0);
+    for (const frame of [front, back]) {
+      assert.deepEqual(frame.positions, {});
+      assert.deepEqual(frame.tags, {});
+      assert.match(frame.svg, /ipad-table-axes/);
+      assert.match(frame.svg, /data-input-function="Taster"/);
+      assert.ok(frame.bed.y >= 0 && frame.bed.y + frame.bed.height < h);
+    }
   }
 });
 

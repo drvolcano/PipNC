@@ -13,7 +13,7 @@ Der ESP verwendet die Original-GUI im selben Flash-/OTA-Paket
 wie die Firmware. Im isolierten ESP-Zweig entfällt die Hardwareadapterauswahl;
 die einzige Anbindung ist EtherCAT.
 
-`assets.py` verpackt ausschließlich32 feste Browserrouten. Dazu gehören
+`assets.py` verpackt ausschließlich feste Browserrouten. Dazu gehören
 `/program-generator.js`, `/program-files.js`, `/program-preview.js` und
 `/program-preview-worker.js` aus `src/frontend/pages/programs/`. Der Previewmanager
 wird vor der GEN-/CODE-Seite geladen. Die beiden festen generierten Routen

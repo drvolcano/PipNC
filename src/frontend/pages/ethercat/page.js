@@ -7,7 +7,7 @@ window.PipNcAdapterDiagnostics=(()=>{
   return {meta,update(){
     const item=meta(),button=document.getElementById('view-switch');
     if(!button||item.label===current)return;current=item.label;
-    button.querySelector('.nav-label span').textContent=item.label;
+    button.querySelector('.nav-label span').textContent=button.dataset.ipadName??item.label;
     button.querySelector('svg path').setAttribute('d',item.icon);
     button.title=item.name;button.setAttribute('aria-label',item.name);
     document.getElementById('diagnostic-view').setAttribute('aria-label',item.name);

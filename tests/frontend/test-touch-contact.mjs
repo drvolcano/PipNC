@@ -107,6 +107,17 @@ test('an invalid owned snapshot discards coast state before synchronous controls
 test('held and released gestures invalidate without recursive control updates or duplicate braking',()=>{for(const release of [false,true])for(const failure of [{hardware_connected:false},{capabilities:{axes:['X','Y','Z'],recover:true}}]){const h=moving({reentrantChanges:true});if(release){h.up();h.publish();}const before=h.count('touch_release')+h.count('touch_brake');assert.doesNotThrow(()=>h.publish(failure));assert.equal(h.api.token(),null);assert.equal(h.api.active(),false);const after=h.count('touch_release')+h.count('touch_brake');assert.equal(after-before,1);h.publish(failure);assert.equal(h.count('touch_release')+h.count('touch_brake'),after);assert.equal(h.count('release_control'),0);}});
 test('epoch changes and lost ownership discard a gesture without addressing another owner',()=>{for(const release of [false,true])for(const change of [h=>h.epoch('b'),h=>h.owner(false)]){const h=moving({reentrantChanges:true});if(release){h.up();h.publish();}const before=h.commands.length;assert.doesNotThrow(()=>change(h));assert.equal(h.api.token(),null);assert.equal(h.api.active(),false);assert.equal(h.commands.length,before);}});
 test('production touch page has only one XY sphere, one Z rail and a gesture factor',()=>{const h=create();for(const key of ['touch-xy','touch-z','touch-gain-value'])assert.ok(h.markup().includes('id="'+key+'"'));for(const key of ['data-touch-axis','touch-inertia','touch-coast-seconds','data-touch-multiplier','touch-regulator'])assert.ok(!h.markup().includes(key));});
+test('factor presets are local and cannot change a held or coasting XY stroke',()=>{
+ const h=create({native:true,dual:true,wheel:true}),value=h.get('touch-gain-value');
+ assert.equal(h.api.setGain(5),true);assert.equal(value.textContent,'×5');assert.equal(h.commands.length,0);
+ assert.equal(h.api.setGain(101),false);assert.equal(value.textContent,'×5');
+ h.down();h.advance(20);h.move(225,200);h.publish();
+ assert.ok(h.api.token());assert.equal(h.api.setGain(20),false);assert.equal(value.textContent,'×5');
+ h.up();h.publish();assert.equal(h.api.setGain(10),false);
+ const token=h.api.token();h.finish('xy');h.api.contactEnded(token);h.frame(1600);
+ assert.equal(h.api.setGain(10),true);assert.equal(value.textContent,'×10');
+ h.page('manual');assert.equal(h.api.setGain(20),false);
+});
 test('a running program animates only the axes that move, including in an observer session',()=>{
  const h=create({native:true,autoPublish:false});
  const program={run_id:'p4-1',status:'running',native_phase:24};
