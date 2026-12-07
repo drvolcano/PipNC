@@ -4,7 +4,19 @@
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.4.1 ist per WLAN-OTA auf dem Rev3 installiert.** Die VolcanoNC-Ansicht unter
+**0.4.2 ist per WLAN-OTA auf dem Rev3 installiert.** Die iPad-Ansicht ist beim
+ersten Aufruf der Standard. **Parameter → Oberfläche** bietet iPad, Klassisch
+dunkel und Klassisch hell. Der Browser merkt sich die Auswahl. Das iPad-Farbschema
+steht auf Hell, Dunkel oder Auto und folgt in Auto der Systemeinstellung. Der
+Browsertest am Gerät bestätigte die Wechsel im Beobachtermodus und ein laufendes
+Umschalten der Systemfarben. Bei der Geräteprüfung war der EtherCAT-Link inaktiv.
+Der Prüfbeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261207-oberflaeche/release-0.4.2.json`.
+
+<details>
+<summary>Frühere Firmwarestände und Prüfungen</summary>
+
+**0.4.1 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Die VolcanoNC-Ansicht unter
 `/ipad` bietet das Lupus-Logo, eine einklappbare Seitennavigation für alle elf
 Bereiche sowie die Wahl zwischen Werkstück- und Maschinenkoordinaten. Die
 klassische Ansicht unter `/` verwendet zusammen mit der neuen Ansicht dieselben
@@ -14,9 +26,6 @@ Boot-Selbsttest, die ausgelieferten GUI-Dateien und der binäre HMI-Datenstrom a
 Beobachter bestätigt. Bei der Geräteprüfung war der EtherCAT-Link inaktiv und
 die Startquittierung offen. Der Prüfbeleg liegt unter
 `Codex/ESP32-P4-Prüfbelege/esp32-p4-20261207-volcanonc-ipad/release-0.4.1.json`.
-
-<details>
-<summary>Frühere Firmwarestände und Prüfungen</summary>
 
 **0.4.0 war zuvor per WLAN-OTA auf dem Rev3 installiert.** In TOUCH drehen die
 gemeldeten X- und Y-Bewegungen eines G-Code-Laufs die Kugel. Z verschiebt die
