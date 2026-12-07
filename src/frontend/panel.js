@@ -887,7 +887,7 @@ let ipadColor=['light','dark','auto'].includes(savedColor)?savedColor:'auto';
 function applyIpadColor(){
   const dark=ipadColor==='dark'||(ipadColor==='auto'&&systemColorScheme.matches);
   document.documentElement.dataset.ipadTheme=dark?'dark':'light';
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?'#0d1523':'#eaf0f9');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?'#21242f':'#eaf0f9');
   for(const button of all('[data-ipad-color]'))button.setAttribute('aria-pressed',String(button.dataset.ipadColor===ipadColor));
 }
 if(ipadInterface){

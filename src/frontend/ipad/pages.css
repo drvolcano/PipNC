@@ -432,22 +432,22 @@ body[data-interface="ipad"] .ipad-card-link {
 body[data-interface="ipad"] .gcode-editor {
   --gutter: clamp(35px, 4vw, 52px);
   overflow: hidden;
-  border: 1px solid #2e4462;
+  border: 1px solid var(--ipad-editor-edge, #2e4462);
   border-radius: 12px;
-  background: #17283e;
+  background: var(--ipad-editor-surface, #17283e);
 }
 
 body[data-interface="ipad"] .gcode-editor #gcode-source,
 body[data-interface="ipad"] .gcode-highlight {
   font: 14px/1.65 ui-monospace, "SF Mono", Menlo, monospace;
-  color: #e6effc;
+  color: var(--ipad-editor-ink, #e6effc);
 }
 
 body[data-interface="ipad"] .gcode-editor #gcode-source {
   height: clamp(280px, 42vh, 510px);
   min-height: 280px;
   border-color: transparent;
-  background: #17283e;
+  background: var(--ipad-editor-surface, #17283e);
   scroll-margin-top: calc(var(--ipad-header-offset, 160px) + 16px);
 }
 
@@ -455,12 +455,12 @@ body[data-interface="ipad"] .gcode-editor.has-highlighting #gcode-source {
   background: transparent;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  caret-color: #e6effc;
+  caret-color: var(--ipad-editor-ink, #e6effc);
 }
 
 body[data-interface="ipad"] .gcode-editor.has-highlighting #gcode-source::placeholder {
-  color: #becbe0;
-  -webkit-text-fill-color: #becbe0;
+  color: var(--ipad-editor-muted, #becbe0);
+  -webkit-text-fill-color: var(--ipad-editor-muted, #becbe0);
 }
 
 body[data-interface="ipad"] .gcode-editor.has-highlighting #gcode-source::selection {
@@ -470,9 +470,9 @@ body[data-interface="ipad"] .gcode-editor.has-highlighting #gcode-source::select
 }
 
 body[data-interface="ipad"] .gcode-gutter {
-  background: #1d314d;
+  background: var(--ipad-editor-gutter, #1d314d);
   border: 0;
-  color: #9cb1cf;
+  color: var(--ipad-editor-muted, #9cb1cf);
 }
 
 body[data-interface="ipad"] .gcode-gutter-row.current {
@@ -487,7 +487,7 @@ body[data-interface="ipad"] .gcode-gutter-row.program-current {
 }
 
 body[data-interface="ipad"] .gcode-token-g { color: #a8c8ff; }
-body[data-interface="ipad"] .gcode-token-comment { color: #b0bfd0; }
+body[data-interface="ipad"] .gcode-token-comment { color: var(--ipad-editor-muted, #b0bfd0); }
 
 body[data-interface="ipad"] :is(.gcode-line-details, .gcode-line-hint, .gcode-line-candidate) {
   border-radius: 10px;
@@ -1029,7 +1029,12 @@ body[data-interface="ipad"] .cat-on .cat-value {
 /* Secondary instruments follow the iPad palette without changing classic pages. */
 html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body {
   --ipad-selection-edge: #496585;
-  --ipad-plot-grid: #283a54;
+  --ipad-plot-grid: var(--ipad-line);
+  --ipad-editor-edge: var(--ipad-line);
+  --ipad-editor-surface: var(--ipad-dark-field);
+  --ipad-editor-gutter: var(--ipad-card);
+  --ipad-editor-ink: var(--ipad-ink);
+  --ipad-editor-muted: var(--ipad-muted);
 }
 
 html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body button {
@@ -1039,7 +1044,11 @@ html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body button {
   box-shadow: none;
 }
 
-html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body button:not(:disabled):is(:hover, :active, .selected, [aria-pressed="true"]) {
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body button:not(:disabled):hover {
+  background: var(--ipad-card);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body button:not(:disabled):is(:active, .selected, [aria-pressed="true"]) {
   border-color: var(--ipad-selection-edge);
   background: var(--ipad-tint);
   color: var(--ipad-blue);
@@ -1066,11 +1075,12 @@ html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(#gcode-s
 
 html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(input:not([type="checkbox"]), select) {
   border-color: var(--ipad-line);
-  background: var(--ipad-dark-field);
+  background: var(--ipad-dark-input);
   color: var(--ipad-ink);
 }
 
-html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(input, select):disabled {
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(input:not([type="checkbox"]), select):disabled {
+  background: var(--ipad-dark-field);
   color: var(--ipad-muted);
 }
 
@@ -1091,14 +1101,64 @@ html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.setting
   border-color: var(--ipad-line);
 }
 
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body .settings-block label { border-bottom-color: var(--ipad-dark-divider); }
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.mem-guard, .network-password-change) {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  width: 100%;
+  color: var(--ipad-ink);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.mem-guard, .network-password-change):has(input:disabled) {
+  color: var(--ipad-muted);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] :is(#mem-z-guard, #network-replace-password) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 37px;
+  height: 22px;
+  padding: 2px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--ipad-dark-switch-track);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] :is(#mem-z-guard, #network-replace-password)::after {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ipad-dark-switch-knob);
+  visibility: visible;
+  transform: none;
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] :is(#mem-z-guard, #network-replace-password):checked {
+  background: var(--ipad-dark-switch-on);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] :is(#mem-z-guard, #network-replace-password):checked::after {
+  background: var(--ipad-dark-switch-knob-on);
+  transform: translateX(15px);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] :is(#mem-z-guard, #network-replace-password):disabled { opacity: .55; }
+html[data-interface="ipad"][data-ipad-theme="dark"] :is(#mem-z-guard, #network-replace-password):focus-visible { outline-color: var(--ipad-blue); }
+
 html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.ipad-slot-picker, .tool-list-item, .page-nav-row, #files-view .gcode-sd-row):not([aria-current="true"], [aria-pressed="true"], .selected, :hover) {
   background: var(--ipad-card);
-  border-color: transparent transparent var(--ipad-line);
+  border-color: transparent transparent var(--ipad-dark-divider);
   color: var(--ipad-ink);
 }
 
 html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.settings-navigation, .help-layout > .page-navigation) .page-nav-row[aria-current="true"],
-html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body #memory-view .mem-pick[aria-pressed="true"] {
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body #memory-view .mem-pick[aria-pressed="true"],
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body #files-view .gcode-sd-row.selected {
   background: var(--ipad-tint);
   border-color: var(--ipad-selection-edge);
   color: var(--ipad-blue);
@@ -1123,6 +1183,11 @@ html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.gcode-l
 
 html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body :is(.ipad-slot-letter, .ipad-card-link, #settings-view .page-back, #help-view .page-back) {
   border-color: var(--ipad-line);
+  background: var(--ipad-dark-raised);
+  color: var(--ipad-ink);
+}
+
+html[data-interface="ipad"][data-ipad-theme="dark"] .ipad-page-body .ipad-slot-picker[aria-pressed="true"] .ipad-slot-letter {
   background: var(--ipad-tint);
   color: var(--ipad-blue);
 }

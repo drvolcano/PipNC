@@ -153,18 +153,32 @@ body[data-interface="ipad"] .ipad-navigation .nav-button {
   text-align: left;
 }
 
-.ipad-navigation .nav-label { display: flex; align-items: center; gap: 11px; }
+.ipad-navigation .nav-label { display: flex; align-items: center; gap: 9px; }
 .ipad-navigation .nav-icon {
-  width: 18px;
-  height: 18px;
+  width: 25px;
+  height: 25px;
+  box-sizing: border-box;
+  padding: 4px;
+  border-radius: 7px;
   flex: none;
-  color: #2b60b8;
+  background: var(--ipad-nav-icon, #2867cc);
+  color: #fff;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.ipad-navigation [data-page="touch"] { --ipad-nav-icon: #5450c5; }
+.ipad-navigation [data-page="memory"] { --ipad-nav-icon: #107c72; }
+.ipad-navigation [data-page="programs"] { --ipad-nav-icon: #7145b8; }
+.ipad-navigation [data-page="gcode"] { --ipad-nav-icon: #31698e; }
+.ipad-navigation [data-page="files"] { --ipad-nav-icon: #97601f; }
+.ipad-navigation [data-page="tools"] { --ipad-nav-icon: #ae4f2a; }
+.ipad-navigation [data-page="settings"] { --ipad-nav-icon: #626b7a; }
+.ipad-navigation [data-page="core"] { --ipad-nav-icon: #a74769; }
+.ipad-navigation [data-page="diagnostic"] { --ipad-nav-icon: #176db3; }
+.ipad-navigation [data-page="help"] { --ipad-nav-icon: #604abc; }
 
 body[data-interface="ipad"] .ipad-navigation .nav-button[aria-current="page"] {
   border-color: #cadcfb;
@@ -173,7 +187,6 @@ body[data-interface="ipad"] .ipad-navigation .nav-button[aria-current="page"] {
   font-weight: 720;
 }
 
-.ipad-navigation .nav-button[aria-current="page"] .nav-icon { color: #1c56d5; }
 .ipad-sidebar-footer {
   display: flex;
   align-items: center;
@@ -648,17 +661,23 @@ body[data-interface="ipad"] .program-start-rejection { border-radius: 16px; }
 
 html[data-interface="ipad"][data-ipad-theme="dark"] {
   color-scheme: dark;
-  --bg: #0d1523;
-  --ipad-card: #151f30;
-  --ipad-line: #34445e;
+  --bg: #21242f;
+  --ipad-card: #282b35;
+  --ipad-line: #383b45;
   --ipad-blue: #8eb6ff;
-  --ipad-tint: #263a60;
-  --ipad-ink: #edf3ff;
-  --ipad-muted: #a3b4cd;
+  --ipad-tint: #273b5d;
+  --ipad-ink: #f1f1f3;
+  --ipad-muted: #b0b0b8;
   --ipad-shadow: 0 2px 6px #00000028;
-  --ipad-dark-raised: #1b2940;
-  --ipad-dark-field: #0f1929;
-  --ipad-dark-action: #3168dd;
+  --ipad-dark-raised: #30333c;
+  --ipad-dark-field: #202126;
+  --ipad-dark-input: #4f5056;
+  --ipad-dark-divider: #32353f;
+  --ipad-dark-action: #176edf;
+  --ipad-dark-switch-track: #3c3f48;
+  --ipad-dark-switch-on: #1776ea;
+  --ipad-dark-switch-knob: #e2e3e4;
+  --ipad-dark-switch-knob-on: #e0ecfe;
   --ipad-dark-success: #8cdcb6;
   --ipad-dark-warning: #f4c578;
   --ipad-dark-danger: #ff9e99;
@@ -676,7 +695,7 @@ html[data-interface="ipad"][data-ipad-theme="dark"] {
 
 html[data-ipad-theme="dark"] .ipad-sidebar {
   border-color: var(--ipad-line);
-  background: linear-gradient(160deg, #17253a, #111b2b 82%);
+  background: #22283c;
 }
 
 html[data-ipad-theme="dark"] :is(.ipad-nav-group > p, .ipad-sidebar-footer, .ipad-page-header p) {
@@ -684,18 +703,16 @@ html[data-ipad-theme="dark"] :is(.ipad-nav-group > p, .ipad-sidebar-footer, .ipa
 }
 
 html[data-ipad-theme="dark"] body[data-interface="ipad"] .ipad-navigation .nav-button { color: var(--ipad-ink); }
-html[data-ipad-theme="dark"] .ipad-navigation .nav-icon { color: var(--ipad-blue); }
 html[data-ipad-theme="dark"] body[data-interface="ipad"] .ipad-navigation .nav-button[aria-current="page"] {
-  border-color: #3a537d;
-  background: var(--ipad-tint);
-  color: var(--ipad-ink);
+  border-color: transparent;
+  background: var(--ipad-dark-action);
+  color: #fff;
 }
-html[data-ipad-theme="dark"] .ipad-navigation .nav-button[aria-current="page"] .nav-icon { color: #b6d2ff; }
-html[data-ipad-theme="dark"] #panel.ipad-sidebar-open .ipad-sidebar-backdrop { background: #070d18ac; }
+html[data-ipad-theme="dark"] #panel.ipad-sidebar-open .ipad-sidebar-backdrop { background: #09090bac; }
 
 html[data-ipad-theme="dark"] #panel.ipad-shell .machine-header {
-  background: #0d1523f5;
-  box-shadow: 0 10px 12px #0d1523eb;
+  background: #21242ff5;
+  box-shadow: 0 10px 12px #21242feb;
   --status-bg: var(--ipad-dark-raised);
   --status-color: var(--ipad-ink);
   --status-warning-bg: #352b1e;
@@ -707,13 +724,13 @@ html[data-ipad-theme="dark"] #panel.ipad-shell .machine-header {
 
 html[data-ipad-theme="dark"] #panel.ipad-shell .ipad-commandbar {
   border-color: var(--ipad-line);
-  background: #111b2b;
+  background: #242733;
 }
 
 html[data-ipad-theme="dark"] #panel :is(.ipad-sidebar-toggle, #fullscreen) {
   border-color: var(--ipad-line);
   background: var(--ipad-dark-raised);
-  color: var(--ipad-blue);
+  color: var(--ipad-muted);
 }
 
 html[data-ipad-theme="dark"] #panel .ipad-command-status #mode {
@@ -745,11 +762,11 @@ html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .control-lock:not(
   color: var(--ipad-dark-success);
 }
 html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell #claim.confirm-slider {
-  border-color: #3a537d;
-  background: var(--ipad-tint);
+  border-color: var(--ipad-line);
+  background: var(--ipad-dark-raised);
   --slider-color: var(--ipad-dark-action);
 }
-html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .confirm-caption { color: #c5d9fa; }
+html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .confirm-caption { color: var(--ipad-ink); }
 html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .control-recover { border-color: var(--status-warning-border); background: var(--status-warning-bg); color: var(--ipad-dark-warning); }
 html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .control-recover:disabled { opacity: .65; }
 html[data-ipad-theme="dark"] #panel.ipad-shell .shell-stop:disabled {
@@ -781,6 +798,6 @@ html[data-ipad-theme="dark"] #panel.ipad-shell #reload-gui { background: var(--i
 
 @media (hover: hover) {
   html[data-ipad-theme="dark"] body[data-interface="ipad"] .ipad-navigation .nav-button:not([aria-current="page"]):hover,
-  html[data-ipad-theme="dark"] #panel :is(.ipad-sidebar-toggle, #fullscreen):hover { background: var(--ipad-tint); }
+  html[data-ipad-theme="dark"] #panel :is(.ipad-sidebar-toggle, #fullscreen):hover { background: #383940; }
   html[data-ipad-theme="dark"] #panel.ipad-shell .control-shell .control-recover:hover:not(:disabled) { background: #493921; }
 }
