@@ -4,7 +4,19 @@
 
 ## Implementierung und Bereitstellung unterscheiden
 
-**0.4.2 ist per WLAN-OTA auf dem Rev3 installiert.** Die iPad-Ansicht ist beim
+**0.4.3 ist per WLAN-OTA auf dem Rev3 installiert.** Die iPad-Navigation hat
+farbige Symbole. Im Dunkelmodus sind Arbeitsflächen graphitgrau, Eingabefelder
+mittelgrau und aktive Schalter blau. Ein echter Farbwechsel in einem isolierten
+macOS-WebKit-Fenster und die Darstellung am Controller im Beobachtermodus sind
+geprüft. Nach dem Update dauerte es über zwei Minuten, bis der Controller wieder
+per WLAN antwortete. Der Boot-Selbsttest war erfolgreich, der EtherCAT-Link bei
+der Prüfung inaktiv. Der Prüfbeleg liegt unter
+`Codex/ESP32-P4-Prüfbelege/esp32-p4-20261207-graphit/release-0.4.3.json`.
+
+<details>
+<summary>Frühere Firmwarestände und Prüfungen</summary>
+
+**0.4.2 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Die iPad-Ansicht ist beim
 ersten Aufruf der Standard. **Parameter → Oberfläche** bietet iPad, Klassisch
 dunkel und Klassisch hell. Der Browser merkt sich die Auswahl. Das iPad-Farbschema
 steht auf Hell, Dunkel oder Auto und folgt in Auto der Systemeinstellung. Der
@@ -12,9 +24,6 @@ Browsertest am Gerät bestätigte die Wechsel im Beobachtermodus und ein laufend
 Umschalten der Systemfarben. Bei der Geräteprüfung war der EtherCAT-Link inaktiv.
 Der Prüfbeleg liegt unter
 `Codex/ESP32-P4-Prüfbelege/esp32-p4-20261207-oberflaeche/release-0.4.2.json`.
-
-<details>
-<summary>Frühere Firmwarestände und Prüfungen</summary>
 
 **0.4.1 war zuvor per WLAN-OTA auf dem Rev3 installiert.** Die VolcanoNC-Ansicht unter
 `/ipad` bietet das Lupus-Logo, eine einklappbare Seitennavigation für alle elf
